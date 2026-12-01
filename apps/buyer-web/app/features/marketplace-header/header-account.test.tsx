@@ -24,14 +24,31 @@ import { HeaderAccount } from "./header-account";
 function session(capabilities: ("BUYER" | "SUPPLIER")[]): CurrentSession {
   return { activeOrganizationId: "active", workspaces: [{ organizationId: "active", organizationDisplayName: "Организация", capabilities }] } as CurrentSession;
 }
-function render(current: CurrentSession | null, { ready = true, error = "" } = {}) {
+function render(current: CurrentSession | null, { ready = true, error = "", showClinicCart = false } = {}) {
   state.slots = [current, ready, error, 0, "/catalog?lang=kk"];
-  return renderToStaticMarkup(<HeaderAccount />);
+  return renderToStaticMarkup(<HeaderAccount showClinicCart={showClinicCart} />);
 }
 beforeEach(() => {
   state.buyer = { ready: true, session: null };
   state.personal = { ready: true, error: null, session: { user: { id: "user", displayName: "Nikita Dent" } } };
 });
+describe("catalog header cart", () => {
+  it("links the verified clinic to its cart in the catalog", () => {
+    const clinic = session(["BUYER"]);
+    expect(render(clinic, { showClinicCart: true })).toContain('href="/login?returnTo=%2Fclinic%2Fcart"');
+    expect(render(clinic, { showClinicCart: true })).toContain("Себет");
+    expect(render(clinic)).not.toContain("%2Fclinic%2Fcart");
+  });
+
+  it("does not show the clinic cart before the active buyer workspace is resolved", () => {
+    state.buyer.session = { organizationId: "old", organizationDisplayName: "Старая клиника" };
+    for (const current of [null, session(["SUPPLIER"]), session(["BUYER", "SUPPLIER"])]) {
+      expect(render(current, { showClinicCart: true })).not.toContain("%2Fclinic%2Fcart");
+    }
+    expect(render(session(["BUYER"]), { ready: false, showClinicCart: true })).not.toContain("%2Fclinic%2Fcart");
+  });
+});
+
 afterEach(() => vi.unstubAllGlobals());
 describe("account navigation follows verified workspace, independently of cart mode", () => {
   it.each(["personal", "organization"])("opens the supplier workspace with %s purchase mode", mode => {

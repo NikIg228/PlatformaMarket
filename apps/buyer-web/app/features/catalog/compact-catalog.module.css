@@ -50,7 +50,10 @@
 
 .resultsHeading{display:flex;align-items:center;justify-content:space-between;gap:var(--dm-space-4);margin:0 0 var(--dm-space-4)}
 .resultsTitle{display:flex;align-items:baseline;flex-wrap:wrap;gap:var(--dm-space-6)}
-.resultsSort{width:200px;flex-shrink:0;max-width:100%}
+.resultsActions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--dm-space-2); min-width: 0; }
+.resultsSort{width:200px;max-width:100%}
+.purchaseSteps { display: grid; gap: var(--dm-space-3); margin: 0; padding-inline-start: var(--dm-space-6); }
+.purchaseSteps p { margin: var(--dm-space-1) 0 0; }
 .resultsTitle h1{margin:0;font-size:var(--dm-font-size-page-sm);line-height:var(--dm-line-heading)}
 .resultsTitle span,.brand,.parameters,.stockLine{font-size:var(--dm-font-size-body);line-height:var(--dm-line-body);color:var(--dm-text-muted)}
 .brand,.parameters{margin:0}

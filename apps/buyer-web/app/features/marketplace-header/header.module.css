@@ -18,6 +18,13 @@
 @media(max-width:720px){.inner{padding:var(--dm-space-2) var(--dm-space-4);grid-template-columns:minmax(88px,1fr) auto auto;gap:var(--dm-space-2) var(--dm-space-3)}.logo{width:120px}.city{font-size:var(--dm-font-size-body)}.account summary{max-width:85px;font-size:var(--dm-font-size-caption);line-height:var(--dm-line-compact)}.cityPanel{position:fixed;top:calc(var(--marketplace-header-height,64px) + 8px);right:16px}.accountPanel{position:fixed;top:calc(var(--marketplace-header-height,64px) + 8px);right:16px}.authLoading{min-width:70px;max-width:85px}}
 
 .inner[data-city=false]{grid-template-columns:minmax(0,1fr) auto}
+.accountActions { display: flex; gap: var(--dm-space-3); align-items: center; min-width: 0; }
+.cartCompact { display: none; }
+@media (max-width: 479px) {
+  .accountActions { gap: var(--dm-space-1); }
+  .cartWide { display: none; }
+  .cartCompact { display: block; }
+}
 .cityToolbar summary>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cityChevron{flex-shrink:0;width:20px;height:20px;color:inherit}
 .cityListbox{overscroll-behavior:contain;touch-action:pan-y}

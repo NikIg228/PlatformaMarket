@@ -1,6 +1,7 @@
 "use client";
 import { DmButton } from "@marketplace/ui/controls";
 import { LoadingState } from "@marketplace/ui/loading-state";
+import { Cart24Regular } from "@fluentui/react-icons/svg/cart";
 
 import { useEffect, useState } from "react";
 import { DmButton as Button } from "@marketplace/ui/controls";
@@ -14,7 +15,7 @@ import { resilientGet } from "../../resilient-get";
 import { personalSessionStore, usePersonalSession } from "../../personal-session";
 import { accountDestination } from "./account-destination";
 
-export function HeaderAccount() {
+export function HeaderAccount({ showClinicCart = false }: { showClinicCart?: boolean } = {}) {
   const buyer = useBuyerSession();
   const personal = usePersonalSession();
   const [session, setSession] = useState<CurrentSession | null>(null);
@@ -64,7 +65,19 @@ export function HeaderAccount() {
   const organizationName = destination.name;
   const capability = destination.capability;
   const workspaceReturn = capability === "BUYER" ? workspaceReturnPath("/clinic" + catalogQuery, "BUYER") ?? "/clinic" : "/supplier";
-  return <div style={{ display: "flex", gap: "var(--dm-space-3)", alignItems: "center", minWidth: 0 }}><a className={styles.accountLink} href={withWorkspaceReturn(loginUrl, workspaceReturn)} aria-label={`${organizationName} · ${capability === "BUYER" ? "Клиника" : "Поставщик"} · Личный кабинет`}>
-    <span className={styles.organization} title={organizationName}>{organizationName}</span>
-  </a></div>;
+  const cartLabel = currentUrl.searchParams.get("lang") === "kk" ? "Себет" : "Корзина";
+  const cartHref = withWorkspaceReturn(loginUrl, "/clinic/cart");
+  return <div className={styles.accountActions}>
+    {showClinicCart && capability === "BUYER" ? <>
+      <div className={styles.cartWide}>
+        <DmButton as="a" appearance="subtle" href={cartHref} icon={<Cart24Regular aria-hidden="true" />}>{cartLabel}</DmButton>
+      </div>
+      <div className={styles.cartCompact}>
+        <DmButton as="a" appearance="subtle" href={cartHref} icon={<Cart24Regular aria-hidden="true" />} aria-label={cartLabel} />
+      </div>
+    </> : null}
+    <a className={styles.accountLink} href={withWorkspaceReturn(loginUrl, workspaceReturn)} aria-label={`${organizationName} · ${capability === "BUYER" ? "Клиника" : "Поставщик"} · Личный кабинет`}>
+      <span className={styles.organization} title={organizationName}>{organizationName}</span>
+    </a>
+  </div>;
 }

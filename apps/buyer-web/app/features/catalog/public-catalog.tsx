@@ -9,7 +9,7 @@ import layout from "./public-catalog.module.css";
 export default function PublicCatalog() {
   const catalog = usePublicCatalog();
   return <div className={layout.store}>
-    <MarketplaceHeader showCity={false} sticky={false} />
+    <MarketplaceHeader showCity={false} sticky={false} showClinicCart />
     <main className={layout.main} id="catalog">
       <CompactCatalog result={catalog.result} state={catalog.state} returnUrl={catalog.returnUrl}
         loading={catalog.loading} error={catalog.error} loadingMore={catalog.loadingMore}

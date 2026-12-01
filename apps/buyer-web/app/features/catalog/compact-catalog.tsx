@@ -11,6 +11,7 @@ import { activeFilters, catalogFilters, emptyFilters, type FilterOptions, type F
 import { CatalogFilterToolbar } from "./catalog-filter-toolbar";
 import type { LoadFilterOptions } from "./catalog-filter-dialog";
 import { FilterChoice } from "./catalog-filter-controls";
+import { PurchaseGuide } from "./purchase-guide";
 import styles from "./compact-catalog.module.css";
 import filtersStyles from "./catalog-filters.module.css";
 
@@ -74,8 +75,11 @@ export function CompactCatalog({ result, state, returnUrl, loading, error, loadi
     <div className={styles.results}>
       <div className={styles.resultsHeading}>
         <div className={styles.resultsTitle}>{heading ?? <h1>Каталог товаров</h1>}{result && !loading ? <span>{new Intl.NumberFormat("ru-RU").format(result.total)} {productPlural === "one" ? "товар" : productPlural === "few" ? "товара" : "товаров"}</span> : null}</div>
-        <div className={styles.resultsSort}><FilterChoice label="Сортировка товаров" hideLabel searchable={false} includeAll={false}
-          value={state.sort} items={sortChoices} allLabel="По умолчанию" onChange={sort => change({ sort: sort || "RELEVANCE" })} /></div>
+        <div className={styles.resultsActions}>
+          {!storefront ? <PurchaseGuide locale={state.lang ?? "ru"} /> : null}
+          <div className={styles.resultsSort}><FilterChoice label="Сортировка товаров" hideLabel searchable={false} includeAll={false}
+            value={state.sort} items={sortChoices} allLabel="По умолчанию" onChange={sort => change({ sort: sort || "RELEVANCE" })} /></div>
+        </div>
       </div>
       {active.length ? <div className={filtersStyles.active} aria-label="Выбранные фильтры">
         {active.slice(0, 3).map(filter => <DmButton key={filter.key} appearance="subtle" title={filter.label}
