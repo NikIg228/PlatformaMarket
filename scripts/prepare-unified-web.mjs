@@ -2,6 +2,7 @@ import { mkdir, readdir, readFile, writeFile, copyFile } from "node:fs/promises"
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { whitenLegacyCatalogPadding } from "./lib/legacy-catalog-padding.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const target = path.join(root, "apps/web");
@@ -20,7 +21,16 @@ await collect(path.join(root, "apps/landing-web/public"));
 await collect(path.join(root, "apps/supplier-web/public"));
 for (const [name, source] of assets) {
   const destination = path.join(target, "public", name);
-  await mkdir(path.dirname(destination), { recursive: true }); await copyFile(source, destination);
+  await mkdir(path.dirname(destination), { recursive: true });
+  await copyFile(source, destination);
+  const catalogPhoto = /^catalog\/products\/[a-f0-9-]{36}\.webp$/i.test(name.split(path.sep).join("/"));
+  if (catalogPhoto) {
+    const thumbnail = path.join(target, "public", "catalog", "thumbnails", path.basename(name));
+    const normalized = await whitenLegacyCatalogPadding(source);
+    await mkdir(path.dirname(thumbnail), { recursive: true });
+    if (normalized) await writeFile(thumbnail, normalized);
+    else await copyFile(source, thumbnail);
+  }
 }
 // Use Next's existing CSS parser, not a second styling library. Scope legacy
 // global auth styles so navigating to a workspace cannot leak body/link rules.

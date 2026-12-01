@@ -126,7 +126,7 @@ async function fetchImageFromPage(pageUrl) {
 async function normalize(bytes) {
   const requireSharp = createRequire(join(projectRoot, "package.json"));
   const sharp = requireSharp("sharp");
-  return sharp(bytes).rotate().resize(1200, 1200, { fit: "contain", background: "#F7F8FA" }).webp({ quality: 86, effort: 4 }).toBuffer({ resolveWithObject: true });
+  return sharp(bytes).rotate().flatten({ background: "#FFFFFF" }).resize(1200, 1200, { fit: "contain", background: "#FFFFFF" }).webp({ quality: 86, effort: 4 }).toBuffer({ resolveWithObject: true });
 }
 
 async function updateMedia(id, payload) {

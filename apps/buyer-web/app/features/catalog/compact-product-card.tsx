@@ -10,9 +10,15 @@ import { catalogPromotionMark } from "./catalog-promotion-mark";
 import { rememberCatalogPosition } from "./catalog-position";
 import styles from "./compact-catalog.module.css";
 export function CompactProductCard({ product, returnUrl, imageSource }: { product: SearchProduct; returnUrl: string; imageSource: (media?: SearchMedia) => string | null }) {
-  const [failed, setFailed] = useState(false);
+  const [failedSource, setFailedSource] = useState<string | null>(null);
+  const [failedThumbnail, setFailedThumbnail] = useState<string | null>(null);
   const href = `/products/${product.id}?returnTo=${encodeURIComponent(returnUrl)}`;
   const image = imageSource(product.media?.[0]);
+  const thumbnail = process.env.NEXT_PUBLIC_UNIFIED_APP === "true"
+    && image && /^\/catalog\/products\/[a-f0-9-]{36}\.webp$/i.test(image)
+    ? image.replace("/catalog/products/", "/catalog/thumbnails/")
+    : null;
+  const source = thumbnail && failedThumbnail !== thumbnail ? thumbnail : image;
   const offer = selectCatalogOffer(product);
   const presentation = catalogCardPresentation(product);
   const title = compactProductTitle(product.name, product.catalogName);
@@ -25,7 +31,12 @@ export function CompactProductCard({ product, returnUrl, imageSource }: { produc
     return () => clearInterval(timer);
   }, [hasPromotion]);
   return <article className={styles.frame} data-testid="product-card" data-catalog-product={product.id}><a className={styles.card} aria-label={`Открыть карточку: ${title}`} href={`/products/${product.id}?returnTo=${encodeURIComponent(returnUrl)}`} onClick={event => { if (!event.metaKey && !event.ctrlKey && !event.shiftKey && event.button === 0) rememberCatalogPosition(returnUrl, product.id, event.currentTarget.closest("article")!); }}>
-    <div className={styles.photo}>{image && !failed ? <img src={image} alt={title} loading="lazy" onError={() => setFailed(true)} /> : <span>Фото пока нет</span>}</div>
+    <div className={styles.photo}>{source && failedSource !== source
+      ? <img src={source} alt={title} loading="lazy" onError={() => {
+        if (source === thumbnail) setFailedThumbnail(source);
+        else setFailedSource(source);
+      }} />
+      : <span>Фото пока нет</span>}</div>
     {promotion ? <div className={styles.promotionMark} title={promotion.description}><StatusTag tone="success">{promotion.label}</StatusTag></div> : null}
     {presentation.brand ? <p className={styles.brand}>{presentation.brand}</p> : null}
     <h2>{title}</h2>
