@@ -12,7 +12,8 @@ export type CartItem = {
   totalPriceMinor: string;
   currency: string;
   offer?: {
-    supplier?: { organization?: { displayName?: string } };
+    supplierOrganizationId?: string;
+    supplier?: { organization?: { id?: string; displayName?: string } };
     productVariant?: { product?: { canonicalName?: string } };
   };
 };

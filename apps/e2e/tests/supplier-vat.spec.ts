@@ -98,6 +98,7 @@ for (const width of [1440, 390]) test(`VAT buyer consent and immutable order bre
   await page.setViewportSize({ width, height: 1000 }); await page.goto("/clinic/cart");
   await expect(page.getByText("Налоговые условия: Включая НДС 16% → Освобождено от НДС", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Оформить заказ", exact: true })).toBeDisabled();
+  await page.locator("summary").filter({ hasText: "Расчёт НДС" }).click();
   await expect(page.getByRole("region", { name: "Расчёт НДС", exact: true })).toContainText("Освобождено от НДС");
   const dismiss = page.getByRole("button", { name: "Закрыть уведомление", exact: true });
   if (await dismiss.isVisible()) await dismiss.click();

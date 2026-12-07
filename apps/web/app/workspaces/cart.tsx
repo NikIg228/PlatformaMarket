@@ -19,7 +19,7 @@ import { PageNavigation, usePageNavigation } from "./page-navigation";
 export default function Cart() {
   const { api, organizationId, session } = useWorkspace();
   const router = useRouter();
-  const [validation, setValidation] = useState<CartValidation | null>(null);
+  const [validation, setValidation] = useState<CartValidation | null>();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const lock = useRef(false);
@@ -40,10 +40,11 @@ export default function Cart() {
   // Workspace identity changes remount this subtree at the provider boundary.
   const resource = useResource(load, { automatic: false, retainDataOnChange: true });
   const cart = resource.data?.cart ?? null;
-  const checked =
-    validation?.cartId === cart?.id && validation?.cartVersion === cart?.version
-      ? validation
-      : (resource.data?.checked ?? null);
+  // An explicit null invalidates the previous check immediately. Only a new
+  // successful load may supply a check after a failed refresh or quantity edit.
+  const checked = resource.offline || validation === null ? null
+    : validation && validation.cartId === cart?.id && validation.cartVersion === cart?.version ? validation
+    : resource.stale ? null : resource.data?.checked ?? null;
   const perform = async (action: "reprice" | "checkout") => {
     if (!cart || lock.current) return;
     lock.current = true;
@@ -55,8 +56,8 @@ export default function Cart() {
           expectedVersion: checked?.cartVersion ?? cart.version,
           acceptedItems: checked?.items.flatMap(item => item.current ? [{ cartItemId: item.cartItemId, snapshot: item.current }] : []),
         });
-        setValidation(null);
-        await resource.refresh();
+        setValidation(undefined);
+        await resource.refreshAfterWrite();
       } else {
         if (
           !checked?.canCheckout ||
@@ -79,7 +80,7 @@ export default function Cart() {
           : "Действие не выполнено. Повторите попытку.",
       );
       if (cause instanceof MarketplaceApiError && cause.status === 409) {
-        setValidation(null);
+        setValidation(undefined);
         await resource.refresh();
       }
     } finally {
@@ -106,10 +107,6 @@ export default function Cart() {
       {resource.error ? <DmButton disabled={resource.loading} onClick={() => void resource.refresh()}>Повторить загрузку истории</DmButton> : null}
       {error ? <ActionFeedback tone="error" description={error} /> : null}
       <PermissionFields required={["order.create"]}>
-      <CartRecovery api={api} carts={resource.data.cursor === navigation.cursor ? resource.data.carts : []} hasCurrentItems={Boolean(cart?.items.length)} onRecovered={async () => {
-        setValidation(null); setError(null); await resource.refresh();
-      }} />
-      <PageNavigation navigation={navigation} nextCursor={resource.data.cursor === navigation.cursor ? resource.data.nextCursor : null} loading={resource.loading} onRefresh={() => { navigation.reset(); if (!navigation.cursor) void resource.refresh(); }} />
       <BuyerCart
         buyerOrganization={{ id: organizationId, name: session.organizationDisplayName ?? "Организация" }}
         hideHeading
@@ -124,13 +121,17 @@ export default function Cart() {
         }}
         onValidated={setValidation}
         onRefresh={() => {
-          setValidation(null);
+          setValidation(undefined);
           void resource.refresh();
         }}
         onBrowseCatalog={() => router.push("/catalog")}
         onAcceptChanges={() => void perform("reprice")}
         onCheckout={() => void perform("checkout")}
       />
+      <CartRecovery api={api} carts={resource.data.cursor === navigation.cursor ? resource.data.carts : []} hasCurrentItems={Boolean(cart?.items.length)} onRecovered={async () => {
+        setValidation(undefined); setError(null); await resource.refresh();
+      }} />
+      <PageNavigation navigation={navigation} nextCursor={resource.data.cursor === navigation.cursor ? resource.data.nextCursor : null} loading={resource.loading} onRefresh={() => { navigation.reset(); if (!navigation.cursor) void resource.refresh(); }} />
       </PermissionFields>
     </>
   );

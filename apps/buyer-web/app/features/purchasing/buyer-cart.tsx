@@ -1,38 +1,29 @@
 "use client";
-import { LoadingState } from "@marketplace/ui/loading-state";
-import { ActionFeedback, DmFeedback, useToast, VatLineAmount, VatBreakdown } from "@marketplace/ui";
-import { cartChangeNotice } from "./cart-notice";
 
 import { useEffect, useRef, useState } from "react";
 import { Alert24Regular } from "@fluentui/react-icons/svg/alert";
-import { ArrowSync24Regular } from "@fluentui/react-icons/svg/arrow-sync";
+import { ArrowLeft20Regular } from "@fluentui/react-icons/svg/arrow-left";
+import { ArrowSync20Regular } from "@fluentui/react-icons/svg/arrow-sync";
+import { Box24Regular } from "@fluentui/react-icons/svg/box";
 import { Cart24Regular } from "@fluentui/react-icons/svg/cart";
 import { CheckmarkCircle24Regular } from "@fluentui/react-icons/svg/checkmark-circle";
-import { ShoppingBag24Regular } from "@fluentui/react-icons/svg/shopping-bag";
 import {
-  DmButton,
-  DmCheckbox,
-  DmConflictState,
-  DmTable,
-  EmptyState,
-  PageHeader,
-  Section,
-  formatMoney,
+  ActionFeedback, DmButton, DmCheckbox, DmFeedback, EmptyState, PageHeader,
+  Section, VatBreakdown, VatLineAmount, formatMoney, useToast,
 } from "@marketplace/ui";
-import {
-  cartTotalMinor,
-  cartValidationPresentation,
-} from "./cart-view-model";
-import styles from "./buyer-cart.module.css";
-import type { Cart, CartValidation } from "./types";
 import type { MarketplaceApiClient } from "@marketplace/api-client";
-import { CartQuantityEditor, useCartCorrection } from "./cart-correction";
-import { useCartAutoRefresh } from "./use-cart-auto-refresh";
+import { cartChangeNotice } from "./cart-notice";
 import { cartCommercialChanges } from "./cart-commercial-changes";
+import { CartQuantityEditor, CartRemoveAction, useCartCorrection } from "./cart-correction";
+import { cartTotalMinor, cartValidationPresentation } from "./cart-view-model";
+import { useCartAutoRefresh } from "./use-cart-auto-refresh";
+import styles from "./buyer-cart.module.css";
+import type { Cart, CartItem, CartValidation, CartValidationItem } from "./types";
 
 type BuyerCartProps = {
   buyerOrganization?: { id: string; name: string };
   hideHeading?: boolean;
+  deliveryOnNextStep?: boolean;
   api: MarketplaceApiClient;
   onCartChanged: (cart: Cart) => void;
   onValidated: (value: CartValidation | null) => void;
@@ -46,31 +37,70 @@ type BuyerCartProps = {
   onCheckout: () => void;
 };
 
-function ValidationIcon({
-  tone,
-  loading,
-}: {
-  tone: "neutral" | "success" | "warning" | "danger";
-  loading: boolean;
+function CartLine({ item, validation, editor, disabled }: {
+  item: CartItem;
+  validation?: CartValidationItem;
+  editor: ReturnType<typeof useCartCorrection>;
+  disabled: boolean;
 }) {
-  if (loading) return <LoadingState presentation="inline" label="Загружаем корзину…" />;
-  if (tone === "success") return <CheckmarkCircle24Regular />;
-  if (tone === "neutral") return <ArrowSync24Regular />;
-  return <Alert24Regular />;
+  const name = item.offer?.productVariant?.product?.canonicalName ?? "Товар";
+  const current = validation?.current;
+  const previous = validation?.previous;
+  const terms = current ?? previous;
+  const priceChanged = validation?.changes.includes("PRICE");
+  const stockChanged = validation?.changes.includes("STOCK");
+  const unavailable = validation?.status === "UNAVAILABLE" ||
+    (current != null && current.fulfillmentStatus !== "AVAILABLE");
+  const currency = current?.currency ?? item.currency;
+  const available = current ? current.availableQuantity : previous?.availableQuantity;
+  const saleUnit = terms?.commercialTerms?.saleUnitName;
+  const packaging = terms?.commercialTerms?.packagingName;
+  const promotion = current?.promotion;
+
+  return <li className={styles.line} data-state={unavailable ? "unavailable" : validation?.status === "CHANGED" ? "changed" : undefined}>
+    <div className={styles.product}>
+      <span className={styles.productIcon} aria-hidden="true"><Box24Regular /></span>
+      <div className={styles.productInfo}>
+        <strong>{name}</strong>
+        {saleUnit || packaging ? <small>{[saleUnit, packaging === saleUnit ? null : packaging].filter(Boolean).join(", ")}</small> : null}
+        {unavailable && !current
+          ? <small className={styles.issue}>Сейчас недоступно</small>
+          : available != null ? <small className={stockChanged ? styles.change : undefined}>
+            В наличии: {stockChanged && previous?.availableQuantity != null ? <><del>{previous.availableQuantity}</del>{" "}</> : null}{available}
+          </small> : null}
+        {validation?.message ? <small className={unavailable ? styles.issue : styles.change}>{validation.message}</small> : null}
+        {current && validation?.changes.includes("OFFER_RULES") ? cartCommercialChanges(validation.previous, current).map(change =>
+          <small key={change} className={styles.change}>{change}</small>
+        ) : null}
+        {promotion ? <small>Акция «{promotion.name}», {formatMoney(promotion.unitPriceMinor, currency)}
+          {promotion.gift ? <><br />Подарок: {promotion.gift.name} × {promotion.gift.quantity}</> : null}
+        </small> : null}
+      </div>
+    </div>
+    <div className={styles.quantity}>
+      <span className={styles.mobileLabel} aria-hidden="true">Количество</span>
+      <CartQuantityEditor id={item.id} name={name} quantity={item.quantity} snapshot={terms} editor={editor} disabled={disabled} />
+    </div>
+    <div className={styles.unitPrice}>
+      <span className={styles.mobileLabel} aria-hidden="true">Цена за ед.</span>
+      {priceChanged ? <del><span className="dm-sr-only">Предыдущая цена за единицу: </span>{formatMoney(previous?.unitPriceMinor ?? item.unitPriceMinor, previous?.currency ?? item.currency)}</del> : null}
+      <strong><span className="dm-sr-only">Цена за единицу: </span>{formatMoney(current?.unitPriceMinor ?? item.unitPriceMinor, currency)}</strong>
+    </div>
+    <div className={styles.lineTotal}>
+      <span className={styles.mobileLabel} aria-hidden="true">Сумма</span>
+      {priceChanged ? <del><span className="dm-sr-only">Предыдущая сумма: </span>{formatMoney(previous?.totalPriceMinor ?? item.totalPriceMinor, previous?.currency ?? item.currency)}</del> : null}
+      <strong><span className="dm-sr-only">Сумма позиции: </span>{formatMoney(current?.totalPriceMinor ?? item.totalPriceMinor, currency)}</strong>
+      <VatLineAmount tax={terms?.tax} currency={currency} />
+    </div>
+    <div className={styles.remove}>
+      <CartRemoveAction id={item.id} name={name} editor={editor} disabled={disabled} />
+    </div>
+  </li>;
 }
 
 export function BuyerCart({
-  buyerOrganization,
-  hideHeading = false,
-  api, onCartChanged, onValidated,
-  cart,
-  validation,
-  validationLoading,
-  busy,
-  onRefresh,
-  onBrowseCatalog,
-  onAcceptChanges,
-  onCheckout,
+  buyerOrganization, hideHeading = false, deliveryOnNextStep = false, api, onCartChanged, onValidated,
+  cart, validation, validationLoading, busy, onRefresh, onBrowseCatalog, onAcceptChanges, onCheckout,
 }: BuyerCartProps) {
   const [confirmedBuyer, setConfirmedBuyer] = useState<string | null>(null);
   const confirmationKey = `${buyerOrganization?.id}:${cart?.id}:${cart?.version}`;
@@ -78,245 +108,111 @@ export function BuyerCart({
   const editor = useCartCorrection({ cart, api, onChanged: onCartChanged, onValidated });
   const notify = useToast();
   const lastChange = useRef<string | null>(null);
+  const checkedValidation = validation?.cartId === cart?.id && validation?.cartVersion === cart?.version ? validation : null;
   useEffect(() => {
-    if (validationLoading || !validation) return;
-    const notice = cartChangeNotice(validation);
+    if (validationLoading || !checkedValidation) return;
+    const notice = cartChangeNotice(checkedValidation);
     if (!notice) { lastChange.current = null; return; }
     if (lastChange.current === notice.key) return;
     lastChange.current = notice.key;
     notify(notice.description, { tone: "warning", title: notice.title });
-  }, [validation, validationLoading, notify]);
+  }, [checkedValidation, validationLoading, notify]);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!editor.pending && editor.notice === "Позиция удалена из корзины.") {
-      const heading = root.current?.querySelector<HTMLElement>("h1, h2") ?? root.current?.ownerDocument.querySelector<HTMLElement>("h1");
+      const heading = root.current?.querySelector<HTMLElement>("h1") ?? root.current?.ownerDocument.querySelector<HTMLElement>("h1");
       if (heading) { heading.tabIndex = -1; heading.focus(); }
     }
   }, [editor.pending, editor.notice]);
-  const locked = Boolean(busy) || editor.pending || cart?.status !== "ACTIVE" || Boolean(cart.checkout);
-  useCartAutoRefresh(cart?.id, locked || validationLoading, () => editor.reload(true));
-  const checkedValidation = validation?.cartId === cart?.id && validation?.cartVersion === cart?.version ? validation : null;
-  const validationByItem = new Map(
-    (checkedValidation?.items ?? []).map((item) => [item.cartItemId, item]),
-  );
-  const presentation = cartValidationPresentation(
-    checkedValidation,
-    validationLoading || editor.pending,
-  );
 
-  return (
-    <div className="mp-stack" ref={root}>
-      {!hideHeading ? <PageHeader descriptionAsHelp
-        eyebrow="Заказ"
-        title="Корзина клиники"
-        description="Перед резервированием система повторно проверяет цену, остаток и доступность каждой позиции."
-      /> : null}
-      {editor.pending ? <p role="status">Сохраняем и проверяем корзину…</p> : null}
-      {editor.error ? <ActionFeedback tone="error" description={editor.error} action={<DmButton disabled={Boolean(busy) || editor.pending} onClick={cart ? () => void editor.reload() : onRefresh}>Повторить проверку корзины</DmButton>} /> : null}
-      {editor.notice ? <ActionFeedback tone="success" description={editor.notice} /> : null}
-      {Object.entries(editor.drafts).filter(([id]) => !cart?.items.some(item => item.id === id)).map(([id, draft]) => <DmFeedback key={id} presentation="note" tone="warning" alert title="Позиция удалена из корзины" description={`Несохранённое количество: ${draft.value}.`} action={<DmButton onClick={() => editor.discard(id)}>Отменить ввод удалённой позиции</DmButton>} />)}
-      {!cart?.items.length ? (
-        <Section>
-          <EmptyState
-            icon={<Cart24Regular />}
-            title="Корзина пока пуста"
-            description="Добавьте товары из каталога, чтобы собрать заказ нескольким поставщикам."
-            action={
-              <DmButton appearance="primary" onClick={onBrowseCatalog}>
-                Перейти в каталог
-              </DmButton>
-            }
-          />
-        </Section>
-      ) : (
-        <Section descriptionAsHelp
-          title={`${cart.items.length} позиций`}
-          description="Актуальная версия корзины"
-          className={styles.cartSection}
-        >
-          <div className={styles.validationState}>
-            <DmConflictState
-              tone={presentation.tone}
-              title={
-                presentation.blocking ? "Нужно проверить" : "Проверка корзины"
-              }
-              description={presentation.message}
-              icon={
-                <ValidationIcon
-                  tone={presentation.tone}
-                  loading={validationLoading}
-                />
-              }
-              blocking={presentation.blocking}
-            />
-          </div>
+  const checking = validationLoading || editor.pending;
+  const locked = Boolean(busy) || checking || cart?.status !== "ACTIVE" || Boolean(cart.checkout);
+  useCartAutoRefresh(cart?.id, locked, () => editor.reload(true));
+  const validationByItem = new Map((checkedValidation?.items ?? []).map(item => [item.cartItemId, item]));
+  const presentation = cartValidationPresentation(checkedValidation, checking);
+  const canProceed = buyerConfirmed && !locked && !editor.hasDrafts &&
+    checkedValidation?.canCheckout && !checkedValidation.requiresAcceptance;
+  const groups = new Map<string, { name: string; items: CartItem[] }>();
+  for (const item of cart?.items ?? []) {
+    const name = item.offer?.supplier?.organization?.displayName ?? "Поставщик";
+    const key = item.offer?.supplierOrganizationId ?? item.offer?.supplier?.organization?.id ?? name;
+    const group = groups.get(key);
+    if (group) group.items.push(item);
+    else groups.set(key, { name, items: [item] });
+  }
+  const refresh = () => { if (cart) void editor.reload(); else onRefresh(); };
 
-          <DmTable
-            caption="Позиции корзины и результат повторной проверки цены и остатка"
-            columns={[
-              { key: "product", label: "Товар" },
-              { key: "supplier", label: "Поставщик" },
-              { key: "quantity", label: "Количество" },
-              { key: "price", label: "Цена" },
-              { key: "total", label: "Сумма" },
-            ]}
-          >
-                {cart.items.map((item) => {
-                  const itemValidation = validationByItem.get(item.id);
-                  const current = itemValidation?.current;
-                  const priceChanged =
-                    itemValidation?.changes.includes("PRICE") ?? false;
-                  const stockChanged =
-                    itemValidation?.changes.includes("STOCK") ?? false;
-                  const unavailable =
-                    itemValidation?.status === "UNAVAILABLE" ||
-                    (current !== undefined && current !== null && current.fulfillmentStatus !== "AVAILABLE");
-
-                  return (
-                    <tr
-                      key={item.id}
-                      className={
-                        unavailable
-                          ? styles.unavailableRow
-                          : itemValidation?.status === "CHANGED"
-                            ? styles.changedRow
-                            : undefined
-                      }
-                    >
-                      <td data-label="Товар">
-                        <div>
-                        <strong>
-                          {item.offer?.productVariant?.product?.canonicalName ??
-                            `Позиция ${item.offerId.slice(0, 8)}`}
-                        </strong>
-                        <small className="mp-mono">
-                          {item.offerId.slice(0, 12)}
-                        </small>
-                        {itemValidation?.message ? (
-                          <small
-                            className={
-                              unavailable ? styles.issue : styles.changeMessage
-                            }
-                          >
-                            {itemValidation.message}
-                          </small>
-                        ) : null}
-                        {itemValidation?.changes.includes("OFFER_RULES") && itemValidation.current
-                          ? cartCommercialChanges(itemValidation.previous, itemValidation.current).map((change) => (
-                            <small key={change} className={styles.changeMessage}>{change}</small>
-                          )) : null}
-                        {itemValidation?.current?.promotion ? <small>
-                          Акция: {itemValidation.current.promotion.name} · цена {formatMoney(itemValidation.current.promotion.unitPriceMinor, item.currency)}
-                          {itemValidation.current.promotion.gift ? ` · Подарок: ${itemValidation.current.promotion.gift.name} × ${itemValidation.current.promotion.gift.quantity}` : ""}
-                        </small> : null}
-                        </div>
-                      </td>
-                      <td data-label="Поставщик">
-                        {item.offer?.supplier?.organization?.displayName ??
-                          "Поставщик"}
-                      </td>
-                      <td data-label="Количество">
-                        <div>
-                        <CartQuantityEditor id={item.id} name={item.offer?.productVariant?.product?.canonicalName ?? `Позиция ${item.offerId.slice(0, 8)}`} quantity={item.quantity} editor={editor} disabled={locked} />
-                        <small
-                          className={
-                            stockChanged ? styles.changeMessage : undefined
-                          }
-                        >
-                          Остаток: {itemValidation?.previous.availableQuantity ?? "—"}
-                          {stockChanged || unavailable
-                            ? ` → ${current?.availableQuantity ?? "0"}`
-                            : ""}
-                        </small>
-                        </div>
-                      </td>
-                      <td data-label="Цена">
-                        <div className={styles.valueChange}>
-                          {priceChanged ? (
-                            <del>
-                              {formatMoney(
-                                itemValidation?.previous.unitPriceMinor ??
-                                  item.unitPriceMinor,
-                                itemValidation?.previous.currency ?? item.currency,
-                              )}
-                            </del>
-                          ) : null}
-                          <strong>
-                            {formatMoney(
-                              current?.unitPriceMinor ?? item.unitPriceMinor,
-                              current?.currency ?? item.currency,
-                            )}
-                          </strong>
-                        </div>
-                      </td>
-                      <td data-label="Сумма">
-                        <div className={styles.valueChange}>
-                          {priceChanged ? (
-                            <del>
-                              {formatMoney(
-                                itemValidation?.previous.totalPriceMinor ??
-                                  item.totalPriceMinor,
-                                itemValidation?.previous.currency ?? item.currency,
-                              )}
-                            </del>
-                          ) : null}
-                          <strong>
-                            {formatMoney(
-                              current?.totalPriceMinor ?? item.totalPriceMinor,
-                              current?.currency ?? item.currency,
-                            )}
-                          </strong>
-                          <VatLineAmount tax={current ? current.tax : itemValidation?.previous.tax} currency={current?.currency ?? item.currency} />
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-          </DmTable>
-
-          <div className={styles.taxSummary}><VatBreakdown lines={cart.items.map(item => { const checked = validationByItem.get(item.id); return checked?.current ? checked.current.tax : checked?.previous.tax; })} currency={cart.currency} /></div>
-          <div className={styles.checkoutBar}>
-            <div>
-              <span>Итого по корзине</span>
-              <strong>{formatMoney(cartTotalMinor(cart, checkedValidation), cart.currency)}</strong>
-              <small>Финальная сумма фиксируется после успешного резерва.</small>
-            </div>
-            <div className={styles.checkoutActions}>
-              <DmCheckbox checked={buyerConfirmed} disabled={locked || !buyerOrganization}
-                label={`Подтверждаю покупку от организации: ${buyerOrganization?.name ?? "организация не подтверждена"}`}
-                onChange={event => setConfirmedBuyer(event.target.checked ? confirmationKey : null)} />
-              {editor.hasDrafts ? <p role="status">Сохраните или отмените введённое количество перед оформлением.</p> : null}
-              {checkedValidation?.hasChanges ? (
-                <DmButton
-                  appearance={
-                    checkedValidation.requiresAcceptance ? "primary" : "secondary"
-                  }
-                  icon={<ArrowSync24Regular />}
-                  onClick={onAcceptChanges}
-                  disabled={locked || editor.hasDrafts || validationLoading}
-                >
-                  {busy === "reprice"
-                    ? "Применяем изменения"
-                    : "Принять изменения"}
-                </DmButton>
-              ) : null}
-              <DmButton
-                appearance="primary"
-                size="large"
-                icon={<ShoppingBag24Regular />}
-                onClick={() => { if (buyerConfirmed) onCheckout(); }}
-                disabled={
-                  !buyerConfirmed || locked || editor.hasDrafts ||
-                  validationLoading ||
-                  !checkedValidation?.canCheckout
-                }
-              >
-                {busy === "checkout" ? "Резервируем" : "Оформить заказ"}
-              </DmButton>
-            </div>
-          </div>
-        </Section>
-      )}
+  return <div className={styles.cart} ref={root}>
+    {!hideHeading ? <PageHeader title="Корзина клиники" /> : null}
+    <div className={styles.navigation}>
+      <DmButton appearance="subtle" icon={<ArrowLeft20Regular aria-hidden="true" />} onClick={onBrowseCatalog}>Вернуться в каталог</DmButton>
+      {cart?.items.length ? <p>Позиций в корзине: {cart.items.length}</p> : null}
     </div>
-  );
+
+    {editor.error ? <ActionFeedback tone="error" description={editor.error} action={<DmButton disabled={Boolean(busy) || checking} onClick={refresh}>Повторить проверку корзины</DmButton>} /> : null}
+    {editor.notice ? <ActionFeedback tone="success" description={editor.notice} /> : null}
+    {Object.entries(editor.drafts).filter(([id]) => !cart?.items.some(item => item.id === id)).map(([id, draft]) =>
+      <DmFeedback key={id} presentation="note" tone="warning" alert title="Позиция удалена из корзины" description={`Несохранённое количество: ${draft.value}.`} action={<DmButton onClick={() => editor.discard(id)}>Отменить ввод удалённой позиции</DmButton>} />
+    )}
+
+    {!cart?.items.length ? <Section>
+      <EmptyState icon={<Cart24Regular />} title="Корзина пока пуста"
+        description="Добавьте товары из каталога, чтобы собрать заказ."
+        action={<DmButton appearance="primary" onClick={onBrowseCatalog}>Перейти в каталог</DmButton>} />
+    </Section> : <>
+      <div className={styles.validation}>
+        <div className={styles.validationText} role={presentation.tone === "danger" || presentation.blocking && presentation.tone === "warning" ? "alert" : "status"} data-tone={presentation.tone}>
+          {presentation.tone === "success" ? <CheckmarkCircle24Regular aria-hidden="true" />
+            : presentation.tone === "neutral" ? <ArrowSync20Regular aria-hidden="true" /> : <Alert24Regular aria-hidden="true" />}
+          <span>{presentation.message}</span>
+        </div>
+        <DmButton appearance="subtle" size="small" disabled={locked} onClick={refresh}>Проверить корзину</DmButton>
+      </div>
+
+      <div className={styles.layout}>
+        <div className={styles.supplierList}>
+          {Array.from(groups, ([key, group]) => <section key={key} className={styles.panel} aria-label={group.name}>
+            <h2 className={styles.supplierName}>{group.name}</h2>
+            <div className={styles.columns} aria-hidden="true">
+              <span>Товар</span><span>Количество</span><span>Цена за ед.</span><span>Сумма</span>
+            </div>
+            <ul className={styles.items}>
+              {group.items.map(item => <CartLine key={item.id} item={item} validation={validationByItem.get(item.id)} editor={editor} disabled={locked} />)}
+            </ul>
+          </section>)}
+        </div>
+
+        <section className={`${styles.panel} ${styles.summary}`} aria-labelledby="cart-summary-title">
+          <h2 id="cart-summary-title">Итого</h2>
+          <dl className={styles.summaryValues}>
+            <div className={styles.summaryRow}><dt>Товары</dt><dd className={styles.total}>{formatMoney(cartTotalMinor(cart, checkedValidation), cart.currency)}</dd></div>
+            {deliveryOnNextStep ? <div className={styles.summaryRow}><dt>Доставка</dt><dd>На следующем шаге</dd></div> : null}
+          </dl>
+          <small className={styles.summaryNote}>Финальная сумма фиксируется после резерва.</small>
+          <details className={styles.taxSummary}>
+            <summary>Расчёт НДС</summary>
+            <VatBreakdown lines={cart.items.map(item => {
+              const checked = validationByItem.get(item.id);
+              return (checked?.current ?? checked?.previous)?.tax;
+            })} currency={cart.currency} />
+          </details>
+
+          <DmCheckbox checked={buyerConfirmed} disabled={locked || !buyerOrganization}
+            label={`Подтверждаю покупку от организации: ${buyerOrganization?.name ?? "организация не подтверждена"}`}
+            onChange={event => setConfirmedBuyer(event.target.checked ? confirmationKey : null)} />
+          {editor.hasDrafts ? <p className={styles.summaryNote} role="status">Сохраните или отмените введённое количество перед оформлением.</p> : null}
+          {checkedValidation?.hasChanges ? <DmButton
+            appearance={checkedValidation.requiresAcceptance ? "primary" : "secondary"}
+            icon={<ArrowSync20Regular aria-hidden="true" />}
+            onClick={onAcceptChanges} disabled={locked || editor.hasDrafts}>
+            {busy === "reprice" ? "Применяем изменения" : "Принять изменения"}
+          </DmButton> : null}
+          <DmButton appearance="primary" size="large" fullWidth disabled={!canProceed}
+            onClick={() => { if (canProceed) onCheckout(); }}>
+            {busy === "checkout" ? "Переходим к оформлению…" : "Оформить заказ"}
+          </DmButton>
+        </section>
+      </div>
+    </>}
+  </div>;
 }
