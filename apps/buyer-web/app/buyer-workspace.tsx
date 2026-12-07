@@ -61,16 +61,13 @@ import {
   useState,
 } from "react";
 import styles from "./page.module.css";
-import { BuyerServicesPanel } from "./buyer-services-panel";
 import { BuyerServicesMenu } from "./buyer-services-menu";
-import { BuyerOrders } from "./features/purchasing/buyer-orders";
 import type {
   Cart,
   CartValidation,
   ReviewDraft,
   SupplierOrder,
 } from "./features/purchasing/types";
-import { SmartCommercePanel } from "./smart-commerce-panel";
 import { loginUrl } from "./public-links";
 import { MarketplaceHeader } from "./features/marketplace-header/marketplace-header";
 import { useDeliveryContext } from "./features/marketplace-header/delivery-context";
@@ -90,11 +87,22 @@ import {
   rankSearchOffers,
 } from "./catalog-ranking";
 
-// Keep cart validation in the cart chunk; opening the catalog must not eagerly
-// download the CommonJS schema graph. Validation itself remains unchanged.
+// Cabinet sections load when opened so public catalog navigation stays small.
 const BuyerCart = dynamic(
   () => import("./features/purchasing/buyer-cart").then((module) => module.BuyerCart),
   { loading: () => <LoadingState label="Загружаем корзину" /> },
+);
+const BuyerOrders = dynamic(
+  () => import("./features/purchasing/buyer-orders").then((module) => module.BuyerOrders),
+  { loading: () => <LoadingState label="Загружаем заказы" /> },
+);
+const BuyerServicesPanel = dynamic(
+  () => import("./buyer-services-panel").then((module) => module.BuyerServicesPanel),
+  { loading: () => <LoadingState label="Загружаем раздел" /> },
+);
+const SmartCommercePanel = dynamic(
+  () => import("./smart-commerce-panel").then((module) => module.SmartCommercePanel),
+  { loading: () => <LoadingState label="Загружаем рекомендации" /> },
 );
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:4012/api";
