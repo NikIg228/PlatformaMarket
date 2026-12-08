@@ -1,3 +1,5 @@
+import { PrismaClient } from "@prisma/client";
+
 const base = process.env.API_URL ?? "http://127.0.0.1:4012/api";
 const actorId = "00000000-0000-4000-8000-000000000002";
 const operatorOrganizationId = "00000000-0000-4000-8000-000000000001";
@@ -19,10 +21,11 @@ async function request(path, options = {}) {
     );
   return response.status === 204 ? null : response.json();
 }
-const post = (path, body) =>
+const post = (path, body, headers) =>
   request(path, {
     method: "POST",
     body: body === undefined ? undefined : JSON.stringify(body),
+    headers,
   });
 const put = (path, body) =>
   request(path, { method: "PUT", body: JSON.stringify(body) });
@@ -121,19 +124,37 @@ for (const sellerId of [
     throw new Error("Test seller credential was not verified");
 }
 
-const cart = await post(`/buyers/${buyerOrganizationId}/carts`, {
-  currency: "KZT",
-});
+const prisma = new PrismaClient();
+const { id: buyerUserId } = await prisma.user.findUniqueOrThrow({
+  where: { email: "buyer@marketplace.local" },
+  select: { id: true },
+}).finally(() => prisma.$disconnect());
+const buyerHeaders = {
+  "x-user-id": buyerUserId,
+  "x-organization-id": buyerOrganizationId,
+};
+const cart = await post(
+  `/buyers/${buyerOrganizationId}/carts`,
+  { currency: "KZT" },
+  buyerHeaders,
+);
 for (const offerId of [
   "00000000-0000-4000-8000-000000000150",
   "00000000-0000-4000-8000-000000000160",
   "00000000-0000-4000-8000-000000000170",
   "00000000-0000-4000-8000-000000000210",
 ])
-  await post(`/carts/${cart.id}/items`, { offerId, quantity: 1 });
-const checkout = await post(`/carts/${cart.id}/checkout`, {
-  idempotencyKey: `four-suppliers-${Date.now()}`,
-});
+  await post(`/carts/${cart.id}/items`, { offerId, quantity: 1 }, buyerHeaders);
+const latestCart = await request(`/carts/${cart.id}`, { headers: buyerHeaders });
+const checkout = await post(
+  `/carts/${cart.id}/checkout`,
+  {
+    idempotencyKey: `four-suppliers-${Date.now()}`,
+    expectedVersion: latestCart.version,
+    deliveryRequest: { method: "PICKUP" },
+  },
+  buyerHeaders,
+);
 if (checkout.supplierOrders.length !== 4)
   throw new Error(
     `Expected four supplier orders, received ${checkout.supplierOrders.length}`,

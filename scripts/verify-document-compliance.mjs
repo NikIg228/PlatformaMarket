@@ -1,12 +1,17 @@
 import { mkdir, writeFile } from "node:fs/promises";
+import { PrismaClient } from "@prisma/client";
 import { waitForSentNotifications } from "./lib/ci-verification.mjs";
 
 const base = process.env.API_URL ?? "http://127.0.0.1:4012/api";
 const actorId = "00000000-0000-4000-8000-000000000002";
 const operatorOrganizationId = "00000000-0000-4000-8000-000000000001";
 const supplierOrganizationId = "00000000-0000-4000-8000-000000000020";
-const supplierUserId = "00000000-0000-4000-8000-000000000510";
 const buyerOrganizationId = "00000000-0000-4000-8000-000000000030";
+const prisma = new PrismaClient();
+const { id: supplierUserId } = await prisma.user.findUniqueOrThrow({
+  where: { email: "supplier@marketplace.local" },
+  select: { id: true },
+}).finally(() => prisma.$disconnect());
 const headers = {
   "content-type": "application/json",
   "x-user-id": actorId,
@@ -196,7 +201,10 @@ let notifications = [];
 const relevant = await waitForSentNotifications(async (remainingMs) => {
   const response = await request(
     `/notifications/organizations/${supplierOrganizationId}?limit=200`,
-    { signal: AbortSignal.timeout(Math.max(1, Math.min(5_000, remainingMs))) },
+    {
+      headers: supplierHeaders,
+      signal: AbortSignal.timeout(Math.max(1, Math.min(5_000, remainingMs))),
+    },
   );
   notifications = await response.json();
   return notifications.filter(({ aggregateId }) =>

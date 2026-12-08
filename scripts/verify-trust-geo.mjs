@@ -5,9 +5,7 @@ const base = process.env.API_URL ?? "http://127.0.0.1:4012/api";
 const prisma = new PrismaClient();
 const run = Date.now().toString(36);
 const buyerOrganizationId = "00000000-0000-4000-8000-000000000030";
-const buyerUserId = "00000000-0000-4000-8000-000000000500";
 const supplierOrganizationId = "00000000-0000-4000-8000-000000000020";
-const supplierUserId = "00000000-0000-4000-8000-000000000510";
 const operatorOrganizationId = "00000000-0000-4000-8000-000000000001";
 const operatorUserId = "00000000-0000-4000-8000-000000000002";
 const destinationAddressId = "00000000-0000-4000-8000-000000000503";
@@ -19,8 +17,6 @@ const identity = (actorId, organizationId) => ({
   "x-user-id": actorId,
   "x-organization-id": organizationId,
 });
-const buyerHeaders = identity(buyerUserId, buyerOrganizationId);
-const supplierHeaders = identity(supplierUserId, supplierOrganizationId);
 const operatorHeaders = identity(operatorUserId, operatorOrganizationId);
 
 async function request(
@@ -56,6 +52,12 @@ const patch = (path, body, headers = operatorHeaders, expected = 200) =>
   });
 
 try {
+  const [buyer, supplier] = await Promise.all([
+    prisma.user.findUniqueOrThrow({ where: { email: "buyer@marketplace.local" }, select: { id: true } }),
+    prisma.user.findUniqueOrThrow({ where: { email: "supplier@marketplace.local" }, select: { id: true } }),
+  ]);
+  const buyerHeaders = identity(buyer.id, buyerOrganizationId);
+  const supplierHeaders = identity(supplier.id, supplierOrganizationId);
   const rating = await request(
     `/trust/ratings/suppliers/${supplierOrganizationId}`,
     { headers: buyerHeaders },
@@ -227,9 +229,14 @@ try {
     buyerHeaders,
   );
   await post(`/carts/${cart.id}/items`, { offerId, quantity: 1 }, buyerHeaders);
+  const latestCart = await request(`/carts/${cart.id}`, { headers: buyerHeaders });
   const checkout = await post(
     `/carts/${cart.id}/checkout`,
-    { idempotencyKey: `verify-review-checkout-${run}` },
+    {
+      idempotencyKey: `verify-review-checkout-${run}`,
+      expectedVersion: latestCart.version,
+      deliveryRequest: { method: "PICKUP" },
+    },
     buyerHeaders,
   );
   const order = checkout.supplierOrders.find(
@@ -266,7 +273,7 @@ try {
   });
   const shipment = await prisma.shipment.create({ data: {
     supplierOrderId: order.id, warehouseId: warehouse.id, shipmentNumber: `TRUST-RECEIPT-${run}`,
-    method: "SUPPLIER_CITY", status: "IN_TRANSIT", recipientName: "Trust verification buyer",
+    method: "PICKUP", status: "IN_TRANSIT", recipientName: "Trust verification buyer",
     items: { create: receiptOrder.items.map(item => ({ supplierOrderItemId: item.id, quantity: item.quantity })) },
   }, include: { items: true } });
   await post(`/supplier-orders/${order.id}/workflow`, {
