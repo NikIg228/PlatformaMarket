@@ -131,6 +131,7 @@
 
 .wide {
   grid-column: 1 / -1;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .records,
@@ -190,7 +191,10 @@
     width: 100%;
   }
 
-  .form,
+  .form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .stats {
     grid-template-columns: 1fr;
   }
