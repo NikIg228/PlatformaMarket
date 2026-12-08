@@ -5,8 +5,8 @@ import { PrismaService } from "../../platform/prisma/prisma.service";
 import { BackgroundQueueService } from "../../platform/jobs/background-queue.service";
 import { InventoryService } from "./inventory.service";
 import { lockInventoryBalances } from "./lot-eligibility";
-import { expirableOrderStatuses, orderCanExpire } from "./reservation-lifecycle";
-import { metricFact } from "../commerce/commerce-metric-facts";
+import { expirableInvoiceStatuses, expirableOrderStatuses, orderCanExpire } from "./reservation-lifecycle";
+import { manualInvoiceHoldEnd, releaseManualInvoiceHold } from "./manual-invoice-reservation";
 
 const include = { items: { include: { reservation: { include: { externalReservation: true } } } }, transferClaims: true, paymentAllocation: true, shipments: true };
 
@@ -35,10 +35,13 @@ export class ReservationExpiryService implements OnModuleInit {
     const take = Math.min(Math.max(Math.floor(limit), 1), 25);
     const orders = await this.prisma.supplierOrder.findMany({ where: {
       supplierOrganizationId,
-      status: { in: [...expirableOrderStatuses] }, paymentStatus: "UNPAID", paymentAllocation: { is: null }, transferClaims: { none: {} }, shipments: { none: {} },
+      paymentStatus: "UNPAID", paymentAllocation: { is: null },
+      OR: [
+        { status: { in: [...expirableOrderStatuses] }, shipments: { none: {} }, manualInvoiceDueAt: null, transferClaims: { none: {} }, items: { some: { reservation: { is: { status: "ACTIVE", expiresAt: { lte: now } } } } } },
+        { status: { in: [...expirableInvoiceStatuses] }, manualInvoiceDocumentId: { not: null }, manualInvoiceDueAt: { lte: now }, manualReserveReleasedAt: null, OR: [{ manualReviewUntil: null }, { manualReviewUntil: { lte: now } }] },
+      ],
       checkout: { status: { in: ["COMPLETED", "FAILED"] } },
-      items: { some: { reservation: { is: { status: "ACTIVE", expiresAt: { lte: now } } } },
-        none: { reservation: { is: { OR: [{ status: "CONSUMED" }, { externalReservation: { isNot: null } }] } } } },
+      items: { none: { reservation: { is: { externalReservation: { isNot: null } } } } },
     }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], take, select: { id: true } });
     let expiredOrders = 0, standalone = 0;
     for (const { id } of orders) if (await this.expireOrder(id, now)) expiredOrders++;
@@ -58,12 +61,21 @@ export class ReservationExpiryService implements OnModuleInit {
       await lockInventoryBalances(tx, order.items.flatMap(item => item.reservation ? [item.reservation.inventoryBalanceId] : []));
       order = await tx.supplierOrder.findUniqueOrThrow({ where: { id: orderId }, include: { ...include, checkout: true } });
       if (!orderCanExpire(order, now)) return false;
+      if (manualInvoiceHoldEnd(order)) {
+        await releaseManualInvoiceHold(tx, order, now, id => this.inventory.releaseReservationInTransaction(tx, id, { actorId: null, organizationId: order.supplierOrganizationId }));
+        await tx.supplierOrder.update({ where: { id: order.id }, data: { manualReserveReleasedAt: now, version: { increment: 1 } } });
+        return true;
+      }
       for (const item of order.items) if (item.reservation?.status === "ACTIVE") await this.release(tx, item.reservation.id, order.supplierOrganizationId);
-      await tx.supplierOrderItem.updateMany({ where: { supplierOrderId: order.id }, data: { status: "CANCELLED", decisionReason: "Срок локального резерва истёк до заявления оплаты" } });
-      await tx.supplierOrder.update({ where: { id: order.id }, data: { status: order.status === "REJECTED" ? "REJECTED" : "CANCELLED", version: { increment: 1 } } });
-      if (order.checkout.status === "COMPLETED" && order.status !== "CANCELLED" && order.status !== "REJECTED")
-        await metricFact(tx, order.id, `cancelled:${order.id}`, "CANCELLED");
-      await tx.auditLog.create({ data: { actorId: null, organizationId: order.supplierOrganizationId, action: "order.reservation.expired", entityType: "SupplierOrder", entityId: order.id, after: { reason: "RESERVATION_EXPIRED", evaluatedAt: now.toISOString() } } });
+      if (["PENDING", "REVIEW_REQUIRED"].includes(order.proposalState)) {
+        await tx.supplierOrder.update({ where: { id: order.id }, data: { version: { increment: 1 } } });
+        await tx.auditLog.create({ data: { actorId: null, organizationId: order.supplierOrganizationId, action: "order.proposal.reservation_expired", entityType: "SupplierOrder", entityId: order.id, after: { evaluatedAt: now.toISOString(), orderCancelled: false } } });
+        await tx.outboxEvent.create({ data: { aggregateType: "SupplierOrder", aggregateId: order.id, eventType: "OrderProposalReservationExpired", payload: { supplierOrganizationId: order.supplierOrganizationId, buyerOrganizationId: order.buyerOrganizationId, orderId: order.id } } });
+        return true;
+      }
+      await tx.supplierOrder.update({ where: { id: order.id }, data: { version: { increment: 1 },
+        ...(["CONFIRMED", "AWAITING_PAYMENT", "PARTIALLY_CONFIRMED"].includes(order.status) ? { proposalState: "REVIEW_REQUIRED" as const } : {}) } });
+      await tx.auditLog.create({ data: { actorId: null, organizationId: order.supplierOrganizationId, action: "order.reservation.expired", entityType: "SupplierOrder", entityId: order.id, after: { reason: "RESERVATION_EXPIRED", evaluatedAt: now.toISOString(), orderCancelled: false } } });
       await tx.outboxEvent.create({ data: { aggregateType: "SupplierOrder", aggregateId: order.id, eventType: "OrderReservationExpired", payload: { supplierOrganizationId: order.supplierOrganizationId, buyerOrganizationId: order.buyerOrganizationId, orderId: order.id, reason: "RESERVATION_EXPIRED" } } });
       return true;
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 15000 }));

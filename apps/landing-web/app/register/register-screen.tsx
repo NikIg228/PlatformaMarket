@@ -1,5 +1,5 @@
 "use client";
-import { authRegistrationAcceptedSchema } from "@marketplace/schemas";
+import { agentCodeSchema, authRegistrationAcceptedSchema } from "@marketplace/schemas";
 import { withWorkspaceReturn } from "@marketplace/schemas/product-navigation";
 import { useProductReturn } from "../use-product-return";
 import styles from "../auth-split.module.css";
@@ -52,6 +52,8 @@ export default function RegisterPage() {
   const [capability, setCapability] = useState<AuthCapability>("BUYER");
   const [form, setForm] = useState(initialForm);
   const [passwordConfirmation, setPasswordConfirmation] = useState("");
+  const [agentCode, setAgentCode] = useState("");
+  const [agentCodeSource, setAgentCodeSource] = useState<"MANUAL" | "LINK">("MANUAL");
   const [registeredEmail, setRegisteredEmail] = useState<string | null>(null);
   const [delivery, setDelivery] = useState<"LOCAL_FILE" | "PROVIDER" | null>(null);
   const [busy, setBusy] = useState(false);
@@ -62,12 +64,20 @@ export default function RegisterPage() {
   const [correctingEmail, setCorrectingEmail] = useState(false);
 
   useEffect(() => {
-    const role = new URLSearchParams(window.location.search).get("role");
-    if (role === "supplier") setCapability("SUPPLIER");
+    const query = new URLSearchParams(window.location.search);
+    if (query.get("role") !== "supplier") return;
+    setCapability("SUPPLIER");
+    const invitation = agentCodeSchema.safeParse(query.get("agent"));
+    if (invitation.success) {
+      setAgentCode(invitation.data);
+      setAgentCodeSource("LINK");
+    }
   }, []);
 
   const errors = useMemo(() => registrationErrors(form, passwordConfirmation), [form, passwordConfirmation]);
-  const canSubmit = Object.values(errors).every((value) => !value);
+  const normalizedAgentCode = capability === "SUPPLIER" ? agentCode.trim() : "";
+  const agentCodeError = normalizedAgentCode && !agentCodeSchema.safeParse(normalizedAgentCode).success ? "Введите 16 символов кода агента" : undefined;
+  const canSubmit = !agentCodeError && Object.values(errors).every((value) => !value);
 
   const update = <Key extends keyof RegistrationForm>(
     key: Key,
@@ -99,6 +109,7 @@ export default function RegisterPage() {
           marketingConsent: false,
           email: form.email.trim().toLowerCase(),
           capability,
+          ...(normalizedAgentCode ? { agentCode: normalizedAgentCode, agentCodeSource } : {}),
           consentVersion: "2026-07-17",
           source: "landing_registration",
           idempotencyKey: idempotencyKey.current,
@@ -136,10 +147,6 @@ export default function RegisterPage() {
           aria-labelledby="registration-complete-title"
         >
           <AuthBrand />
-          <p className="eyebrow">Регистрация почти завершена</p>
-          <div className="successMark" aria-hidden="true">
-            ✓
-          </div>
           <h1 id="registration-complete-title">{delivery === "LOCAL_FILE" ? "Письмо сохранено локально" : "Проверьте почту"}</h1>
           <p>
             {delivery === "LOCAL_FILE" ? "Тестовое письмо для " : "Мы передали на доставку письмо для "}<strong>{registeredEmail}</strong>. Перейдите
@@ -196,7 +203,7 @@ export default function RegisterPage() {
         </p>
         <AuthRolePicker
           value={capability}
-          onChange={setCapability}
+          onChange={value => { idempotencyKey.current = null; setCapability(value); }}
           disabled={busy}
           registration
         />
@@ -261,14 +268,14 @@ export default function RegisterPage() {
             />
           </DmField>
           <DmField
-            label="БИН"
+            label={capability === "SUPPLIER" ? "БИН или ИИН" : "БИН"}
             typography="auth"
             required
             validationState={submitted && errors.bin ? "error" : "none"}
             validationMessage={submitted ? errors.bin : undefined}
           >
             <DmInput
-              aria-label="БИН"
+              aria-label={capability === "SUPPLIER" ? "БИН или ИИН" : "БИН"}
               placeholder="12 цифр без пробелов"
               inputMode="numeric"
               maxLength={12}
@@ -280,6 +287,18 @@ export default function RegisterPage() {
               required
             />
           </DmField>
+          {capability === "SUPPLIER" ? <div style={{ gridColumn: "1 / -1" }}>
+            <DmField label="Код агента (необязательно)" typography="auth"
+              validationState={submitted && agentCodeError ? "error" : "none"}
+              validationMessage={submitted ? agentCodeError : undefined}>
+              <DmInput value={agentCode} maxLength={16} autoComplete="off" spellCheck={false} disabled={busy}
+                onChange={(_, data) => {
+                  idempotencyKey.current = null;
+                  setAgentCode(data.value.toUpperCase());
+                  setAgentCodeSource("MANUAL");
+                }} />
+            </DmField>
+          </div> : null}
           <DmField
             typography="auth"
             label="Пароль"

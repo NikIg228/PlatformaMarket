@@ -5,7 +5,28 @@ import { paymentReviewStatusSchema, paymentSummarySchema, paymentReductionLineSc
 import { orderReturnSchema, returnKindSchema, returnLineSchema } from "./order-returns.js";
 
 const command = { expectedVersion: z.number().int().positive(), idempotencyKey: z.string().uuid() };
+const tripNumber = z.union([z.literal(1), z.literal(2)]);
+const platformaCarrierStatus = z.enum(["BOOKED", "IN_TRANSIT", "HANDED_OVER", "CANCELLED"]);
+const platformaBookingIssue = z.enum(["RESPONSE_UNKNOWN", "REJECTED", "NOT_BOOKED"]);
+export const platformaDeliveryProgressSchema = z.object({ number: tripNumber, deliveryPaid: z.boolean(), goodsPaid: z.boolean(), ready: z.boolean(),
+  carrierRequest: z.string().nullable(), blocked: z.boolean(), carrierStatus: platformaCarrierStatus.nullable(),
+  bookingIssue: platformaBookingIssue.nullable().optional(),
+  canCancel: z.boolean(), refund: z.object({ reference: z.string(), amountMinor: z.string(), refundedAt: z.iso.datetime() }).nullable() });
+const partQuantity = z.string().regex(/^\d{1,12}(\.\d{1,6})?$/).refine(value => /[1-9]/.test(value));
+export const paidPartLineSchema = z.object({ itemId: z.uuid(), quantity: partQuantity });
+export const orderPaidPartSchema = z.object({
+  id: z.uuid(), status: z.enum(["PENDING", "ACCEPTED", "REJECTED", "SUPERSEDED", "STOCK_REVIEW"]),
+  amountMinor: z.string(), deliveryAmountMinor: z.string(),
+  items: z.array(paidPartLineSchema.extend({ previousQuantity: z.string(), unitPriceMinor: z.string(), amountMinor: z.string() })),
+});
 export const orderWorkflowCommandSchema = z.discriminatedUnion("action", [
+  z.object({ ...command, action: z.literal("PAY_PLATFORM_DELIVERY"), tripNumber }),
+  z.object({ ...command, action: z.literal("READY_PLATFORM_DELIVERY"), tripNumber }),
+  z.object({ ...command, action: z.literal("UPDATE_PLATFORMA_TEST_CARRIER"), tripNumber, status: z.enum(["IN_TRANSIT", "HANDED_OVER"]) }),
+  z.object({ ...command, action: z.literal("RECONCILE_PLATFORMA_TEST_BOOKING"), tripNumber }),
+  z.object({ ...command, action: z.literal("CANCEL_PLATFORMA_DELIVERY"), tripNumber }),
+  z.object({ ...command, action: z.literal("PROPOSE_PAID_PART"), items: z.array(paidPartLineSchema).min(1).max(500) }),
+  z.object({ ...command, action: z.literal("DECIDE_PAID_PART"), partId: z.uuid(), accepted: z.boolean() }),
   z.object({ ...command, action: z.literal("REQUEST_RETURN"), kind: returnKindSchema, reason: z.string().trim().min(3).max(2000), items: z.array(returnLineSchema).max(500).default([]) }),
   z.object({ ...command, action: z.literal("DECIDE_RETURN"), returnId: z.uuid(), accepted: z.boolean(), reason: z.string().trim().min(3).max(2000) }),
   z.object({ ...command, action: z.literal("SEND_RETURN_GOODS"), returnId: z.uuid() }),
@@ -16,9 +37,11 @@ export const orderWorkflowCommandSchema = z.discriminatedUnion("action", [
   z.object({ ...command, action: z.literal("RECEIVE_SHIPMENT"), shipmentId: z.string().uuid(), items: z.array(z.object({ shipmentItemId: z.string().uuid(), deliveredQuantity: z.string().regex(/^\d{1,12}(\.\d{1,6})?$/) })).min(1).max(500) }),
   z.object({ ...command, action: z.literal("ACCEPT_COMPOSITION") }),
   z.object({ ...command, action: z.literal("ISSUE_INVOICE"), documentId: z.string().uuid(), previewChecksum: z.string().regex(/^[a-f0-9]{64}$/).optional() }),
-  z.object({ ...command, action: z.literal("REPORT_TRANSFER"), documentId: z.string().uuid(), invoiceDocumentId: z.string().uuid(), amountMinor: z.string().regex(/^[1-9]\d{0,19}$/), paidAt: z.string().datetime(), comment: z.string().trim().max(2000).default("") }),
+  z.object({ ...command, action: z.literal("REPORT_TRANSFER"), documentId: z.string().uuid().optional(), invoiceDocumentId: z.string().uuid(), amountMinor: z.string().regex(/^[1-9]\d{0,19}$/), paidAt: z.string().datetime(), comment: z.string().trim().max(2000).default("") }),
   z.object({ ...command, action: z.literal("REQUEST_PAYMENT_DETAILS"), comment: z.string().trim().min(3).max(2000) }),
   z.object({ ...command, action: z.literal("CONFIRM_TRANSFER"), claimId: z.string().uuid(), receivedAmountMinor: positiveMinorAmountSchema.optional() }),
+  z.object({ ...command, action: z.literal("RECORD_LATE_TRANSFER"), bankReference: z.string().trim().min(3).max(120), paidAt: z.iso.datetime(), receivedAmountMinor: positiveMinorAmountSchema }),
+  z.object({ ...command, action: z.literal("DECLARE_LATE_REFUND"), reason: z.string().trim().min(3).max(2000) }),
   z.object({ ...command, action: z.literal("RECORD_TRANSFER_CHECK"), claimId: z.uuid(), nextCheckAt: z.iso.datetime(), comment: z.string().trim().min(3).max(2000) }),
   z.object({ ...command, action: z.literal("OPEN_PAYMENT_DISPUTE"), claimId: z.uuid(), reason: z.string().trim().min(3).max(2000) }),
   z.object({ ...command, action: z.literal("PROPOSE_PAYMENT_REDUCTION"), items: z.array(paymentReductionLineSchema).min(1).max(500), reason: z.string().trim().min(3).max(2000) }),
@@ -26,9 +49,12 @@ export const orderWorkflowCommandSchema = z.discriminatedUnion("action", [
   z.object({ ...command, action: z.literal("CANCEL"), reason: z.string().trim().min(3).max(2000), transferNotMade: z.literal(true) }),
 ]);
 export const orderWorkflowEventSchema = z.object({ id: z.string().uuid(), action: z.string(), actorId: z.string().uuid(), organizationId: z.string().uuid(), createdAt: z.string(), details: z.record(z.string(), z.unknown()) });
-export const orderTransferClaimSchema = z.object({ id: z.string().uuid(), invoiceDocumentId: z.string().uuid(), documentId: z.string().uuid(), amountMinor: z.string(), currency: z.string(), paidAt: z.string(), comment: z.string(), status: paymentReviewStatusSchema, createdAt: z.string(), confirmedAt: z.string().nullable(), confirmedById: z.string().uuid().nullable(), receivedAmountMinor: z.string().nullable().optional(), checkedAt: z.string().nullable().optional(), nextCheckAt: z.string().nullable().optional(), supportTicketId: z.uuid().nullable().optional() });
+export const orderTransferClaimSchema = z.object({ id: z.string().uuid(), invoiceDocumentId: z.string().uuid(), documentId: z.string().uuid().nullable(), amountMinor: z.string(), currency: z.string(), paidAt: z.string(), comment: z.string(), status: paymentReviewStatusSchema, createdAt: z.string(), confirmedAt: z.string().nullable(), confirmedById: z.string().uuid().nullable(), receivedAmountMinor: z.string().nullable().optional(), checkedAt: z.string().nullable().optional(), nextCheckAt: z.string().nullable().optional(), supportTicketId: z.uuid().nullable().optional() });
 export const orderReservationStateSchema = z.object({ status: z.enum(["NONE", "ACTIVE", "DUE", "HELD_TRANSFER", "HELD_EXTERNAL", "SETTLED", "EXPIRED"]), expiresAt: z.string().datetime().nullable() });
-export const orderWorkflowResponseSchema = z.object({ orderId: z.string().uuid(), order: supplierOrderResponseSchema, supplierContacts: supplierOrderContactsSchema.optional(), version: z.number().int(), status: z.string(), paymentStatus: z.string(), invoiceDocumentId: z.string().uuid().nullable(), claims: z.array(orderTransferClaimSchema), events: z.array(orderWorkflowEventSchema), reservationState: orderReservationStateSchema.optional(), paymentSummary: paymentSummarySchema.optional(), reductions: z.array(paymentReductionSchema).optional(), paymentReviewConfigured: z.boolean().optional(), returns: z.array(orderReturnSchema).optional() });
+export const manualInvoiceReservationSchema = z.object({ dueAt: z.iso.datetime(), reviewUntil: z.iso.datetime().nullable(), releasedAt: z.iso.datetime().nullable(), timezone: z.string().optional() });
+export const orderWorkflowResponseSchema = z.object({ orderId: z.string().uuid(), order: supplierOrderResponseSchema, supplierContacts: supplierOrderContactsSchema.optional(), version: z.number().int(), status: z.string(), paymentStatus: z.string(), paymentChannel: z.enum(["CARD", "BANK_TRANSFER"]).optional(), invoiceDocumentId: z.string().uuid().nullable(), claims: z.array(orderTransferClaimSchema), events: z.array(orderWorkflowEventSchema), reservationState: orderReservationStateSchema.optional(), manualInvoiceReservation: manualInvoiceReservationSchema.optional(), paymentSummary: paymentSummarySchema.optional(), reductions: z.array(paymentReductionSchema).optional(), paymentReviewConfigured: z.boolean().optional(), returns: z.array(orderReturnSchema).optional(), paidParts: z.array(orderPaidPartSchema).optional(), canProposePaidPart: z.boolean().optional(),
+  testWaybillSigning: z.literal(true).optional(),
+  platformaDelivery: z.object({ recipientName: z.string(), enabled: z.boolean(), trips: z.array(platformaDeliveryProgressSchema) }).optional() });
 export const orderWorkflowResultSchema = z.object({ orderId: z.string().uuid(), version: z.number().int(), status: z.string(), paymentStatus: z.string(), eventId: z.string().uuid(), cartId: z.uuid().optional() });
 export type OrderWorkflowCommand = z.infer<typeof orderWorkflowCommandSchema>;
 export type OrderWorkflowResponse = z.infer<typeof orderWorkflowResponseSchema>;

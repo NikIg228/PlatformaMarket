@@ -33,6 +33,26 @@ public final class NcaIdentityFixtures {
         X509Certificate root = cert(Files.readAllBytes(sdk.resolve("Keys and Certs/CA_Test/ROOT/root_test_gost_2022.cer")));
         X509Certificate issuer = cert(Files.readAllBytes(sdk.resolve("Keys and Certs/CA_Test/NCA/nca_gost2022_test.cer")));
         root.verify(root.getPublicKey(), P.getName()); issuer.verify(root.getPublicKey(), P.getName());
+        if (args[2].equals("verify-detached") && args.length == 5) {
+            byte[] original = Files.readAllBytes(Paths.get(args[3]));
+            byte[] cms = Files.readAllBytes(Paths.get(args[4]));
+            CMSSignedData parsed = CMSUtil.parseAsCMS(cms);
+            List<X509Certificate> signers = CMSUtil.getSignerCertificates(parsed, P);
+            if (parsed.getSignedContent() != null || parsed.getSignerInfos().size() != 1 || signers.size() != 1)
+                throw new Exception("Expected a detached CMS with one signer");
+            X509Certificate signer = signers.get(0);
+            signer.verify(issuer.getPublicKey(), P.getName());
+            if (!signer.getIssuerX500Principal().equals(issuer.getSubjectX500Principal()))
+                throw new Exception("Not an SDK test certificate");
+            signer.checkValidity();
+            try {
+                CMSUtil.verifyCMS(cms, original, P);
+                System.out.println("VERIFIED");
+            } catch (Exception invalidSignature) {
+                System.out.println("INVALID_SIGNATURE");
+            }
+            return;
+        }
         if (args[2].equals("policy")) {
             Properties policy = new Properties(); policy.setProperty("profile", "TEST");
             save(policy, output, "signer.root", root); save(policy, output, "signer.issuer", issuer);

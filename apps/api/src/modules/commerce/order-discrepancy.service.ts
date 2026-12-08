@@ -11,6 +11,7 @@ import type { SupplierActorContext } from "../suppliers/supplier-access.service"
 import { discrepancyEligibleStatuses, discrepancyTransition, validateDiscrepancyStatement } from "./order-discrepancy.rules";
 import { resupplyInclude, resupplyView } from "./order-resupply.rules";
 import { dispatchResupply } from "./order-resupply";
+import { correctAgentReceipt } from "./agent-receipt-correction";
 
 const shipmentInclude = { ...resupplyInclude, items: { orderBy: { id: "asc" as const }, include: { supplierOrderItem: { include: {
   reservation: { include: { externalReservation: true } }, offer: { include: { packaging: true } }, productVariant: { include: { product: true, saleUnit: true } },
@@ -112,6 +113,7 @@ export class OrderDiscrepancyService {
           !input.sourceDocumentId && (input.sourceDocumentVersion !== null || input.sourceDocumentChecksum !== null)) throw conflict("Версия исходной накладной недоступна или изменилась");
         source = discrepancySourceSchema.parse({ orderVersion: order.version, shipmentVersion: shipment.version, shipmentNumber: shipment.shipmentNumber,
           documentId: doc?.id ?? null, documentVersion: doc?.version ?? null, documentChecksum: doc?.checksumSha256 ?? null,
+          ...(doc ? { documentNumber: doc.documentNumber } : {}),
           documentSnapshot: doc?.dataSnapshot ?? null, lines: sourceLines(shipment), sourceReceiptEventId: input.sourceReceiptEventId });
         statement = input.statement;
       } else {
@@ -131,6 +133,11 @@ export class OrderDiscrepancyService {
       const claim = input.action === "CREATE" ? await tx.orderDiscrepancy.create({ data: { supplierOrderId: orderId, shipmentId: shipment.id,
         previousDiscrepancyId: input.previousDiscrepancyId, statement: json(statement), source: json(source) } })
         : await tx.orderDiscrepancy.update({ where: { id: current!.id }, data: { statement: json(statement), ...transition, version: { increment: 1 } } });
+      if (["RESPOND", "DECIDE"].includes(input.action) && transition.status === "AGREED" &&
+        (transition.resolution ?? current?.resolution) === "CORRECTION" && statement.kind === "RECEIPT_ERROR" &&
+        source.sourceReceiptEventId && statement.lines.every(line => new Prisma.Decimal(line.actualQuantity).isZero())) {
+        await correctAgentReceipt(tx, order.supplierOrganizationId, source.sourceReceiptEventId, claim.id, context);
+      }
       const result: OrderDiscrepancyResult = { orderId, discrepancyId: claim.id, version: claim.version, status: transition.status, eventId: randomUUID() };
       const details = resupply ?? (input.action === "SUBMIT" ? { statement, source } : input.action === "RESPOND" ? { decision: input.decision, reason: input.reason, resolution: input.resolution } : input.action === "DECIDE" ? { accepted: input.accepted, reason: input.reason } : { statement });
       await tx.orderDiscrepancyEvent.create({ data: { id: result.eventId, supplierOrderId: orderId, discrepancyId: claim.id, ...context,

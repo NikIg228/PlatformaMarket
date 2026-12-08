@@ -102,6 +102,7 @@ export function AddOfferWizard({ api, supplierId }: { api: MarketplaceApiClient;
         <h2>Найдите товар в каталоге</h2>
         <DmSearch aria-label="Товар, артикул или штрихкод" placeholder="Найти товар" value={q} maxLength={160} onChange={setQ} disabled={busy} onSearch={value => void search(false, value)} />
         <p className={s.hint}>Введите название, артикул производителя или цифры под штрихкодом (GTIN).</p>
+        <div><DmButton as="a" href="/supplier/products/new?request=1" appearance="subtle">Нет товара в каталоге? Подать заявку</DmButton></div>
         {busy ? <LoadingState label="Ищем товары" /> : null}
         {options?.items.length === 0 ? <div className={s.empty}><h3>Товар не найден</h3><p>Попробуйте другой запрос или подайте заявку на новый товар.</p></div> : null}
         <div className={s.results}>{options?.items.map(item => <div className={s.result} key={item.id}>
@@ -109,7 +110,6 @@ export function AddOfferWizard({ api, supplierId }: { api: MarketplaceApiClient;
           <DmButton disabled={busy || !item.packagings.length} onClick={() => void select(item)} aria-label={`Выбрать ${item.sku ?? item.name}`}>Выбрать</DmButton>
         </div>)}</div>
         {options?.nextCursor ? <DmButton disabled={busy} onClick={() => void search(true)}>Показать ещё варианты</DmButton> : null}
-        <div className={s.footer}><a href="/supplier/products/new?request=1">Не нашли товар? Подать заявку</a></div>
       </> : null}
       {step === 1 && selected ? <>
         <h2>Выберите упаковку</h2>

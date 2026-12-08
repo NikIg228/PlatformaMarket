@@ -1,4 +1,5 @@
 import { verifyWave1Security } from "./lib/verify-wave1-security.mjs";
+import { verifyPurchaseDraft } from "./lib/verify-purchase-draft.mjs";
 import { verifyNineSecurity } from "./lib/verify-nine-security.mjs";
 import { verifyOrderInvoices } from "./lib/verify-order-invoices.mjs";
 import { spawn, spawnSync } from "node:child_process";
@@ -14,7 +15,7 @@ import { verifyOfferCommercial } from "./lib/verify-offer-commercial.mjs";
 import { verifyCatalogAdmission } from "./lib/verify-catalog-admission.mjs";
 import { verifyStockQuantities } from "./lib/verify-stock-quantities.mjs";
 import { verifyCartRecovery } from "./lib/verify-cart-recovery.mjs";
-import { verifyPersonalCart, verifyPersonalCartUpgrade } from "./lib/verify-personal-cart.mjs";
+import { verifyRetiredPersonalCart } from "./lib/verify-personal-cart.mjs";
 import { verifySupplierStorefront, verifyStorefrontUpgrade } from "./lib/verify-supplier-storefront.mjs";
 import { verifySupplierCalendar, verifySupplierCalendarUpgrade } from "./lib/verify-supplier-calendar.mjs";
 import { verifyOrderResponse, verifyOrderResponseUpgrade } from "./lib/verify-order-response.mjs";
@@ -230,7 +231,7 @@ async function createFixtureCatalog() {
       },
     });
     const warehouse = await tx.warehouse.create({
-      data: { supplierOrganizationId: supplier.id, code: runId, name: `Test warehouse ${runId}` },
+      data: { supplierOrganizationId: supplier.id, code: runId, name: `Test warehouse ${runId}`, addressLine: "Synthetic warehouse, building 10" },
     });
     const startsAt = new Date(Date.now() - 60_000);
     const endsAt = new Date(Date.now() + 24 * 60 * 60_000);
@@ -307,6 +308,10 @@ async function createFixtureCatalog() {
       },
     });
     fixture.offerIds.push(offer.id);
+    await prisma.offerDeliveryOption.createMany({data:[
+      {offerId:offer.id,warehouseId:warehouse.id,method:'PICKUP',priceType:'FREE'},
+      {offerId:offer.id,warehouseId:warehouse.id,method:'SUPPLIER_CITY',priceType:'PRICE_ON_REQUEST'},
+    ]});
     await prisma.offerPublication.create({
       data: {
         offerId: offer.id,
@@ -673,7 +678,7 @@ try {
   } else if (wave1SecurityOnly) {
     await verifyWave1Security({ prisma, createBuyer, request, runId });
   } else if (invoiceOnly) {
-    await verifyOrderInvoices({ prisma, createBuyer, createCartWithItem, request, runId, assert, supplierId: fixture.supplierId, offers: [rollbackOffer, idempotencyOffer], storageRoot, waybills: !invoiceOnly || waybillOnly, discrepancies: discrepanciesOnly, resupply: resupplyOnly });
+    await verifyOrderInvoices({ prisma, createBuyer, createCartWithItem, request, runId, assert, supplierId: fixture.supplierId, offers: [rollbackOffer, idempotencyOffer], paidPartOffer: lotOffers[20], storageRoot, waybills: !invoiceOnly || waybillOnly, discrepancies: discrepanciesOnly, resupply: resupplyOnly });
     console.log(resupplyOnly ? "Focused PostgreSQL resupply verification PASS" : discrepanciesOnly ? "Focused PostgreSQL discrepancy verification PASS" : "Focused PostgreSQL invoice verification PASS");
   } else if (vatOnly) {
     await verifySupplierVat({ prisma, createBuyer, createCartWithItem, request, runId, assert, supplierId: fixture.supplierId, offers: [rollbackOffer, idempotencyOffer] });
@@ -686,6 +691,7 @@ try {
       createBuyer, request, runId, assert });
     console.log("Focused PostgreSQL commercial verification PASS");
   } else {
+  await verifyPurchaseDraft({prisma,createBuyer,createCartWithItem,request,offerId:rollbackOffer.offerId,runId,assert});
   await verifyStockQuantities({ prisma, offer: rollbackOffer, supplierId: fixture.supplierId, createBuyer, request, runId, assert });
   await verifyCatalogAdmission({ prisma, offer: rollbackOffer, publicBuyer: tenantOwner, foreignBuyer: foreignTenant, supplierId: fixture.supplierId, request, runId, assert });
   await verifySupplierCalendarUpgrade(prisma, assert);
@@ -694,8 +700,7 @@ try {
   await verifyOrderResponse({ prisma, fixture, request, runId, assert, createBuyer, createCartWithItem, offerId: snapshotOffer.offerId });
   await verifyStorefrontUpgrade(prisma, assert);
   await verifySupplierStorefront({ prisma, fixture, request, runId, assert });
-  await verifyPersonalCartUpgrade(prisma, assert);
-  await verifyPersonalCart({ prisma, apiBase, offerId: snapshotOffer.offerId, createBuyer, runId, assert });
+  await verifyRetiredPersonalCart({ apiBase, assert });
   await verifyCheckoutSnapshot({ prisma, databaseUrl, offerId: snapshotOffer.offerId,
     createBuyer, createCartWithItem, runId, assert });
   await verifyContractLifecycle({ prisma, createBuyer, runId });
@@ -973,7 +978,7 @@ try {
       "Failed checkout was not fully compensated",
     );
 
-  await verifyOrderInvoices({ prisma, createBuyer, createCartWithItem, request, runId, assert, supplierId: fixture.supplierId, offers: [rollbackOffer, idempotencyOffer], storageRoot, waybills: !invoiceOnly || waybillOnly, discrepancies: discrepanciesOnly });
+  await verifyOrderInvoices({ prisma, createBuyer, createCartWithItem, request, runId, assert, supplierId: fixture.supplierId, offers: [rollbackOffer, idempotencyOffer], paidPartOffer: lotOffers[20], storageRoot, waybills: !invoiceOnly || waybillOnly, discrepancies: discrepanciesOnly });
   await verifyOrderInvoices({ prisma, createBuyer: index => createBuyer(index + 4), createCartWithItem, request, runId: `${runId}-resupply`, assert,
     supplierId: fixture.supplierId, offers: [rollbackOffer, idempotencyOffer], storageRoot, resupply: true });
   await verifySupplierVat({ prisma, createBuyer, createCartWithItem, request, runId, assert, supplierId: fixture.supplierId, offers: [rollbackOffer, idempotencyOffer] });

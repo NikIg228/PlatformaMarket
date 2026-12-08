@@ -1,5 +1,5 @@
 /* Order workspace: shared supplier and clinic detail. */
-.dm-order-detail { display:grid; gap:var(--dm-space-6); min-width:0; }
+.dm-order-detail { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--dm-space-6); min-width:0; }
 .dm-order-identity { display:grid; gap:var(--dm-space-3); }
 .dm-order-identity>a { width:fit-content; color:var(--dm-text-muted); font-size:var(--dm-font-size-body); text-decoration:none; }
 .dm-order-identity>div { display:flex; align-items:center; flex-wrap:wrap; gap:var(--dm-space-3); }
@@ -56,6 +56,7 @@
 .dm-order-tab-panel[hidden] { display:none; }
 .dm-order-document { display:flex; justify-content:space-between; align-items:center; gap:var(--dm-space-3); border-bottom:1px solid var(--dm-border); padding:var(--dm-space-4) 0; }
 @media(max-width:800px) {
+ .dm-order-detail { overflow-wrap:anywhere; }
  .dm-order-columns { grid-template-columns:minmax(0,1fr); }
  .dm-order-overview,.dm-order-card { padding:var(--dm-space-4); }
  .dm-order-overview-main { align-items:stretch; flex-direction:column; gap:var(--dm-space-4); }
@@ -64,6 +65,8 @@
  .dm-order-stages { gap:var(--dm-space-2) var(--dm-space-3); }
  .dm-order-item { flex-wrap:wrap; gap:var(--dm-space-2); }
  .dm-order-actions { width:100%; }
+ .dm-order-tabs { overflow-x:visible; }
+ .dm-order-tabs .dm-navigation-tabs[role="tablist"] { flex-wrap:wrap; min-width:0; }
 }
 .dm-order-main { display:grid; gap:var(--dm-space-6); min-width:0; align-content:start; }
 .dm-order-detail .dm-order-payment-summary .mp-section { padding:0; }

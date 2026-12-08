@@ -12,17 +12,21 @@ function fixture() {
     inventoryBalances: [{ id: "balance", warehouseId: "warehouse", quantityAvailable: decimal("10"), lots: [], _count: { lots: 0 } }] };
   const db = { supplierOffer: { findFirst: vi.fn().mockResolvedValue(offer) } };
   const agreements = { assertActive: vi.fn() };
-  return { offer, db, agreements, run: (buyer: string | null = null, quantity = 2.5) => resolveCartOffer(db as never, agreements, buyer, "offer", quantity, "KZT") };
+  return { offer, db, agreements, run: (buyer: string = "buyer", quantity = 2.5) => resolveCartOffer(db as never, agreements, buyer, "offer", quantity, "KZT") };
 }
 describe("shared cart offer resolution", () => {
-  it("personal conditions exclude organization prices and use exact totals", async () => {
-    const t = fixture(); const value = await t.run();
-    expect(value.pricingSnapshot).toMatchObject({ source: "BASE", unitPriceMinor: "9007199254740993", totalPriceMinor: "22517998136852483" });
-    expect(t.db.supplierOffer.findFirst).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ publication: { is: { status: "PUBLISHED", marketplaceVisible: true } } }),
-      include: expect.objectContaining({ contractPrices: expect.objectContaining({ where: expect.objectContaining({ id: { in: [] } }) }) }),
-    }));
-    expect(t.agreements.assertActive).toHaveBeenCalledWith("supplier");
+  it.each([0, -1, 100.000001, 101, 1e20, NaN, Infinity, 0.0000001])("rejects invalid quantity %s before pricing or stock lookup", async quantity => {
+    const t = fixture();
+    await expect(t.run("buyer", quantity)).rejects.toMatchObject({status:400});
+    expect(t.db.supplierOffer.findFirst).not.toHaveBeenCalled();
+  });
+  it("allows exactly 100 while retaining minimum/step and stock checks", async () => {
+    const t = fixture();
+    expect((await t.run("buyer",100)).pricingSnapshot.fulfillmentStatus).toBe("INSUFFICIENT_STOCK");
+  });
+  it("rejects a missing clinic before looking up an offer", async () => {
+    const t = fixture(); await expect(t.run("")).rejects.toMatchObject({ status: 403 });
+    expect(t.db.supplierOffer.findFirst).not.toHaveBeenCalled();
   });
   it("organizational resolution retains private contracts and publication rules", async () => {
     const t = fixture(); const value = await t.run("buyer");
@@ -33,11 +37,11 @@ describe("shared cart offer resolution", () => {
   });
   it("rejects private buyer restrictions even if the caller knows the offer ID", async () => {
     const t = fixture(); t.offer.publication.allowedBuyerIds = ["buyer"];
-    await expect(t.run()).rejects.toMatchObject({ status: 403 });
+    await expect(t.run("other")).rejects.toMatchObject({ status: 403 });
     await expect(t.run("buyer")).resolves.toBeTruthy();
   });
   it("rejects invalid UOM increments and reports stock without reserving it", async () => {
-    const t = fixture(); await expect(t.run(null, 0.7)).rejects.toMatchObject({ status: 400 });
+    const t = fixture(); await expect(t.run("buyer", 0.7)).rejects.toMatchObject({ status: 400 });
     t.offer.inventoryBalances[0].quantityAvailable = decimal("0");
     expect((await t.run()).pricingSnapshot.fulfillmentStatus).toBe("OUT_OF_STOCK");
   });

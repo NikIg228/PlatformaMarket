@@ -7,6 +7,7 @@ import jwt from "jsonwebtoken";
 import { Prisma } from "@prisma/client";
 import { environment } from "../../platform/config/environment";
 import { PrismaService } from "../../platform/prisma/prisma.service";
+import { hasMfaAuthentication, MFA_REQUIRED_MESSAGE } from "../../platform/security/mfa-policy";
 import { OidcVerifierService } from "./oidc-verifier.service";
 import { OnboardingService } from "../onboarding/onboarding.service";
 import { PlatformAuthorityPolicy } from "../access-control/platform-authority.policy";
@@ -45,10 +46,10 @@ export class AuthSessionsService {
     return { key, algorithm: config.JWT_PRIVATE_KEY ? "RS256" as const : "HS256" as const };
   }
 
-  private issueAccessToken(userId: string, organizationIds: string[], activeOrganizationId: string | null, authMethods: string[], sessionId: string, personal = false) {
+  private issueAccessToken(userId: string, organizationIds: string[], activeOrganizationId: string | null, authMethods: string[], sessionId: string) {
     const config = environment();
     const signing = this.signingKey();
-    return jwt.sign({ organization_ids: organizationIds, organization_id: activeOrganizationId ?? undefined, amr: authMethods, ...(personal ? { personal: true } : {}) }, signing.key, {
+    return jwt.sign({ organization_ids: organizationIds, organization_id: activeOrganizationId ?? undefined, amr: authMethods }, signing.key, {
       algorithm: signing.algorithm,
       subject: userId,
       issuer: config.JWT_ISSUER ?? "dentmarket-kz",
@@ -73,18 +74,6 @@ export class AuthSessionsService {
       capabilities: organization.capabilities.map(item => item.capability).filter((value): value is "BUYER" | "SUPPLIER" => value === "BUYER" || value === "SUPPLIER") })).filter(item => item.capabilities.length > 0);
   }
 
-  async currentPersonalSession(refreshToken: string | undefined, csrfToken: string | undefined) {
-    if (!refreshToken || !csrfToken || csrfToken.length < 24) return null;
-    const session = await this.prisma.authSession.findFirst({
-      where: { refreshTokenHash: hash(refreshToken), status: "ACTIVE", expiresAt: { gt: new Date() }, user: { status: "ACTIVE" } },
-      include: { user: { select: { id: true, displayName: true } } },
-    });
-    if (!session || session.authMethods.includes("operator_password")) return null;
-    return { user: session.user, sessionId: session.id, mode: "PERSONAL" as const,
-      accessToken: this.issueAccessToken(session.userId, [], null, session.authMethods, session.id, true),
-      accessTokenExpiresIn: environment().AUTH_ACCESS_TOKEN_TTL_SECONDS };
-  }
-
   async currentSession(refreshToken: string | undefined, csrfToken: string | undefined, workspace?: "BUYER" | "SUPPLIER") {
     if (!refreshToken || !csrfToken || csrfToken.length < 24) return null;
     const session = await this.prisma.authSession.findFirst({ where: { refreshTokenHash: hash(refreshToken), status: "ACTIVE", expiresAt: { gt: new Date() } },
@@ -101,6 +90,23 @@ export class AuthSessionsService {
       accessToken: this.issueAccessToken(id, workspaces.map(item => item.organizationId), active.organizationId, session.authMethods, session.id),
       accessTokenExpiresIn: environment().AUTH_ACCESS_TOKEN_TTL_SECONDS,
       refreshTokenExpiresAt: session.expiresAt.toISOString() };
+  }
+
+  async agentAccount(refreshToken?: string) {
+    return (await this.agentSession(refreshToken)).account;
+  }
+
+  async agentSession(refreshToken?: string) {
+    if (!refreshToken) throw new UnauthorizedException("Войдите в личный аккаунт");
+    const session = await this.prisma.authSession.findFirst({ where: {
+      refreshTokenHash: hash(refreshToken), status: "ACTIVE", expiresAt: { gt: new Date() },
+      user: { status: "ACTIVE", emailVerifiedAt: { not: null } },
+    }, select: { id: true, originLoginSessionId: true, authMethods: true, user: { select: { id: true, displayName: true, mfaFactor: { select: { status: true } } } } } });
+    if (!session || session.originLoginSessionId !== session.id || session.authMethods.includes("operator_password"))
+      throw new UnauthorizedException("Войдите в личный аккаунт");
+    if (session.user.mfaFactor?.status === "ACTIVE" && !hasMfaAuthentication(session.authMethods))
+      throw new UnauthorizedException(MFA_REQUIRED_MESSAGE);
+    return { account: { id: session.user.id, displayName: session.user.displayName }, sessionId: session.id };
   }
 
   async workspaceContext(userId?: string, organizationId?: string, client: Prisma.TransactionClient = this.prisma): Promise<WorkspaceContext> {
@@ -481,12 +487,14 @@ export class AuthSessionsService {
     return { activeOrganizationId: organizationId, accessToken, accessTokenExpiresIn: environment().AUTH_ACCESS_TOKEN_TTL_SECONDS };
   }
 
-  async elevateMfa(sessionId: string, userId: string, organizationId: string) {
-    const session = await this.prisma.authSession.findFirst({ where: { id: sessionId, userId, status: "ACTIVE", expiresAt: { gt: new Date() }, organizationIds: { has: organizationId } } });
+  async elevateMfa(sessionId: string, userId: string, organizationId?: string) {
+    const scope = organizationId ? { organizationIds: { has: organizationId } }
+      : { organizationIds: { equals: [] }, activeOrganizationId: null, originLoginSessionId: sessionId };
+    const session = await this.prisma.authSession.findFirst({ where: { id: sessionId, userId, status: "ACTIVE", expiresAt: { gt: new Date() }, ...scope } });
     if (!session) throw new UnauthorizedException("Authentication session is not available for MFA elevation");
     const authMethods = Array.from(new Set([...session.authMethods, "totp"]));
     const updated = await this.prisma.authSession.update({ where: { id: session.id }, data: { authMethods, activeOrganizationId: organizationId, lastUsedAt: new Date() } });
-    return { accessToken: this.issueAccessToken(userId, updated.organizationIds, organizationId, authMethods, updated.id), accessTokenExpiresIn: environment().AUTH_ACCESS_TOKEN_TTL_SECONDS, activeOrganizationId: organizationId, authenticationMethods: authMethods };
+    return { accessToken: this.issueAccessToken(userId, updated.organizationIds, organizationId ?? null, authMethods, updated.id), accessTokenExpiresIn: environment().AUTH_ACCESS_TOKEN_TTL_SECONDS, activeOrganizationId: organizationId ?? null, authenticationMethods: authMethods };
   }
 
   async unlink(userId: string | undefined, provider: "GOOGLE" | "APPLE") {

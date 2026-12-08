@@ -4,8 +4,19 @@ import { orderLineVat, shipmentWaybillSnapshotSchema, type OrganizationRequisite
 import { calculateLineTotal } from "../commerce/commerce-rules";
 import { requisitesDate } from "../organizations/organization-requisites.rules";
 import { invoiceOrderInclude } from "./order-invoice.rules";
+import { shipmentCovered } from "../logistics/shipment-payment-coverage";
 
 export const WAYBILL_PREVIEW = "WAYBILL_PREVIEW:";
+export const TEST_WAYBILL_ORIGINAL = "TEST_WAYBILL_ORIGINAL:";
+export function testWaybillEnabled(order: { commerceDataset: string }) {
+  if (process.env.NODE_ENV !== "test" || process.env.WAYBILL_TEST_SIGNING !== "true" || order.commerceDataset !== "TEST" ||
+      (process.env.OBJECT_STORAGE_DRIVER ?? "local") !== "local") return false;
+  try {
+    const db = new URL(process.env.DATABASE_URL ?? "");
+    return ["postgresql:", "postgres:"].includes(db.protocol) && db.port === "5432" && db.search === "?schema=public" &&
+      ["127.0.0.1", "localhost"].includes(db.hostname) && db.pathname === "/dentmarket_audit_20260914";
+  } catch { return false; }
+}
 export function waybillPreviewVisibility(organizationId?: string): Prisma.DocumentWhereInput {
   return { OR: [{ externalId: null }, { NOT: { externalId: { startsWith: WAYBILL_PREVIEW } } },
     ...(organizationId ? [{ ownerOrganizationId: organizationId }] : [])] };
@@ -25,7 +36,7 @@ export function waybillAddress(value: unknown) {
 export function waybillIssues(shipment: WaybillShipment): string[] {
   const order = shipment.supplierOrder, issues: string[] = [];
   if (!["PACKING", "READY"].includes(shipment.status)) issues.push("Подготовка накладной доступна при сборке и готовности партии к отправке");
-  if (order.paymentStatus !== "PAID" || ["CANCELLED", "REJECTED", "DELIVERED", "RETURN_DISPUTE"].includes(order.status)) issues.push("Текущий статус заказа не допускает подготовку накладной");
+  if (!shipmentCovered(order, shipment) || ["CANCELLED", "REJECTED", "DELIVERED", "RETURN_DISPUTE"].includes(order.status)) issues.push("Текущий статус заказа не допускает подготовку накладной");
   if (shipment.warehouse.supplierOrganizationId !== order.supplierOrganizationId) issues.push("Склад не принадлежит поставщику заказа");
   if (!shipment.warehouse.addressLine?.trim()) issues.push("Укажите адрес склада перед подготовкой накладной");
   if (!shipment.recipientName.trim() || !shipment.pickup && !waybillAddress(shipment.destinationAddress)) issues.push("В отгрузке должны быть указаны получатель и адрес доставки");

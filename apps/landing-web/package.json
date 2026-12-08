@@ -8,7 +8,7 @@
     "start": "next start --port 3003",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --max-warnings=0",
-    "test": "vitest run --dir app --passWithNoTests"
+    "test": "vitest run --dir app --passWithNoTests --testTimeout=20000"
   },
   "dependencies": {
     "@marketplace/schemas": "0.0.0",

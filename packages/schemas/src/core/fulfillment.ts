@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { purchaseDeliveryRequestSchema } from "../purchase-draft.js";
 import { decimalStringSchema, currencySchema, inventoryReservationResponseSchema, nullableDateTimeSchema, dateTimeSchema, organizationSummarySchema } from "./primitives.js";
 import { orderDocumentResponseSchema } from "./documents.js";
 import { checkoutCartSnapshotResponseSchema } from "./cart.js";
@@ -27,6 +28,7 @@ export const supplierOrderItemResponseSchema = z
     productVariantId: z.uuid(),
     quantity: decimalStringSchema,
     acceptedQuantity: decimalStringSchema.nullable(),
+    paidPartQuantity: decimalStringSchema.optional(),
     decisionReason: z.string().nullable(),
     unitPriceMinor: decimalStringSchema,
     totalPriceMinor: decimalStringSchema,
@@ -85,6 +87,7 @@ export const shipmentResponseSchema = z
     supplierOrderId: z.uuid(),
     warehouseId: z.uuid(),
     shipmentNumber: z.string(),
+    deliveryTripNumber: z.union([z.literal(1), z.literal(2)]).nullable().optional(),
     resupplyDiscrepancyId: z.uuid().nullable().optional(),
     resupplySourceShipmentId: z.uuid().nullable().optional(),
     method: z.string(),
@@ -115,6 +118,12 @@ export const shipmentListResponseSchema = z.array(shipmentResponseSchema);
 
 export const supplierOrderResponseSchema = z
   .object({
+    deliveryRequest: purchaseDeliveryRequestSchema.nullable().optional(),
+    proposalState: z.enum(["NONE", "PENDING", "REVIEW_REQUIRED", "AGREED"]).optional(),
+    deliveryAmountMinor: decimalStringSchema.optional(),
+    payableAmountMinor: decimalStringSchema.optional(),
+    deliveryRecipient: z.enum(["NONE", "SUPPLIER", "PLATFORMA"]).optional(),
+    deliveryValidUntil: nullableDateTimeSchema.optional(),
     responseCalendar: orderResponseCalendarSchema.nullable().optional(),
     responseStartedAt: nullableDateTimeSchema.optional(),
     responseDeadlineAt: nullableDateTimeSchema.optional(),

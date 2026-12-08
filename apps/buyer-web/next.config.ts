@@ -3,6 +3,7 @@ import { frontendDeploymentEnvironment } from "@marketplace/schemas";
 import path from "node:path";
 
 const nextConfig: NextConfig = {
+  agentRules: false,
   env: frontendDeploymentEnvironment(process.env),
   outputFileTracingRoot: path.join(process.cwd(), "../.."),
   transpilePackages: ["@marketplace/ui", "@marketplace/api-client"],

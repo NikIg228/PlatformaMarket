@@ -10,7 +10,7 @@ const allEvents = Object.values(notificationEvents).flat();
 const workflowCategories: Partial<Record<NotificationInboxItem["category"], string[]>> = {
   orders: ["ACCEPT_COMPOSITION", "CANCEL", "REORDER"],
   delivery: ["RECEIVE_SHIPMENT"],
-  payments: ["ISSUE_INVOICE", "REPORT_TRANSFER", "CONFIRM_TRANSFER", "REQUEST_PAYMENT_DETAILS", "RECORD_TRANSFER_CHECK", "REQUEST_RETURN", "DECIDE_RETURN", "SEND_RETURN_GOODS", "RECEIVE_RETURN_GOODS", "SEND_MANUAL_REFUND", "RECEIVE_MANUAL_REFUND", "OPEN_PAYMENT_DISPUTE", "PROPOSE_PAYMENT_REDUCTION", "DECIDE_PAYMENT_REDUCTION"],
+  payments: ["ISSUE_INVOICE", "REPORT_TRANSFER", "CONFIRM_TRANSFER", "RECORD_LATE_TRANSFER", "DECLARE_LATE_REFUND", "REQUEST_PAYMENT_DETAILS", "RECORD_TRANSFER_CHECK", "REQUEST_RETURN", "DECIDE_RETURN", "SEND_RETURN_GOODS", "RECEIVE_RETURN_GOODS", "SEND_MANUAL_REFUND", "RECEIVE_MANUAL_REFUND", "OPEN_PAYMENT_DISPUTE", "PROPOSE_PAYMENT_REDUCTION", "DECIDE_PAYMENT_REDUCTION"],
 };
 function categoryWhere(category: NotificationInboxItem["category"]): Prisma.NotificationWhereInput {
   return { OR: [
@@ -28,9 +28,12 @@ const titles: Record<string, [string, string]> = {
   SupplierResponseEscalated: ["Ожидание ответа передано оператору", "Создано обращение по задержке ответа поставщика. Условия заказа остаются прежними."],
   SupplierOrderCreated: ["Создан новый заказ", "Проверьте состав и условия заказа."],
   SupplierOrderConfirmed: ["Поставщик рассмотрел заказ", "Откройте заказ и проверьте подтверждённый состав."],
-  OrderReservationExpired: ["Срок резерва заказа истёк", "Откройте заказ, чтобы проверить итоговый статус. Не используйте прежний счёт для оплаты."],
+  OrderReservationExpired: ["Требуется актуализация заказа", "Резерв истёк, заказ сохранён. Поставщику нужно проверить наличие и условия. Оплата доступна после актуализации."],
+  ManualInvoiceReservationReleased: ["Резерв по счёту освобождён", "Если перевод уже отправлен, дождитесь сверки. Счёт сохранён в заказе."],
+  OrderProposalReservationExpired: ["Требуется актуализация заказа", "Резерв истёк, заказ сохранён. При согласовании предложения наличие и условия будут проверены повторно."],
   OrderReceived: ["Получение заказа подтверждено", "Клиника подтвердила фактическое получение товаров."],
   ManualPaymentReviewRequired: ["Проверьте поступление оплаты", "Клиника заявила перевод. Квитанция ещё не подтверждает получение денег."],
+  CommissionPackageIssued: ["Выпущен комплект комиссии", "Откройте счёт, расчёт комиссии и акт оказанных услуг."],
   RefundCompleted: ["Возврат выполнен", "Проверьте подробности возврата по заказу."],
   ShipmentCreated: ["Создана отгрузка", "Поставщик подготовил данные поставки."],
   ShipmentStatusChanged: ["Статус доставки изменён", "Посмотрите текущее состояние поставки в заказе."],
@@ -53,7 +56,9 @@ const actions: Record<string, [string, string]> = {
   ACCEPT_COMPOSITION: ["Состав заказа согласован", "Клиника согласовала изменения состава и суммы."],
   ISSUE_INVOICE: ["Счёт по заказу готов", "Поставщик выставил счёт на оплату."],
   REPORT_TRANSFER: ["Клиника сообщила о переводе", "Поступление денег ещё требует проверки поставщиком."],
-  CONFIRM_TRANSFER: ["Поставщик подтвердил поступление", "Проверьте полученную сумму и остаток к оплате в заказе."],
+  CONFIRM_TRANSFER: ["Поставщик подтвердил поступление", "Проверьте подтверждённую поставщиком сумму и остаток к оплате в заказе."],
+  RECORD_LATE_TRANSFER: ["Позднее поступление подтверждено", "Проверьте варианты исполнения или возврата в заказе."],
+  DECLARE_LATE_REFUND: ["Согласован возврат позднего перевода", "Поставщик оформил обязательство возврата. Отправка и получение денег подтверждаются отдельно."],
   REQUEST_PAYMENT_DETAILS: ["Требуется уточнение оплаты", "Поставщик запросил дополнительные сведения о переводе."],
   RECORD_TRANSFER_CHECK: ["Перевод проверен: деньги не поступили", "В заказе указано время следующей проверки."],
   CANCEL: ["Заказ отменён", "Посмотрите причину отмены в заказе."],
@@ -84,6 +89,7 @@ export function inboxPresentation(row: Row): NotificationInboxItem {
   if (row.aggregateType === "BusinessConversation" && id) target = { type: "conversation", id, label: "Открыть диалог" };
   if (row.aggregateType === "SupportTicket" && id) target = { type: "support", id, label: "Открыть обращение" };
   if (row.aggregateType === "Document" && id) target = { type: "document", id, label: "Открыть документ" };
+  if (row.eventType === "CommissionPackageIssued" && row.aggregateType === "CommissionPackageRevision" && id) target = { type: "commissionPackage", id, label: "Открыть комплект" };
   if (category === "organization" || row.eventType === "OrganizationCredentialExpired") target = { type: "organization", id: id ?? row.id, label: "Проверить сведения" };
   if (category === "products" && id) target = { type: "products", id, section: row.eventType.startsWith("ProductCorrection") ? "corrections" : row.eventType === "ImportBatchProcessed" ? "import" : "proposals", label: "Открыть раздел товаров" };
   return { id: row.id, category: category ?? "orders", title, description, target, context: null,
@@ -93,7 +99,8 @@ export function inboxPresentation(row: Row): NotificationInboxItem {
 export class NotificationInboxReader {
   constructor(private readonly db: PrismaService) {}
   private scope(context: SupplierActorContext): Prisma.NotificationWhereInput {
-    return { recipientOrganizationId: context.organizationId, OR: [{ recipientUserId: null }, { recipientUserId: context.actorId }], channel: "IN_APP", eventType: { in: allEvents }, status: { not: "CANCELLED" } };
+    return { recipientOrganizationId: context.organizationId, OR: [{ recipientUserId: null }, { recipientUserId: context.actorId }], channel: "IN_APP", eventType: { in: allEvents }, status: { not: "CANCELLED" }, scheduledAt: { lte: new Date() },
+      NOT: { eventType: "CommissionPackageIssued", OR: [{ status: { not: "SENT" } }, { commissionPackage: null }] } };
   }
   async read(context: SupplierActorContext, query: z.output<typeof notificationInboxQuerySchema>) {
     const page = workspacePage(["notifications", context.organizationId, context.actorId, query.category, query.unreadOnly, query.limit], query.cursor);

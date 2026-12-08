@@ -90,7 +90,7 @@ export function activeFilters(filters: CatalogFilters, options?: FilterOptions):
   if (filters.minPrice || filters.maxPrice) active.push({ key: "price", label: priceLabel(filters.minPrice, filters.maxPrice), patch: { minPrice: "", maxPrice: "" } });
   if (filters.stock !== "all") active.push({ key: "stock", label: filters.stock === "true" ? "Только в наличии" : "Нет в наличии", patch: { stock: "all" } });
   for (const [key, label] of [["packaging", "Фасовка / единица продажи"], ["unit", "Единица"], ["delivery", "Доставка"], ["brand", "Бренд"], ["category", "Категория"]] as const) {
-    if (filters[key]) active.push({ key, label: `${label}: ${filters[key]}`, patch: key === "category" ? { category: "", attributeFilters: "" } : { [key]: "" } });
+      if (filters[key]) active.push({ key, label: `${label}: ${key === 'delivery' ? ({CDEK:'СДЭК',SUPPLIER:'Доставка поставщика',PICKUP:'Самовывоз'} as Record<string,string>)[filters[key]] ?? filters[key] : filters[key]}`, patch: key === "category" ? { category: "", attributeFilters: "" } : { [key]: "" } });
   }
   for (const [code, value] of Object.entries(readAttributes(filters.attributeFilters))) {
     active.push({ key: `attribute:${code}`, label: `${options?.attributes.find(item => item.code === code)?.name ?? code}: ${typeof value === "boolean" ? value ? "Да" : "Нет" : value}`,

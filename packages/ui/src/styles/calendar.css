@@ -1,0 +1,12 @@
+.dm-calendar { width: 332px; max-width: 100%; min-width: 0; }
+.dm-calendar-heading { display:flex; align-items:center; justify-content:space-between; gap:var(--dm-space-2); margin-bottom:var(--dm-space-3); }
+.dm-calendar-heading strong { text-transform:capitalize; }
+.dm-calendar-week { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:var(--dm-space-1); margin-bottom:var(--dm-space-1); }
+.dm-calendar-week [role="columnheader"] { text-align:center; padding-block:var(--dm-space-2); color:var(--dm-text-secondary); font-size:var(--dm-font-size-caption); }
+.dm-dialog-surface.dm-dialog-calendar { width:min(760px,calc(100vw - 32px)); max-width:760px; }
+.dm-dialog-calendar .fui-DialogActions { width:100%; grid-column:1 / -1; justify-self:stretch; max-width:none; }
+@media (max-width:640px) {
+  .dm-calendar { width:320px; }
+  .dm-calendar-week { gap:var(--dm-space-micro); }
+  .dm-dialog-surface.dm-dialog-calendar { width:100vw; max-width:100vw; padding:var(--dm-space-4); }
+}

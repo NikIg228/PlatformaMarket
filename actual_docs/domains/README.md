@@ -24,7 +24,6 @@
 | [Акции](promotions.md) | Скидки, N+M, модерация и подарки |
 | [Эксплуатация](../operations/operations.md) | Существующий профильный документ и [deployment](../operations/production-deployment.md), [backup/restore](../operations/backup-restore-runbook.md), [observability](../operations/observability-runbook.md) |
 | [Безопасность](../security/security.md) | Существующие правила защиты и доступа |
-| [Дизайн-система](../ui-ux/DESIGN_SYSTEM.md) | Общие компоненты, токены и визуальная приёмка |
 
 ## Как поддерживать справочники
 

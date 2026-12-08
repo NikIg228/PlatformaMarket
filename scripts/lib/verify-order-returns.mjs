@@ -11,6 +11,15 @@ export async function verifyOrderReturns({ prisma, workflow, cases, execute, pro
   const read = value => workflow.get(value.order.id, buyerContext);
   const latestReturn = async value => (await read(value)).returns.at(-1);
   const command = async (value, action) => ({ ...action, expectedVersion: (await read(value)).version, idempotencyKey: randomUUID() });
+  const create = async (value, quantity, installation = false) => logistics.createShipment(value.order.id, { warehouseId: value.order.items[0].warehouseId,
+    method: "SUPPLIER_CITY", recipientName: "Synthetic buyer", items: [{ supplierOrderItemId: value.item.id, quantity }], fulfillmentSteps: installation ? [{ type: "DELIVERY" }, { type: "INSTALLATION" }] : [] }, supplierContext);
+  const readShipment = shipment => prisma.shipment.findUniqueOrThrow({ where: { id: shipment.id } });
+  const transit = async (shipment, target) => {
+    const current = await readShipment(shipment);
+    return logistics.transitionShipment(shipment.id, { version: current.version, status: target }, supplierContext);
+  };
+  const prepare = async shipment => { for (const state of ["PLANNED", "PACKING", "READY"]) await transit(shipment, state); };
+  const send = async shipment => { await prepare(shipment); await transit(shipment, "DISPATCHED"); };
   const refund = async (value, record) => {
     await reject(() => execute(value, { action: "RECEIVE_MANUAL_REFUND", returnId: record.id }, buyerContext), 409, "Receipt before sent");
     const badProof = await proof(value, record.amountMinor.toString());
@@ -31,27 +40,29 @@ export async function verifyOrderReturns({ prisma, workflow, cases, execute, pro
   await refund(paid, extra);
   await reject(() => execute(paid, { action: "REQUEST_RETURN", kind: "OVERPAYMENT", reason: "Duplicate overpayment", items: [] }, buyerContext), 409, "Refunding same excess twice");
 
-  await execute(cancellation, { action: "REQUEST_RETURN", kind: "CANCELLATION", reason: "Synthetic cancellation", items: [] }, buyerContext);
+  const stoppedShipment = await create(cancellation, 1);
+  await prepare(stoppedShipment);
+  const cancelCommand = await command(cancellation, { action: "REQUEST_RETURN", kind: "CANCELLATION", reason: "Synthetic cancellation", items: [] });
+  const cancellationResults = await Promise.all([workflow.execute(cancellation.order.id, cancelCommand, buyerContext), workflow.execute(cancellation.order.id, cancelCommand, buyerContext)]);
+  assert(cancellationResults[0].eventId === cancellationResults[1].eventId, "Cancellation request replay changed event");
+  await reject(() => transit(stoppedShipment, "DISPATCHED"), 409, "Paid handoff while cancellation awaits decision");
+  assert((await readShipment(stoppedShipment)).status === "READY" && (await readShipment(stoppedShipment)).dispatchedAt === null, "Held handoff wrote a shipment fact");
   const cancel = await latestReturn(cancellation);
   await execute(cancellation, { action: "DECIDE_RETURN", returnId: cancel.id, accepted: true, reason: "Supplier stopped packing" });
   assert((await read(cancellation)).status === "CANCELLED", "Accepted cancellation did not stop order");
+  assert((await readShipment(stoppedShipment)).status === "CANCELLED", "Accepted cancellation left a ready shipment");
   const balance = await prisma.inventoryBalance.findUniqueOrThrow({ where: { id: cancellation.balanceId } });
   assert(balance.quantityOnHand.eq(10) && balance.quantityAvailable.eq(10) && balance.quantityReserved.eq(0), "Cancelled paid stock was not restored exactly once");
   await refund(cancellation, cancel);
   assert((await read(cancellation)).paymentStatus === "REFUNDED", "Complete cancelled refund not recorded");
 
+  const rejectedShipment = await create(rejected, 2);
+  await prepare(rejectedShipment);
   await execute(rejected, { action: "REQUEST_RETURN", kind: "CANCELLATION", reason: "Synthetic rejected cancellation", items: [] }, buyerContext);
   const denied = await latestReturn(rejected);
   await execute(rejected, { action: "DECIDE_RETURN", returnId: denied.id, accepted: false, reason: "Cannot stop preparation" });
-  assert((await read(rejected)).status === "PAID", "Rejected cancellation changed paid order");
-
-  const create = async (value, quantity, installation = false) => logistics.createShipment(value.order.id, { warehouseId: value.order.items[0].warehouseId,
-    method: "SUPPLIER_CITY", recipientName: "Synthetic buyer", items: [{ supplierOrderItemId: value.item.id, quantity }], fulfillmentSteps: installation ? [{ type: "DELIVERY" }, { type: "INSTALLATION" }] : [] }, supplierContext);
-  const transit = async (shipment, target) => {
-    const current = await prisma.shipment.findUniqueOrThrow({ where: { id: shipment.id } });
-    return logistics.transitionShipment(shipment.id, { version: current.version, status: target }, supplierContext);
-  };
-  const send = async shipment => { for (const state of ["PLANNED", "PACKING", "READY", "DISPATCHED"]) await transit(shipment, state); };
+  assert((await read(rejected)).paymentStatus === "PAID", "Rejected cancellation changed payment");
+  await transit(rejectedShipment, "DISPATCHED");
   const first = await create(paid, 1), second = await create(paid, 1, true);
   await reject(() => create(paid, 1), 409, "Overship accepted quantity");
   await send(first);
@@ -113,13 +124,19 @@ export async function verifyOrderReturns({ prisma, workflow, cases, execute, pro
   assert(validation.requiresAcceptance && !validation.canCheckout, "Reorder bypassed current price acceptance");
   await reject(() => execute(cancellation, { action: "REORDER" }, buyerContext), 409, "Reorder overwrote active cart");
 
-  // Dispatch after request must prevent supplier approval from cancelling shipped goods.
-  await execute(race, { action: "REQUEST_RETURN", kind: "CANCELLATION", reason: "Cancellation before dispatch race", items: [] }, buyerContext);
-  const pending = await latestReturn(race);
+  // The order lock serializes the two incompatible actions.
   const shipment = await create(race, 1);
-  await send(shipment);
-  await reject(() => execute(race, { action: "DECIDE_RETURN", returnId: pending.id, accepted: true, reason: "Stale stopping decision" }), 409, "Dispatch/cancellation race");
-  assert((await latestReturn(race)).status === "REQUESTED" && (await read(race)).status === "SHIPPED", "Failed cancellation partially committed");
-  console.log("CORE03: split/partial receipt, installation closure, refund stages/authority/exact amounts/replay, cancellation stock/race, revalidated reorder PASS");
+  await prepare(shipment);
+  const requestCancel = await command(race, { action: "REQUEST_RETURN", kind: "CANCELLATION", reason: "Cancellation before dispatch race", items: [] });
+  const [requestResult, handoffResult] = await Promise.allSettled([workflow.execute(race.order.id, requestCancel, buyerContext), transit(shipment, "DISPATCHED")]);
+  assert(requestResult.status !== handoffResult.status, "Request and handoff both committed or both failed");
+  const loser = requestResult.status === "rejected" ? requestResult : handoffResult;
+  assert(loser.reason?.getStatus?.() === 409, `Losing request or handoff did not return a conflict: ${loser.reason?.code ?? loser.reason?.message}`);
+  if (requestResult.status === "fulfilled") {
+    assert((await latestReturn(race)).status === "REQUESTED" && (await readShipment(shipment)).status === "READY", "Request winner did not hold handoff");
+  } else {
+    assert(!(await latestReturn(race)) && (await readShipment(shipment)).status === "DISPATCHED", "Handoff winner left a cancellation request");
+  }
+  console.log("CORE03: split/partial receipt, installation closure, refund stages/authority/exact amounts/replay, paid cancellation hold/stock/race, revalidated reorder PASS");
   await verifyCommerceAnalytics({ prisma, paid, cases, buyer, supplierContext, request, assert });
 }

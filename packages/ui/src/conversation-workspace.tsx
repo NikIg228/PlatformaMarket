@@ -165,7 +165,7 @@ export function ConversationWorkspace({ api, organizationId, initialId, context,
           onOptionSelect={(_, data) => { if (data.optionValue && data.optionValue !== filter) { changeFilter(data.optionValue as ConversationQuery["filter"]); } }}>
           <Option value="ALL">Все</Option><Option value="UNREAD">Непрочитанные</Option><Option value="ORDERS">По заказам</Option>
         </Dropdown> : <DmField label="Показать"><DmSelect value={filter} disabled={busy} onChange={event => { changeFilter(event.target.value as ConversationQuery["filter"]); }}><option value="ALL">Все</option><option value="UNREAD">Непрочитанные</option><option value="ORDERS">По заказам</option></DmSelect></DmField>}
-        {loading && !page ? <LoadingState label="Загружаем диалоги…" /> : page?.items.length === 0 ? <EmptyState title="Диалогов пока нет" description="Начните переписку из предложения поставщика или заказа." /> : null}
+        {loading && !page ? <LoadingState label="Загружаем диалоги…" /> : page?.items.length === 0 ? <EmptyState title={filter === "ALL" ? "Диалогов пока нет" : "Нет диалогов по этому фильтру"} description={filter === "ALL" ? "Переписка по заказам появится здесь." : "Выберите «Все», чтобы увидеть остальные диалоги."} /> : null}
         {loading && page ? <LoadingState presentation="inline" label="Обновляем диалоги…" /> : null}
         {page?.items.map(item => <DmAction variant="row" density="compact" className="dm-conversations-item" key={item.id} disabled={busy} aria-pressed={selected === item.id} onClick={() => choose(item.id)} title={[item.counterpartyName, item.title, item.lastMessage].join(" · ")}>
           <span><span className="dm-conversations-row-top"><strong>{item.counterpartyName}</strong><time dateTime={item.updatedAt}>{time(item.updatedAt)}</time>{item.unread ? <span className="dm-conversation-unread" aria-label="Непрочитанное сообщение" /> : null}</span>
@@ -186,7 +186,7 @@ export function ConversationWorkspace({ api, organizationId, initialId, context,
             setDetail(value => value && value.conversation.id === older.conversation.id ? { ...value, hasOlder: older.hasOlder, messages: [...older.messages, ...value.messages] } : value);
           })} />
           {canWrite && messageContext ? <ConversationComposer key={`composer:${draftId}`} api={api} context={messageContext} draft={draft} onChange={updateDraft} disabled={!lookupReady || Boolean(selected && !visibleDetail)} busy={busy} onSubmit={() => void send()} /> : <p>У вашей роли нет права отправлять сообщения.</p>}
-        </> : <EmptyState title="Выберите диалог" description="Здесь появится история переписки по предложению или заказу." />}
+        </> : page?.items.length === 0 ? <EmptyState title={filter === "ALL" ? "Переписка по заказу" : "Измените фильтр"} description={filter === "ALL" ? operator ? "Здесь появятся диалоги участников." : "Откройте нужный заказ и выберите «Переписка по заказу»." : "В выбранной категории диалогов нет."} /> : page ? <EmptyState title="Выберите диалог" description="Здесь появится история переписки по предложению или заказу." /> : null}
       </div>
     </div>
   </section>;

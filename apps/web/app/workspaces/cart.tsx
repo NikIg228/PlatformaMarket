@@ -67,11 +67,7 @@ export default function Cart() {
           throw new Error(
             "Обновите корзину и примите изменения перед оформлением.",
           );
-        await api.checkoutCart(cart.id, {
-          expectedVersion: checked.cartVersion,
-          idempotencyKey: `buyer-ui-${cart.id}`,
-        });
-        router.push("/clinic/orders");
+        router.push(`/clinic/purchase/${cart.id}`);
       }
     } catch (cause) {
       setError(
@@ -110,6 +106,7 @@ export default function Cart() {
       <BuyerCart
         buyerOrganization={{ id: organizationId, name: session.organizationDisplayName ?? "Организация" }}
         hideHeading
+        deliveryOnNextStep
         api={api}
         cart={cart}
         validation={checked}

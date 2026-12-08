@@ -2,6 +2,7 @@
 export { signingAdmissionMessage } from "./signing-admission-feedback";
 export { DocumentRegistry } from "./document-registry";
 export { DmInfoTip } from "./info-tip";
+export { DmCalendar } from "./calendar";
 export { DmHeading, DmFormSections } from "./heading";
 export { useSaveToast, useToast, type ToastTone, type ToastOptions } from "./save-toast";
 export { ActionFeedback } from "./action-feedback";
@@ -35,5 +36,7 @@ export { AppShell, type NavigationItem } from "./app-shell";
 export { useWorkspaceSession } from "./use-workspace-session";
 
 export { OrderWorkflowWorkspace } from "./order-workflow-workspace";
+export { TestWaybillStatus } from "./order-waybill-test-signing";
 export { VatLineAmount, VatBreakdown } from "./vat-breakdown";
 export { orderStatusLabel, orderStatusTone, orderPaymentPresentation, orderItemCount } from "./order-presentation";
+export { SupplierDeliveryPlan } from "./supplier-delivery-plan";

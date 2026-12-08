@@ -344,6 +344,8 @@ export class NotificationsService implements OnModuleInit {
             aggregateId: event.aggregateId,
             idempotencyKey: `outbox:${event.id}:${organizationId}:${preference.userId ?? "org"}:${preference.channel}`,
             payload: payload as Prisma.InputJsonValue,
+            ...(event.eventType === "SupplierOrderCreated" && typeof payload.notificationAt === "string" && Number.isFinite(Date.parse(payload.notificationAt))
+              ? { scheduledAt: new Date(payload.notificationAt) } : {}),
           },
         });
         created += result.count;

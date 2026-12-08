@@ -196,14 +196,6 @@
       "semanticSha256": "cb0efc573bf75150c1804409a28ca8bb58c290102821e1652689b827f638b910"
     },
     {
-      "original": "actual_docs/ui-ux/DENTMARKET_UI_UX_CONSOLIDATION_STANDARD.md",
-      "destination": "actual_docs/history/archive/2026-09-30/ui-ux/DENTMARKET_UI_UX_CONSOLIDATION_STANDARD.md",
-      "kind": "archived",
-      "originalSha256": "779c4f3307cb58a19b1c900a0d8e8932751649204c04520fbdf7c2035cffd7a5",
-      "archivedSha256": "74f20e1d31a7750e6e753368c00b36d477e18aab7e43bf844677ce85c5f1c450",
-      "semanticSha256": "9f73c72dc7428853fc5ac7a902a6c6dbc78f11eccaf9ed62d5eaf2ddb9ffd1fa"
-    },
-    {
       "original": "actual_docs/architecture/UNIFIED-APPLICATION-PLAN.md",
       "destination": "actual_docs/history/archive/2026-09-30/architecture/UNIFIED-APPLICATION-PLAN.md",
       "kind": "archived",
@@ -338,14 +330,6 @@
       "originalSha256": "07df581aee3bc3aae3388ebc8e5a1c45b9d40767ee0f6e6bcc0dcf8c1578a754",
       "archivedSha256": "07df581aee3bc3aae3388ebc8e5a1c45b9d40767ee0f6e6bcc0dcf8c1578a754",
       "semanticSha256": "33b81481a00f89a30d16273b7cc76207614b2cc87e98d9542741aa23f34f5b1c"
-    },
-    {
-      "original": "actual_docs/ui-ux/references/production-preview-2026-09-16/DESIGN_SYSTEM.md",
-      "destination": "actual_docs/history/archive/2026-09-30/ui-ux/references/production-preview-2026-09-16/DESIGN_SYSTEM.md",
-      "kind": "archived",
-      "originalSha256": "7ac9d27e3933672d8d88a15e18d5ee91d7998f55ed32e4e85a61b823e5e4cbc9",
-      "archivedSha256": "7ac9d27e3933672d8d88a15e18d5ee91d7998f55ed32e4e85a61b823e5e4cbc9",
-      "semanticSha256": "78d4f86695b8d1f5779cdd4dbad02f5130b224084f11016f38ef089093b05a8c"
     },
     {
       "original": "actual_docs/ui-ux/references/production-preview-2026-09-16/PAGE_INVENTORY.md",
@@ -2419,14 +2403,6 @@
       "originalSha256": "8b907ccd076f9cd9964012cb139142c693e7093a9e9d85636bbae65280145e14",
       "archivedSha256": "8b907ccd076f9cd9964012cb139142c693e7093a9e9d85636bbae65280145e14",
       "semanticSha256": "ece899f8f503e8ee5cd0fb48dfe66421a2bd49d348b05a304face58c7154250f"
-    },
-    {
-      "original": "actual_docs/ui-ux/UI_UX_IMPLEMENTATION_STANDARD.md",
-      "destination": "actual_docs/history/archive/2026-09-30/snapshots/actual_docs/ui-ux/UI_UX_IMPLEMENTATION_STANDARD.md",
-      "kind": "previous-version",
-      "originalSha256": "58265b919d9361fedf7e68c2d9919ec286c69977393385a07260e11e3871b3cb",
-      "archivedSha256": "e9f10f7b99a87208e4f56c244bda79c1ccb933782fd6360d31463ebc0f49b329",
-      "semanticSha256": "34b3ba459e7a213e2f8d55ee4f856323cc5106aadf53a271242f912168570694"
     },
     {
       "original": "AGENTS.md",

@@ -301,20 +301,12 @@
       "sha256": "ff974b48db651fc28dcbba14ae93a88e4d2d8889958b511daaf67e411696720a"
     },
     {
-      "file": "actual_docs/ui-ux/UI_UX_IMPLEMENTATION_STANDARD.md",
-      "sha256": "0781316796769630f16c7a5f27e0dd49eda7ce2add7a7dc24156fc1cc7d05567"
-    },
-    {
       "file": "AGENTS.md",
       "sha256": "6b2ce038bd932b2533f8cd62d1c9dbc9bbdf5c3a00ade8a7cba4ac0bf26cbfd5"
     },
     {
       "file": "actual_docs/governance/DEVELOPMENT_WORKFLOW.md",
       "sha256": "69fe6bc42db0e503c87e33b5a401b2e9512e0cb8eeac7a527dc74d2a8b2da73e"
-    },
-    {
-      "file": "actual_docs/ui-ux/DENTMARKET_UI_UX_CONSOLIDATION_STANDARD.md",
-      "sha256": "54fa5c99aee9adce9765907d3eb730b0009d4f0e2dd43b7d2ecfd204e58e546a"
     },
     {
       "file": "packages/ui/src/styles.css",

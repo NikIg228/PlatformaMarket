@@ -45,8 +45,7 @@ export function SupplierQuestion({ offer, onClose, onClosed, productName, imageU
   const identity = lookup?.context ?? (offer ? { counterpartyName: offer.supplier.name, title: productName ?? "Предложение поставщика", productName: productName ?? null, productId: null, variantLabel: null, packagingLabel: offer.packaging?.name ?? null, imageUrl: imageUrl ?? null } : null);
   return <>
     {success ? <ActionFeedback tone="success" description="Вопрос отправлен поставщику" action={<a href={`/clinic/messages?conversationId=${success}`}>Открыть переписку</a>} /> : null}
-    <DmDialog open={Boolean(offer)} title="Задать вопрос поставщику" mobileFullscreen onOpenChange={open => { if (!open && !busy) onClose(); }} onClosed={onClosed}
-      actions={<DmButton disabled={busy} onClick={onClose}>Отмена</DmButton>}>
+    <DmDialog open={Boolean(offer)} title="Задать вопрос поставщику" mobileFullscreen onOpenChange={open => { if (!open && !busy) onClose(); }} onClosed={onClosed}>
       {identity ? <ConversationContext key={`context:${id}`} context={{ ...identity, imageUrl: identity.imageUrl ?? imageUrl ?? null }} /> : null}
       {lookup?.conversationId ? <a href={`/clinic/messages?conversationId=${lookup.conversationId}`}>Открыть предыдущую переписку</a> : null}
       {error ? <ActionFeedback {...error} description={`${error.description} Текст и файлы сохранены. Повторная отправка защищена от дублей.`} action={!lookup ? <DmButton onClick={() => setAttempt(value => value + 1)}>Повторить загрузку</DmButton> : undefined} /> : null}

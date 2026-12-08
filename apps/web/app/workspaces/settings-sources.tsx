@@ -26,14 +26,14 @@ export function SettingsSources({ onDirtyChange }: { onDirtyChange?: (dirty: boo
     <DmSurface role="region" className={styles.card} aria-label="Источники товаров">
       <div className={styles.toolbar}><DmHeading inline title="Источники товаров" description="Загружайте ваши товары из прайса или подключённой учётной системы. Здесь вы можете выбрать способ загрузки и посмотреть добавленные источники." /><Link {...dmLinkButtonProps({ appearance: "primary" })} href="/supplier/products/import">Загрузить прайс</Link></div>
       <div className={styles.connectorGrid}>{connectors.map(connector => <DmSurface key={connector.id} className={styles.connector} role="region" aria-label={connector.name}>
-        <DmHeading inline level={3} title={connector.name} description={connector.description} /><p className={styles.muted}>Подключение с помощью специалиста</p>
-        <div className={styles.connectorActions}><DmButton appearance="primary" onClick={event => { trigger.current = event.currentTarget; setSelected(connector); setConnectionOpen(true); }}>Подключить</DmButton>{tickets[connector.id] ? <Link href={`/supplier/support?ticketId=${tickets[connector.id]}`}>Открыть обращение</Link> : null}</div>
+        <DmHeading inline level={3} title={connector.name} description={connector.description} /><p className={styles.muted}>Самостоятельная настройка в этом кабинете пока недоступна. Можно запросить помощь по подключению.</p>
+        <div className={styles.connectorActions}><DmButton onClick={event => { trigger.current = event.currentTarget; setSelected(connector); setConnectionOpen(true); }}>Запросить помощь</DmButton>{tickets[connector.id] ? <Link href={`/supplier/support?ticketId=${tickets[connector.id]}`}>Открыть обращение</Link> : null}</div>
       </DmSurface>)}</div>
     </DmSurface>
     <DmSurface className={styles.card}><h2>Источники загруженных товаров</h2>
       {resource.error ? <ErrorState description={resource.error} action={<DmButton disabled={resource.loading} onClick={() => void resource.refresh()}>Повторить</DmButton>} /> : null}
       {!resource.data && resource.loading ? <LoadingState label="Загружаем источники" /> : null}
-      {resource.data?.length === 0 ? <div className={styles.empty} role="status">Пока нет загрузок. Добавьте товары из прайса или выберите учётную систему.</div> : <ul className={styles.list}>{resource.data?.map(source => <li key={source.id}><strong>{source.name}</strong><p className={styles.muted}>{formatStatus(source.type)} · {formatStatus(source.status)}</p></li>)}</ul>}
+      {resource.data?.length === 0 ? <div className={styles.empty} role="status">Пока нет загрузок. Добавьте товары из прайса.</div> : <ul className={styles.list}>{resource.data?.map(source => <li key={source.id}><strong>{source.name}</strong><p className={styles.muted}>{formatStatus(source.type)} · {formatStatus(source.status)}</p></li>)}</ul>}
     </DmSurface>
     {selected ? <ConnectionRequest connector={selected} open={connectionOpen} onDirtyChange={onDirtyChange} onClose={() => setConnectionOpen(false)} onClosed={() => { setSelected(null); trigger.current?.focus(); }} onSent={id => { setTickets(current => ({ ...current, [selected.id]: id })); setConnectionOpen(false); }} /> : null}
   </div>;
@@ -55,11 +55,11 @@ function ConnectionRequest({ connector, open, onClose, onClosed, onSent, onDirty
     const payload = JSON.stringify(input);
     if (retry.current?.payload !== payload) retry.current = { payload, key: crypto.randomUUID() };
     lock.current = true; setPending(true); setError(null);
-    try { const ticket = await api.createSupportTicket({ ...input, idempotencyKey: retry.current.key }); notify(`Заявка на подключение ${connector.name} отправлена`); onSent(ticket.id); }
+    try { const ticket = await api.createSupportTicket({ ...input, idempotencyKey: retry.current.key }); notify(`Обращение по ${connector.name} отправлено`); onSent(ticket.id); }
     catch (cause) { setError(errorMessage(cause)); }
     finally { lock.current = false; setPending(false); }
   }
-  return <DmDialog open={open} onClosed={onClosed} onOpenChange={open => { if (!open) close(); }} title={`Подключение ${connector.name}`} description="Отправьте заявку. Специалист поможет настроить обмен и проверить первую загрузку вместе с вами."
+  return <DmDialog open={open} onClosed={onClosed} onOpenChange={open => { if (!open) close(); }} title={`Помощь с ${connector.name}`} description="Это обращение в поддержку. Его отправка не подключает учётную систему и не запускает обмен данными."
     actions={<><DmButton appearance="subtle" disabled={pending} onClick={close}>Отмена</DmButton><DmButton appearance="primary" disabled={pending || !has("support.ticket.create")} onClick={() => void submit()}>{pending ? "Отправляем…" : "Отправить заявку"}</DmButton></>}>
     <ol className={styles.connectionSteps}><li>{connector.preparation}</li><li>Согласуйте со специалистом, какие товары, цены и остатки передавать на площадку.</li><li>Проверьте результат первой загрузки перед публикацией предложений.</li></ol>
     <div className={styles.page}>

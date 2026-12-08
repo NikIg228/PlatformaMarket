@@ -1,4 +1,12 @@
 import type { ClientTransport } from "../transport-contract";
+import type { OrderProposalCommand, OrderProposalResult, OrderProposalsResponse } from "@marketplace/schemas";
+
+export function getOrderProposals(transport: ClientTransport, orderId: string) {
+  return transport.get<OrderProposalsResponse>(`/supplier-orders/${encodeURIComponent(orderId)}/proposals`);
+}
+export function executeOrderProposal(transport: ClientTransport, orderId: string, input: OrderProposalCommand) {
+  return transport.post<OrderProposalResult>(`/supplier-orders/${encodeURIComponent(orderId)}/proposals`, input);
+}
 import { withQuery } from "../query-path";
 import type { SupplierOrderResponse, ConfirmSupplierOrderRequest, OrderWorkflowResponse, OrderReviewState, CreateVerifiedReviewInput, VerifiedOrderReview, SupplierPaymentPolicyResponse, SaveSupplierPaymentPolicy, OrderWorkflowCommand, OrderWorkflowResult } from "@marketplace/schemas";
 

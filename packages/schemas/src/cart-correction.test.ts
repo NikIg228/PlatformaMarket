@@ -1,9 +1,9 @@
 import { expect, it } from "vitest";
 import { updateCartItemSchema, cartVersionSchema, checkoutCartSchema, repriceCartSchema } from "./index.js";
-it.each([0,-1,1_000_001,0.0000001,NaN,Infinity])("rejects unsupported quantity %s", quantity => {
+it.each([0,-1,101,100.000001,1_000_000,1_000_001,0.0000001,NaN,Infinity])("rejects unsupported quantity %s", quantity => {
   expect(updateCartItemSchema.safeParse({ quantity, expectedVersion: 1 }).success).toBe(false);
 });
-it.each([1,2.5,0.000001,1_000_000])("accepts explicit quantity %s", quantity => {
+it.each([1,2.5,0.000001,100])("accepts explicit quantity %s", quantity => {
   expect(updateCartItemSchema.parse({ quantity, expectedVersion: 2 }).quantity).toBe(quantity);
 });
 it("requires a positive version and rejects hidden fields", () => {

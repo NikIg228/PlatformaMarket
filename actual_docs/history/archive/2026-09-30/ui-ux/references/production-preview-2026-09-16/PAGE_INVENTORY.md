@@ -74,16 +74,16 @@ PARTIAL = код/поверхность есть, полнота не серти
 | auth-admin | auth: Вход оператора | admin:/login with MFA | SCOPED_ACCEPTED | Подтвердить вход | apps/admin-web/app/login/page.tsx |
 | legal-terms | public: Условия использования | landing:/legal/terms | PARTIAL | Вернуться | apps/landing-web/app/legal/terms/page.tsx |
 | legal-privacy | public: Конфиденциальность | landing:/legal/privacy | PARTIAL | Вернуться | apps/landing-web/app/legal/privacy/page.tsx |
-| system-empty | buyer: Заказы клиники | shared empty/first use | PARTIAL | Открыть каталог | actual_docs/ui-ux/UI_UX_IMPLEMENTATION_STANDARD.md |
-| system-error | buyer: Не удалось загрузить документы | shared async error | PARTIAL | Повторить | actual_docs/ui-ux/UI_UX_IMPLEMENTATION_STANDARD.md |
-| system-forbidden | buyer: Недостаточно прав | shared403 | PARTIAL | Выбрать организацию | actual_docs/ui-ux/UI_UX_IMPLEMENTATION_STANDARD.md |
-| system-session | buyer: Войдите снова | expired session during work | PARTIAL | Войти | actual_docs/ui-ux/UI_UX_IMPLEMENTATION_STANDARD.md |
-| system-not-found | public: Страница не найдена | framework404; custom composition proposed | TARGET | Открыть каталог | actual_docs/ui-ux/UI_UX_IMPLEMENTATION_STANDARD.md |
-| system-loading | buyer: Документы | shared loading skeleton | PARTIAL | Сравнить состояния | actual_docs/ui-ux/UI_UX_IMPLEMENTATION_STANDARD.md |
-| components-controls | buyer: Компоненты · ввод и действия | component atlas; not app route | DESIGN | Сравнить состояния | actual_docs/ui-ux/UI_UX_IMPLEMENTATION_STANDARD.md |
-| components-overlays | buyer: Компоненты · раскрытые элементы | component atlas; modal/select/popover | DESIGN | Сравнить состояния | actual_docs/ui-ux/UI_UX_IMPLEMENTATION_STANDARD.md |
-| components-feedback | buyer: Компоненты · состояния | component atlas; not app route | DESIGN | Сравнить состояния | actual_docs/ui-ux/UI_UX_IMPLEMENTATION_STANDARD.md |
-| components-navigation | buyer: Компоненты · навигация | header/city/org/menu/table controls | DESIGN | Сравнить состояния | actual_docs/ui-ux/UI_UX_IMPLEMENTATION_STANDARD.md |
+| system-empty | buyer: Заказы клиники | shared empty/first use | PARTIAL | Открыть каталог | — |
+| system-error | buyer: Не удалось загрузить документы | shared async error | PARTIAL | Повторить | — |
+| system-forbidden | buyer: Недостаточно прав | shared403 | PARTIAL | Выбрать организацию | — |
+| system-session | buyer: Войдите снова | expired session during work | PARTIAL | Войти | — |
+| system-not-found | public: Страница не найдена | framework404; custom composition proposed | TARGET | Открыть каталог | — |
+| system-loading | buyer: Документы | shared loading skeleton | PARTIAL | Сравнить состояния | — |
+| components-controls | buyer: Компоненты · ввод и действия | component atlas; not app route | DESIGN | Сравнить состояния | — |
+| components-overlays | buyer: Компоненты · раскрытые элементы | component atlas; modal/select/popover | DESIGN | Сравнить состояния | — |
+| components-feedback | buyer: Компоненты · состояния | component atlas; not app route | DESIGN | Сравнить состояния | — |
+| components-navigation | buyer: Компоненты · навигация | header/city/org/menu/table controls | DESIGN | Сравнить состояния | — |
 
 ## Полнота маршрутов
 
@@ -111,7 +111,7 @@ PARTIAL = код/поверхность есть, полнота не серти
 
 ## Состояния и данные
 
-Каждой поверхности назначены default/loading/empty/error/permission там, где применимо; переходы/drafts/conflicts описаны в DESIGN_SYSTEM и атласе. Не все комбинации равнозначны: public/legal не нуждаются в сохраняющем API. В галерее состояния прототипа явно synthetic.
+Каждой поверхности назначены default/loading/empty/error/permission там, где применимо; переходы/drafts/conflicts описаны в атласе. Не все комбинации равнозначны: public/legal не нуждаются в сохраняющем API. В галерее состояния прототипа явно synthetic.
 
 ## Не утверждённые поверхности
 

@@ -1,7 +1,7 @@
-import { ConflictException, ForbiddenException, Injectable, NotFoundException, UnauthorizedException } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, UnauthorizedException } from "@nestjs/common";
 import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
-import { defaultSupplierCalendar, supplierCalendarFieldsSchema, supplierCalendarResponseSchema,
+import { defaultSupplierCalendar, supplierCalendarDateIssues, supplierCalendarFieldsSchema, supplierCalendarResponseSchema,
   type OrderResponseCalendar, type SaveSupplierCalendar, type SupplierCalendarResponse } from "@marketplace/schemas";
 import { PrismaService } from "../../platform/prisma/prisma.service";
 import { membershipPermission } from "../access-control/access-mode";
@@ -55,6 +55,10 @@ export class SupplierCalendarService {
         if (replay.requestHash !== requestHash) throw new ConflictException("Ключ повтора относится к другому календарю");
         return supplierCalendarResponseSchema.parse(replay.responseBody);
       }
+      const previous = await supplierCalendarSnapshot(tx, context.organizationId);
+      if (previous.version !== expectedVersion) throw new ConflictException("Календарь изменился. Загрузите сохранённую версию перед повторной записью");
+      if (supplierCalendarDateIssues(calendar, previous.calendar.exceptions).length)
+        throw new BadRequestException("Новые и изменённые исключения доступны от сегодняшней даты на два года вперёд по часовому поясу поставщика");
       const changed = await tx.supplierProfile.updateMany({ where: { organizationId: context.organizationId, status: "ACTIVE", workingCalendarVersion: expectedVersion },
         data: { workingCalendar: calendar as Prisma.InputJsonValue, workingCalendarVersion: { increment: 1 } } });
       if (changed.count !== 1) throw new ConflictException("Календарь изменился. Загрузите сохранённую версию перед повторной записью");

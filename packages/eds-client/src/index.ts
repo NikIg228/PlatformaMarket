@@ -211,7 +211,12 @@ export class NcalayerClient {
           finishReject(new NcalayerError("NCALayer returned an invalid response", "NCALAYER_INVALID_RESPONSE"));
           return;
         }
-        finishResolve(parsed as NcalayerResponse);
+        const response = parsed as NcalayerResponse;
+        const result = response.result;
+        // Installed NCALayer sends its version before replying to the sign call.
+        if (Object.keys(response).length === 1 && result && typeof result === "object" &&
+          Object.keys(result).length === 1 && typeof (result as { version?: unknown }).version === "string") return;
+        finishResolve(response);
       };
       socket.onerror = () => finishReject(new NcalayerError("NCALayer connection failed", "NCALAYER_CONNECTION_FAILED"));
       socket.onclose = () => finishReject(new NcalayerError("NCALayer connection closed", "NCALAYER_CONNECTION_CLOSED"));

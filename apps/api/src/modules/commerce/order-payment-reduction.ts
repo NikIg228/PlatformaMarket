@@ -14,6 +14,8 @@ type ReductionCommand = Extract<OrderWorkflowCommand, { action: "PROPOSE_PAYMENT
 
 export async function paymentReduction(tx: Prisma.TransactionClient, order: Order, input: ReductionCommand, context: SupplierActorContext) {
   const promotionOrder = order.items.some(item => item.giftForItemId || (item.offerSnapshot as { pricing?: { promotion?: unknown } })?.pricing?.promotion);
+  if (order.items.some(item => item.paidPartQuantity?.gt(0)) || (await tx.orderPaidPart.count({ where: { supplierOrderId: order.id, status: "PENDING" } })))
+    throw new ConflictException("Завершите согласование оплаченной части отдельно от изменения всего заказа.");
   if (order.paymentStatus !== "UNPAID" || !(promotionOrder ? ["CONFIRMED", "AWAITING_PAYMENT"].includes(order.status) : order.status === "AWAITING_PAYMENT") || order.paymentAllocation || order.transferClaims.some(claim => claim.status !== "CONFIRMED"))
     throw new ConflictException("Сначала завершите проверку всех переводов. Изменение доступно только до полной оплаты");
   if (!promotionOrder && BigInt(manualPaymentSummary(order.subtotalAmountMinor, order.transferClaims).confirmedAmountMinor) <= 0)

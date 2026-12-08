@@ -22,7 +22,7 @@ export async function notifyPaymentReview(tx: Prisma.TransactionClient, order: R
     recipientOrganizationId: order.supplierOrganizationId, recipientUserId: active ? recipient : null,
     eventType: "ManualPaymentReviewRequired", channel: "IN_APP", priority: "HIGH",
     subject: `${labels[stage] ?? "Требуется проверка перевода"} · ${order.orderNumber}`,
-    body: "Проверьте поступление на счёт поставщика. Квитанция не подтверждает оплату; резерв удерживается.",
+    body: "Проверьте поступление на счёт поставщика. Срок удержания товара указан в заказе.",
     aggregateType: "SupplierOrder", aggregateId: order.id, idempotencyKey, scheduledAt: now,
     payload: { orderId: order.id, claimId: claim.id, stage, recipientUnavailable: Boolean(recipient && !active) },
   } });
@@ -88,7 +88,7 @@ export class PaymentReviewService {
           await notifyPaymentReview(tx, claim.supplierOrder, claim, policy.backupUserId, "BACKUP", now);
           await tx.orderTransferClaim.update({ where: { id: claim.id }, data: { backupNotifiedAt: now } });
         }
-        if (minutes >= 60 && claim.reportedById)
+        if (minutes >= 60 && claim.reportedById && !claim.supplierOrder.manualInvoiceDueAt)
           await createPaymentDispute(tx, claim.supplierOrder, claim, claim.reportedById,
             "Нет реакции на заявленный перевод в течение60 рабочих минут. Поддержка координирует проверку; деньги не подтверждены.", now);
         }, { timeout: 15000 });

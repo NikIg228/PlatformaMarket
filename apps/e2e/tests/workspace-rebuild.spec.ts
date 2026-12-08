@@ -217,7 +217,7 @@ for (const width of [1440, 390]) test(`CORE02 buyer partial report invalidates c
   await amount.fill("100,01");
   await page.getByLabel("Дата и время перевода").fill("2026-10-01T09:00");
   await page.getByLabel("Квитанция, PDF до 10 МБ", { exact: true }).setInputFiles({ name: "partial.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.7\nfixture") });
-  const send = page.getByRole("button", { name: "Отправить квитанцию", exact: true });
+  const send = page.getByRole("button", { name: "Сообщить о переводе", exact: true });
   await send.click(); await expect(page.getByText("Проверьте сумму квитанции. Ввод сохранён.", { exact: true })).toBeVisible();
   await expect(amount).toHaveValue("100,01");
   await amount.fill("100,02"); await send.click();

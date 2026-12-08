@@ -22,6 +22,7 @@ export function notificationHref(item: NotificationInboxItem, role: "clinic" | "
     case "conversation": return `/${role}/messages?conversationId=${id}`;
     case "support": return `/${role}/support?ticketId=${id}`;
     case "document": return `/${role}/documents?documentId=${id}`;
+    case "commissionPackage": return role === "supplier" ? `/supplier/analytics#commission-${id}` : null;
     case "organization": return `/${role}/settings`;
     case "products": return role === "supplier" ? `/supplier/products/${target.section ?? "proposals"}${target.section === "proposals" ? `?request=${id}` : ""}` : null;
   }

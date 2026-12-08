@@ -14,7 +14,7 @@ it.each(["Bearer", "bearer", "BEARER"])("derives actor, tenant and session solel
   const req = request({ authorization: `${scheme} ${token}`, "x-user-id": "operator", "x-session-id": "fake", "x-authentication-methods": "mfa" });
   const assertActive = vi.fn().mockResolvedValue(undefined);
   await new Promise<void>((resolve, reject) => identityContextMiddleware({ assertActive })(req as never, {} as never, error => error ? reject(error) : resolve()));
-  expect(assertActive).toHaveBeenCalledWith("real-session", "member");
+  expect(assertActive).toHaveBeenCalledWith("real-session", "member", expect.objectContaining({ authenticationMethods: ["password"], organizationId: "org", allowMfaBootstrap: false }));
   expect(req.headers).toMatchObject({ "x-user-id": "member", "x-organization-id": "org", "x-session-id": "real-session", "x-authentication-methods": "password" });
 });
 it.each(["enroll", "heartbeat", "jobs/claim", "jobs/job/complete", "jobs/job/fail"])("routes connector %s credentials to its controller after clearing identity headers", action => {

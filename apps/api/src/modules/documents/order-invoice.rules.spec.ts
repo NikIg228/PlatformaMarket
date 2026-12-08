@@ -14,6 +14,21 @@ function fixture(): InvoiceOrder {
       reservation: null, offerSnapshot: { pricing: { tax: calculateVatLine("200", declaration) } }, productVariant: { product: { canonicalName: "Материал" }, sku: "A", saleUnit: { nameRu: "шт." } }, offer: { packaging: null } }] } as unknown as InvoiceOrder;
 }
 describe("generated invoice invariants", () => {
+  it("itemizes agreed supplier delivery without changing the goods total", () => {
+    const order = fixture(); order.id = declaration.declaredById;
+    order.deliveryRecipient = "SUPPLIER"; order.deliveryAmountMinor = decimal("16");
+    const delivery = { method: "SUPPLIER", origin: "Склад", destination: "Клиника", service: "Курьер", additionalServices: [],
+      parcels: [{ weightGrams: 1000, lengthMm: 100, widthMm: 100, heightMm: 100 }], readyAt: "2090-01-01T00:00:00Z", amountMinor: "16", terms: "Фиксированная стоимость", validUntil: "2090-01-02T00:00:00Z" };
+    order.agreedProposalSnapshot = { proposal: { lines: [{ lineId: order.id, sourceItemId: order.id, offerId: order.id, warehouseId: order.id, quantity: "1", unitPriceMinor: "100", giftForLineId: null, priceTerms: "", readyAt: delivery.readyAt }], delivery, terms: "" },
+      money: { currency: "KZT", goodsAmountMinor: "100", deliveryAmountMinor: "16", totalAmountMinor: "116", deliveryRecipient: "SUPPLIER" },
+      deliveryValidUntil: delivery.validUntil, deliveryGuaranteeReference: "supplier:fixture", deliveryTax: declaration } as unknown as Prisma.JsonValue;
+    const result = invoiceLines(order);
+    expect(result.issues).toEqual([]);
+    expect(result.lines).toHaveLength(2);
+    expect(result.lines[1]).toMatchObject({ name: "Доставка поставщика", totalMinor: "16", tax: { grossMinor: "16", baseMinor: "14", vatMinor: "2" } });
+    expect(result.lines.reduce((total, line) => total + BigInt(line.totalMinor), 0n)).toBe(116n);
+    expect(order.subtotalAmountMinor.toString()).toBe("100");
+  });
   it("uses accepted quantities and immutable declarations without adding VAT twice", () => {
     const result = invoiceLines(fixture()); expect(result.issues).toEqual([]);
     expect(result.lines[0]).toMatchObject({ quantity: "0.5", totalMinor: "100", tax: { grossMinor: "100", baseMinor: "86", vatMinor: "14" } });

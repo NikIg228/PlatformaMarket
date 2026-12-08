@@ -4,15 +4,13 @@ import { ApiCoreBody, ApiCoreErrors, ApiCoreProtected, ApiCoreResponse } from ".
 import { demoSessionSchema, emailForgotPasswordSchema, emailLoginSchema, emailRegisterSchema, emailResetPasswordSchema, emailTokenSchema, refreshSessionSchema, revokeSessionSchema, socialExchangeSchema, switchSessionOrganizationSchema, unlinkExternalIdentitySchema } from "@marketplace/schemas";
 import { ApiOperation, ApiQuery, ApiTags } from "@nestjs/swagger";
 import type { Request, Response } from "express";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { environment } from "../../platform/config/environment";
 import { AuthSessionsService } from "./auth-sessions.service";
 import { Throttle } from "@nestjs/throttler";
 import { sessionLogoutRequestSchema } from "@marketplace/schemas";
 import { registrationEmailCorrectionSchema } from "@marketplace/schemas";
-
-const cookies = (header: string | undefined) => Object.fromEntries((header ?? "").split(";").map((part) => part.trim().split("=")).filter(([key, value]) => key && value).map(([key, value]) => [key, decodeURIComponent(value)]));
-const equal = (left: string, right: string) => { const a = Buffer.from(left); const b = Buffer.from(right); return a.length === b.length && timingSafeEqual(a, b); };
+import { cookies, equal } from "./session-cookie-values";
 const handoffCookie = (workspace: "BUYER" | "SUPPLIER") => {
   const secure = environment().NODE_ENV === "production";
   return { name: `${secure ? "__Host-" : ""}mp_handoff_${workspace.toLowerCase()}`,
@@ -116,19 +114,6 @@ export class AuthSessionsController {
     const suffix = parsed.data.workspace ? `_${parsed.data.workspace.toLowerCase()}` : "";
     // Nest's default null handling sends an empty body; the contract is JSON null.
     return response.json(await this.sessions.currentSession(cookie[`mp_refresh${suffix}`], cookie[`mp_csrf${suffix}`], parsed.data.workspace));
-  }
-
-  @Get("personal-current") @Header("Cache-Control", "no-store")
-  @Throttle({
-    ip: { limit: () => environment().RATE_LIMIT_REQUESTS, ttl: () => environment().RATE_LIMIT_TTL_MS },
-    user: { limit: () => environment().RATE_LIMIT_REQUESTS * 2, ttl: () => environment().RATE_LIMIT_TTL_MS },
-    tenant: { limit: () => environment().RATE_LIMIT_REQUESTS * 5, ttl: () => environment().RATE_LIMIT_TTL_MS },
-  })
-  @ApiCoreResponse("PersonalSessionResponse")
-  @ApiOperation({ description: "Restores personal identity from the sign-in cookie, including accounts without organization membership. Issues a personal-only bearer; no organization switch or refresh rotation." })
-  async personalCurrent(@Req() request: Request, @Res() response: Response) {
-    const cookie = cookies(request.header("cookie"));
-    return response.json(await this.sessions.currentPersonalSession(cookie.mp_refresh, cookie.mp_csrf));
   }
 
   @Get("workspaces") @Header("Cache-Control", "no-store") @ApiCoreProtected()

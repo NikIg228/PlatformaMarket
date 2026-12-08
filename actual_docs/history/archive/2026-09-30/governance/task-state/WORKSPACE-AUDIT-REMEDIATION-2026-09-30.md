@@ -761,7 +761,6 @@ HEAD `646dab585eda96bb21c994b92c611fbf13e56179` плюс существующи�
 - [AGENTS](../../snapshots/AGENTS.md) и [Workflow](../../snapshots/actual_docs/governance/DEVELOPMENT_WORKFLOW.md).
 - [Product V2](../../snapshots/actual_docs/product/DENTMARKET_PRODUCT_V2.md), особенно §22 и §23.6.
 - [Backend Foundation](../../snapshots/actual_docs/backend/DENTMARKET_BACKEND_FOUNDATION_V2.md).
-- [UI UX standard](../../snapshots/actual_docs/ui-ux/UI_UX_IMPLEMENTATION_STANDARD.md).
 - [Текущее состояние кабинетов](WORKSPACE-REBUILD-2026-09-30.md).
 - [Acceptance Matrix](../../snapshots/actual_docs/governance/PROJECT_ACCEPTANCE_MATRIX.md).
 

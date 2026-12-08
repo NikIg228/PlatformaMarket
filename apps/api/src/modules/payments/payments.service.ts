@@ -3,9 +3,9 @@ import type { CaptureMockPaymentInput, CreatePaymentIntentInput, LedgerQueryInpu
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../../platform/prisma/prisma.service";
 import type { SupplierActorContext } from "../suppliers/supplier-access.service";
-import { calculateAllocation } from "../commerce/commerce-rules";
 import { PaymentSettlementService } from "./payment-settlement.service";
 import { assertPaymentProviderAdmitted } from "./adapters/payment-provider-admission";
+import { assertProposalPaymentAllowed, supplierOrderPayableMinor } from "../commerce/order-proposal-payment";
 
 @Injectable()
 export class PaymentsService {
@@ -34,14 +34,15 @@ export class PaymentsService {
       return checkout.paymentIntent;
     }
     if (checkout.supplierOrders.some(({ status }) => status === "AWAITING_CONFIRMATION" || status === "CANCELLED")) throw new ConflictException("Every supplier order must be confirmed or rejected before payment");
-    const payableOrders = checkout.supplierOrders.filter(({ status, subtotalAmountMinor }) => (status === "CONFIRMED" || status === "PARTIALLY_CONFIRMED") && Number(subtotalAmountMinor) > 0);
+    const payableOrders = checkout.supplierOrders.filter(({ status, subtotalAmountMinor }) => status === "CONFIRMED" && Number(subtotalAmountMinor) > 0);
+    for (const order of payableOrders) assertProposalPaymentAllowed(order);
     if (payableOrders.length === 0) throw new BadRequestException("Checkout has no confirmed amount to pay");
     const provider = await this.prisma.paymentProvider.findUnique({ where: { code: input.providerCode } });
     if (!provider || provider.status !== "ACTIVE") throw new NotFoundException("Active payment provider not found");
     const merchantAccounts = await this.prisma.paymentMerchantAccount.findMany({ where: { providerId: provider.id, organizationId: { in: payableOrders.map(({ supplierOrganizationId }) => supplierOrganizationId) }, onboardingStatus: "ACTIVE", verificationStatus: "VERIFIED", payoutStatus: "READY" } });
     const merchantByOrganization = new Map(merchantAccounts.map((account) => [account.organizationId, account]));
     if (payableOrders.some(({ supplierOrganizationId }) => !merchantByOrganization.has(supplierOrganizationId))) throw new ConflictException("Every supplier must complete payment-provider onboarding before a payment intent can be created");
-    const total = payableOrders.reduce((sum, order) => sum.plus(order.subtotalAmountMinor), new Prisma.Decimal(0));
+    const total = payableOrders.reduce((sum, order) => sum.plus(supplierOrderPayableMinor(order)), new Prisma.Decimal(0));
     try {
       const intent = await this.prisma.$transaction(async (tx) => {
         // Share the order lock with manual invoice/payment/cancellation. Re-read
@@ -49,13 +50,14 @@ export class PaymentsService {
         for (const order of [...payableOrders].sort((a, b) => a.id.localeCompare(b.id))) {
           await tx.$queryRaw`SELECT id FROM "SupplierOrder" WHERE id = ${order.id}::uuid FOR UPDATE`;
           const current = await tx.supplierOrder.findUniqueOrThrow({ where: { id: order.id } });
+          assertProposalPaymentAllowed(current);
           if (current.version !== order.version || current.paymentStatus !== "UNPAID" || current.manualInvoiceDocumentId) throw new ConflictException("Order payment conditions changed; refresh before paying");
         }
         const created = await tx.paymentIntent.create({ data: { checkoutId, buyerOrganizationId: checkout.buyerOrganizationId, providerId: provider.id, totalAmountMinor: total, currency: checkout.currency, idempotencyKey: input.idempotencyKey, expiresAt: new Date(Date.now() + 30 * 60_000) } });
         for (const order of payableOrders) {
-          const allocation = calculateAllocation(order.subtotalAmountMinor.toString());
-          const paymentAllocation = await tx.paymentAllocation.create({ data: { paymentIntentId: created.id, supplierOrderId: order.id, recipientOrganizationId: order.supplierOrganizationId, merchantAccountId: merchantByOrganization.get(order.supplierOrganizationId)!.id, grossAmountMinor: allocation.gross, platformFeeMinor: allocation.fee, netAmountMinor: allocation.net } });
-          await tx.paymentFee.create({ data: { paymentIntentId: created.id, paymentAllocationId: paymentAllocation.id, feeType: "MARKETPLACE_PERCENT", payer: "SUPPLIER", amountMinor: allocation.fee, currency: checkout.currency, ruleSnapshot: { rateBasisPoints: 200, rounding: "FLOOR_MINOR_UNIT", grossAmountMinor: allocation.gross.toString() } } });
+          const gross = supplierOrderPayableMinor(order);
+          // Marketplace commission accrues on receipt; checkout does not collect it.
+          await tx.paymentAllocation.create({ data: { paymentIntentId: created.id, supplierOrderId: order.id, recipientOrganizationId: order.supplierOrganizationId, merchantAccountId: merchantByOrganization.get(order.supplierOrganizationId)!.id, grossAmountMinor: gross, platformFeeMinor: 0, netAmountMinor: gross } });
           await tx.supplierOrder.update({ where: { id: order.id }, data: { paymentStatus: "PROCESSING", version: { increment: 1 } } });
         }
         await tx.auditLog.create({ data: { ...context, action: "payment.intent.created", entityType: "PaymentIntent", entityId: created.id, after: { checkoutId, totalAmountMinor: total.toString(), currency: checkout.currency, providerCode: provider.code, allocationCount: payableOrders.length } } });

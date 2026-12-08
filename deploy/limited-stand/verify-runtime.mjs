@@ -31,7 +31,7 @@ try {
     let token = login.data.accessToken;
     assert(token);
     if (account.role !== "operator") {
-      assert.equal((await call("/organizations/current/profile", { token })).status, 401);
+      assert.equal((await call("/organizations/current/profile", { token })).status, account.totpSecret ? 401 : 200);
       if (!account.totpSecret) {
         const enrollment = await call("/identity/mfa/totp/enroll", { token, body: {} });
         assert.equal(enrollment.status, 201);

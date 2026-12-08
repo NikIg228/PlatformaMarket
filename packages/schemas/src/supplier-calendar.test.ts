@@ -1,7 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { defaultSupplierCalendar, saveSupplierCalendarSchema, supplierCalendarFieldsSchema } from "./supplier-calendar";
+import { defaultSupplierCalendar, saveSupplierCalendarSchema, supplierCalendarDateBounds, supplierCalendarDateIssues, supplierCalendarFieldsSchema } from "./supplier-calendar";
 
 describe("supplier calendar contract", () => {
+  it("bounds dates in supplier time, inclusive, and clamps leap-day anniversaries", () => {
+    expect(supplierCalendarDateBounds("Asia/Almaty", new Date("2026-11-22T20:00:00Z"))).toEqual({ min: "2026-11-23", max: "2028-11-23" });
+    expect(supplierCalendarDateBounds("UTC", new Date("2028-02-29T10:00:00Z"))).toEqual({ min: "2028-02-29", max: "2030-02-28" });
+    const calendar = defaultSupplierCalendar();
+    calendar.exceptions = ["1222-12-12", "2026-11-21", "2026-11-22", "2028-11-22", "2028-11-23"].map(date => ({ date, intervals: [] }));
+    expect(supplierCalendarDateIssues(calendar, [], new Date("2026-11-22T10:00:00Z"))).toEqual([0, 1, 4]);
+  });
+  it("preserves unchanged history but rejects edits to past exceptions", () => {
+    const calendar = defaultSupplierCalendar(), now = new Date("2026-11-22T10:00:00Z");
+    calendar.exceptions = [{ date: "2026-10-01", intervals: [] }];
+    const previous = structuredClone(calendar.exceptions);
+    expect(supplierCalendarDateIssues(calendar, previous, now)).toEqual([]);
+    calendar.exceptions[0]!.intervals = [{ fromMinute: 600, toMinute: 720 }];
+    expect(supplierCalendarDateIssues(calendar, previous, now)).toEqual([0]);
+  });
   it("provides the owner-selected fallback and independent values", () => {
     const first = defaultSupplierCalendar(); first.week[0]!.intervals.length = 0;
     expect(defaultSupplierCalendar().week[0]!.intervals).toEqual([{ fromMinute: 540, toMinute: 1080 }]);

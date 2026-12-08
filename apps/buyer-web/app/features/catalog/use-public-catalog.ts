@@ -35,7 +35,7 @@ export function usePublicCatalog(supplierId?: string) {
   const fetchCatalog = useCallback((params: URLSearchParams, signal: AbortSignal): Promise<SearchResult> => supplierId
     ? import("./storefront-result").then(module => module.fetchStorefrontResult(supplierId, params, signal))
     : fetchLiveCatalog<SearchResult>(params, signal), [supplierId]);
-  const query = publicCatalogQuery(state, delivery.inCity ? delivery.city?.id : undefined).toString();
+  const query = publicCatalogQuery(state, delivery.city?.id).toString();
   const reload = useCallback(async () => {
     flight.current?.abort();
     const controller = new AbortController();

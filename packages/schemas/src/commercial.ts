@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { workspaceReturnPath } from "./product-navigation.js";
 import { supportAttachmentReferencesSchema } from "./support-files.js";
+import { agentCodeSchema, agentInvitationSourceSchema } from "./agent-program.js";
 
 const moneyMinor = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const currency = z.string().trim().regex(/^[A-Z]{3}$/).default("KZT");
@@ -22,8 +23,10 @@ export const createRegistrationIntentSchema = z.object({
   ownerDisplayName: z.string().trim().min(2).max(50),
   legalName: z.union([z.literal(""), z.string().trim().min(2).max(240)]).default(""),
   organizationDisplayName: z.string().trim().min(2).max(50),
-  bin: z.string().regex(/^\d{12}$/, "БИН должен содержать 12 цифр"),
+  bin: z.string().regex(/^\d{12}$/, "БИН или ИИН должен содержать 12 цифр"),
   capability: z.enum(["BUYER", "SUPPLIER"]),
+  agentCode: agentCodeSchema.optional(),
+  agentCodeSource: agentInvitationSourceSchema.optional(),
   termsAccepted: z.literal(true),
   privacyAccepted: z.literal(true),
   marketingConsent: z.boolean().default(false),
@@ -34,6 +37,13 @@ export const createRegistrationIntentSchema = z.object({
 
 export const completeDevelopmentRegistrationSchema = z.object({
   registrationToken: z.string().min(32).max(512),
+});
+
+export const registrationIntentResponseSchema = z.object({
+  registration: z.object({ id: z.uuid(), email: z.email(), capability: z.enum(["BUYER", "SUPPLIER"]),
+    status: z.enum(["PENDING", "CLAIMED", "EXPIRED", "CANCELLED"]), expiresAt: z.iso.datetime(),
+    organizationId: z.uuid().nullable(), createdAt: z.iso.datetime() }),
+  registrationToken: z.string().nullable(), replayed: z.boolean(),
 });
 
 export const createBuyerSupplierAgreementSchema = z.object({

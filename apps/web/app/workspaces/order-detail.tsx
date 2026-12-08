@@ -10,16 +10,18 @@ import { useWorkspace } from "./workspace";
 import styles from "./workspace.module.css";
 import { frontendFeatures } from "@marketplace/api-client";
 import { OrderReview } from "./order-review";
+import { PermissionBoundary } from "./permission-boundary";
 import { OrderResponseDeadline } from "./order-response-deadline";
 import { CdekSandboxPanel } from "./cdek-sandbox-panel";
+import { cdekDraftKey } from "./cdek-sandbox-draft";
 
 export default function OrderDetail() {
   const { id } = useParams<{ id: string }>();
   const locale = useSearchParams().get("lang") === "kk" ? "kk" : "ru";
-  const { api, role, organizationId } = useWorkspace();
+  const { api, role, organizationId, session } = useWorkspace();
   return (
     <div id={`supplier-order-${id}`} tabIndex={-1} className={`${styles.stack} ${styles.order}`}>
-      <OrderWorkflowWorkspace hideHeading
+      <OrderWorkflowWorkspace hideHeading locale={locale}
         conversation={<PermissionFields required={["support.ticket.view"]}><DmButton as="a" href={`/${role}/messages?contextType=ORDER&contextId=${id}`}>Переписка по заказу</DmButton></PermissionFields>}
         backHref={`/${role}/orders`}
         backLabel="← Все заказы"
@@ -87,6 +89,7 @@ export default function OrderDetail() {
                     }
                     api={api}
                     onChanged={refresh}
+                    returns={data.returns}
                   />
                   </PermissionFields>
                 </>
@@ -94,8 +97,8 @@ export default function OrderDetail() {
             : undefined
         }
       />
-      {role === "clinic" && frontendFeatures.trust ? <PermissionFields required={["trust.review.create"]}><OrderReview key={`${organizationId}:${id}`} api={api} orderId={id} /></PermissionFields> : null}
-      {process.env.NEXT_PUBLIC_CDEK_SANDBOX === "true" ? <PermissionFields required={["delivery.view"]}><CdekSandboxPanel key={`cdek:${organizationId}:${id}`} api={api} orderId={id} locale={locale} /></PermissionFields> : null}
+      {role === "clinic" && frontendFeatures.trust ? <PermissionBoundary required={["trust.review.create"]}><OrderReview key={`${organizationId}:${id}`} api={api} orderId={id} /></PermissionBoundary> : null}
+      {process.env.NEXT_PUBLIC_CDEK_SANDBOX === "true" ? <PermissionFields required={["delivery.view"]}><CdekSandboxPanel key={`cdek:${organizationId}:${session.sessionId}:${id}`} api={api} orderId={id} locale={locale} supplier={role === "supplier"} storageKey={session.sessionId ? cdekDraftKey(organizationId, session.sessionId, id) : undefined} /></PermissionFields> : null}
     </div>
   );
 }

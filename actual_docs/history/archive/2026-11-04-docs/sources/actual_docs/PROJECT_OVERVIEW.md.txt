@@ -561,7 +561,7 @@ retry/deduplication и delivery receipts. Отправка, доставка и 
 | API | NestJS modular monolith в [apps/api/src/modules](../apps/api/src/modules); API и worker имеют раздельные process roles |
 | Данные | PostgreSQL, [Prisma schema и migrations](../apps/api/prisma); точные суммы в minor units, tenant boundaries и транзакционные инварианты |
 | Контракты | [Zod-схемы](../packages/schemas/src), [API client](../packages/api-client/src), [OpenAPI](../apps/api/src/platform/openapi/core-openapi.ts) |
-| Интерфейс | [packages/ui](../packages/ui), Fluent UI v9, общие tokens/controls и [UI standard](ui-ux/UI_UX_IMPLEMENTATION_STANDARD.md) |
+| Интерфейс | [packages/ui](../packages/ui), Fluent UI v9, общие tokens/controls |
 | Фоновые операции | Redis/BullMQ и transactional outbox; доставка задачи не заменяет доменную фиксацию в БД |
 | Файлы | Private object storage и quarantine/scan workflow; отдельная авторизация скачивания |
 | Интеграции | Provider adapters и outbound gateway; host/protocol/DNS/redirect/timeout/size policy; локальная проверка не равна внешней приёмке |

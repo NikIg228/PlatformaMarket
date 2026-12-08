@@ -32,6 +32,25 @@ export const supplierCalendarFieldsSchema = z.object({
     context.addIssue({ code: "custom", path: ["exceptions"], message: "Исключение для даты уже существует" });
 });
 
+export function supplierCalendarDateBounds(timezone: string, now = new Date()) {
+  const parts = new Intl.DateTimeFormat("en", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(now);
+  const part = (kind: string) => parts.find(value => value.type === kind)!.value;
+  const min = `${part("year")}-${part("month")}-${part("day")}`;
+  const year = Number(part("year")) + 2, month = Number(part("month"));
+  const day = Math.min(Number(part("day")), new Date(Date.UTC(year, month, 0)).getUTCDate());
+  return { min, max: `${year}-${part("month")}-${String(day).padStart(2, "0")}` };
+}
+
+/** Historical exceptions may remain unchanged; new or edited dates use the supplier's local day. */
+export function supplierCalendarDateIssues(calendar: z.infer<typeof supplierCalendarFieldsSchema>, previous: z.infer<typeof supplierCalendarFieldsSchema>["exceptions"] = [], now = new Date()) {
+  const { min, max } = supplierCalendarDateBounds(calendar.timezone, now);
+  return calendar.exceptions.flatMap((row, index) => {
+    if (row.date >= min && row.date <= max) return [];
+    const existing = previous.find(old => old.date === row.date);
+    return existing && JSON.stringify(existing.intervals) === JSON.stringify(row.intervals) ? [] : [index];
+  });
+}
+
 export const saveSupplierCalendarSchema = supplierCalendarFieldsSchema.safeExtend({
   expectedVersion: z.number().int().nonnegative(), idempotencyKey: z.uuid(),
 });

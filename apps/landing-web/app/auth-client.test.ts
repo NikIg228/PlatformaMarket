@@ -6,7 +6,6 @@ import {
   pickCapability,
   workspaceHandoffUrl,
   openWorkspace,
-  openPersonalWorkspace,
   workspaceOptions,
   availableWorkspaces,
   MfaRequiredError,
@@ -26,32 +25,6 @@ describe("landing auth contract", () => {
     vi.stubGlobal("fetch", fetcher);
     await expect(availableWorkspaces(session)).rejects.toBeInstanceOf(MfaRequiredError);
     await expect(availableWorkspaces(session)).rejects.not.toBeInstanceOf(MfaRequiredError);
-  });
-  it("opens the personal cart on the unified app's relative buyer origin", async () => {
-    vi.stubEnv("NEXT_PUBLIC_BUYER_APP_URL", "/");
-    vi.resetModules();
-    try {
-      const { openPersonalWorkspace: openUnifiedPersonal } = await import("./auth-client");
-      const id = "00000000-0000-4000-8000-000000000001", assign = vi.fn();
-      vi.stubGlobal("window", { location: { origin: "https://market.example", assign }, sessionStorage: { setItem: vi.fn() } });
-      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ user: { id, displayName: "Fixture" }, sessionId: id, mode: "PERSONAL", accessToken: "personal", accessTokenExpiresIn: 900 }))));
-      await expect(openUnifiedPersonal(id)).resolves.toBe(true);
-      expect(assign).toHaveBeenCalledWith("https://market.example/personal/cart");
-    } finally { vi.unstubAllEnvs(); vi.resetModules(); }
-  });
-  it("opens a verified personal account without a workspace handoff and rejects account substitution", async () => {
-    const userId = "00000000-0000-4000-8000-000000000001";
-    const sessionId = "00000000-0000-4000-8000-000000000002";
-    const assign = vi.fn(), setItem = vi.fn();
-    vi.stubGlobal("window", { location: { assign }, sessionStorage: { setItem } });
-    const fetcher = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ user: { id: userId, displayName: "Fixture" }, sessionId, mode: "PERSONAL", accessToken: "personal", accessTokenExpiresIn: 900 })));
-    vi.stubGlobal("fetch", fetcher);
-    await expect(openPersonalWorkspace(userId, "/catalog?q=test")).resolves.toBe(true);
-    expect(assign).toHaveBeenCalledWith(expect.stringContaining("/catalog?q=test"));
-    expect(setItem).toHaveBeenCalledWith("dentmarket:buyer-context", "personal");
-    expect(fetcher).toHaveBeenCalledTimes(1);
-    await expect(openPersonalWorkspace(sessionId)).rejects.toThrow("Аккаунт изменился");
-    expect(assign).toHaveBeenCalledTimes(1);
   });
   const organizations = [
     { organizationId: "buyer", organizationDisplayName: "Clinic", capabilities: ["BUYER" as const] },
@@ -132,8 +105,8 @@ describe("workspace context before handoff", () => {
   it.each(["BUYER", "SUPPLIER"] as const)("opens the actual %s organization without an operator directory lookup", async capability => {
     const { assign, fetcher } = setup({ organizationId, organizationDisplayName: "Test organization", capabilities: [capability] });
     await openWorkspace(session, capability);
-    if (capability === "BUYER") expect(window.sessionStorage.setItem).toHaveBeenCalledWith("dentmarket:buyer-context", "organization");
-    else expect(window.sessionStorage.setItem).not.toHaveBeenCalled();
+    expect(window.sessionStorage.setItem).not.toHaveBeenCalledWith("dentmarket:buyer-context", expect.anything());
+    expect(window.sessionStorage.setItem).not.toHaveBeenCalled();
     expect(fetcher.mock.calls[0][0]).toMatch(/\/auth\/workspace-context$/);
     expect(fetcher.mock.calls[0][1]).toMatchObject({ headers: { authorization: "Bearer synthetic-bearer" }, cache: "no-store" });
     expect(fetcher.mock.calls[1][1]?.body).toBe(JSON.stringify({ capability }));

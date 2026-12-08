@@ -1,10 +1,11 @@
 import { ConflictException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
-import { orderInvoiceSnapshotSchema, orderLineVat, organizationRequisitesRevisionSchema,
+import { calculateVatLine, orderProposalSnapshotSchema, orderInvoiceSnapshotSchema, orderLineVat, organizationRequisitesRevisionSchema,
   type OrderInvoiceIssue, type OrderInvoiceSnapshot, type OrganizationRequisitesRevision } from "@marketplace/schemas";
 import { organizationRequisitesSource } from "../organizations/organization-requisites.service";
 import { requisitesDate, requisitesReadiness } from "../organizations/organization-requisites.rules";
 import { orderReservationState } from "../inventory/reservation-lifecycle";
+import { proposalPaymentIssue, supplierOrderPayableMinor } from "../commerce/order-proposal-payment";
 
 export const invoiceOrderInclude = {
   items: { include: { reservation: { include: { externalReservation: true } }, productVariant: { include: { product: true, saleUnit: true } }, offer: { include: { packaging: true } } }, orderBy: { id: "asc" as const } },
@@ -13,7 +14,9 @@ export const invoiceOrderInclude = {
 export type InvoiceOrder = Prisma.SupplierOrderGetPayload<{ include: typeof invoiceOrderInclude }>;
 export const invoiceConflict = (message: string, issues?: OrderInvoiceIssue[]) => new ConflictException({ code: "ORDER_INVOICE_CONFLICT", message, ...(issues ? { details: { issues } } : {}) });
 
-export function invoiceLifecycleIssue(order: Pick<InvoiceOrder, "status" | "paymentStatus" | "manualInvoiceDocumentId" | "transferClaims" | "paymentAllocation" | "items">): string | null {
+export function invoiceLifecycleIssue(order: Pick<InvoiceOrder, "status" | "paymentStatus" | "manualInvoiceDocumentId" | "transferClaims" | "paymentAllocation" | "items"> & Partial<InvoiceOrder>): string | null {
+  const proposalIssue = proposalPaymentIssue({ subtotalAmountMinor: order.subtotalAmountMinor ?? "0", ...order });
+  if (proposalIssue) return proposalIssue;
   const replacement = !order.manualInvoiceDocumentId && order.transferClaims.length > 0 && order.transferClaims.every(claim => claim.status === "CONFIRMED");
   if (order.paymentAllocation || (!["UNPAID", "PAID"].includes(order.paymentStatus))) return "Оплата уже обрабатывается или подтверждена";
   if (!(order.status === "CONFIRMED" || order.status === "AWAITING_PAYMENT" || order.status === "PAID" && replacement)
@@ -53,6 +56,13 @@ export function invoiceLines(order: InvoiceOrder): { lines: OrderInvoiceSnapshot
   if (!lines.length || lines.reduce((sum, line) => sum + BigInt(line.totalMinor), 0n).toString() !== order.subtotalAmountMinor.toString()) {
     issues.push({ party: "ORDER", code: "AMOUNT_CONFLICT", message: "Суммы позиций не совпадают с согласованным итогом заказа" });
   }
+  if (order.deliveryRecipient === "SUPPLIER" && order.deliveryAmountMinor.gt(0)) {
+    const snapshot = orderProposalSnapshotSchema.safeParse(order.agreedProposalSnapshot);
+    if (!snapshot.success || !snapshot.data.deliveryTax) issues.push({ party: "ORDER", code: "DELIVERY_TAX_REQUIRED", message: "Подтвердите налоговые условия согласованной доставки" });
+    else lines.push({ id: order.id, name: "Доставка поставщика", article: "", unit: "услуга", quantity: "1",
+      unitPriceMinor: order.deliveryAmountMinor.toString(), totalMinor: order.deliveryAmountMinor.toString(),
+      tax: calculateVatLine(order.deliveryAmountMinor.toString(), snapshot.data.deliveryTax), gift: false });
+  }
   if (order.currency !== "KZT") issues.push({ party: "ORDER", code: "CURRENCY_UNSUPPORTED", message: "Для этого шаблона требуется заказ в тенге" });
   return { lines, issues };
 }
@@ -65,7 +75,7 @@ export function invoiceSnapshot(order: InvoiceOrder, supplier: OrganizationRequi
   if (issues.length) throw invoiceConflict("Проверьте условия заказа", issues);
   return orderInvoiceSnapshotSchema.parse({ templateVersion: "PM_INVOICE_V1", orderId: order.id, orderNumber: order.orderNumber,
     orderVersion: order.version, number, version, date: requisitesDate(), supplier, buyer, bankAccount, lines,
-    currency: order.currency, totalMinor: order.subtotalAmountMinor.toString(),
+    currency: order.currency, totalMinor: supplierOrderPayableMinor(order),
     baseMinor: lines.reduce((sum, line) => sum + BigInt(line.tax?.baseMinor ?? "0"), 0n).toString(),
     vatMinor: lines.reduce((sum, line) => sum + BigInt(line.tax?.vatMinor ?? "0"), 0n).toString() });
 }

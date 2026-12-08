@@ -49,6 +49,25 @@ describe("resupply working draft service", () => {
     await expect(f.service.prepare(id(10), id(2), { ...input, kind: "SETTLEMENT" }, context)).rejects.toThrow("отдельное заявление");
     expect(f.storage.put).not.toHaveBeenCalled();
   });
+  it("pins both drafts to the original waybill number, version and checksum", async () => {
+    const f = setup(), source = { id: id(33), number: "WB-SHP-1", version: 2, checksum: "a".repeat(64) };
+    Object.assign(f.claim.source!, { documentId: source.id, documentVersion: source.version, documentChecksum: source.checksum, documentNumber: source.number });
+    f.docs.push({ id: source.id });
+    const transfer = await f.service.prepare(id(10), id(2), input, context);
+    const settlement = await f.service.prepare(id(10), id(2), { ...input, kind: "SETTLEMENT", idempotencyKey: "settlement-request-one" }, context);
+    for (const draft of [transfer, settlement]) expect(draft.snapshot).toMatchObject({ sourceDocumentId: source.id, sourceDocumentNumber: source.number,
+      sourceDocumentVersion: source.version, sourceDocumentChecksum: source.checksum });
+    expect(f.db.document.findFirst).toHaveBeenCalledWith({ where: { id: source.id, shipmentId: id(5), supplierOrderId: id(10), kind: "WAYBILL",
+      documentNumber: source.number, version: source.version, checksumSha256: source.checksum, immutableAt: { not: null },
+      participants: { some: { organizationId: id(20) } } } });
+    expect(f.renderer.render).toHaveBeenCalledWith("PDF", expect.any(String), "{{body}}", { body: expect.stringContaining(`Накладная: ${source.number}; версия ${source.version}; SHA-256 ${source.checksum}.`) });
+  });
+  it("rejects a source that no longer matches the submitted reference before writing a PDF", async () => {
+    const f = setup();
+    Object.assign(f.claim.source!, { documentId: id(33), documentVersion: 1, documentChecksum: "a".repeat(64), documentNumber: "WB-MISSING" });
+    await expect(f.service.prepare(id(10), id(2), input, context)).rejects.toThrow("Исходная накладная недоступна");
+    expect(f.storage.put).not.toHaveBeenCalled();
+  });
   it("rolls back a failed event and retries without a phantom document", async () => {
     const f = setup(); f.db.outboxEvent.create.mockRejectedValueOnce(new Error("outbox unavailable"));
     await expect(f.service.prepare(id(10), id(2), input, context)).rejects.toThrow("outbox unavailable");

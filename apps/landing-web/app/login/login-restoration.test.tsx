@@ -116,15 +116,12 @@ it.each([false, true])("keeps explicit workspace choice reachable (unavailable=%
   expect(find(render(), "form")).toBeDefined();
 });
 
-it.each([false, true])("restores explicit personal entry without a form flash (session exists=%s)", async exists => {
-  auth.query.set("personal", "1"); auth.personal.mockResolvedValue(true);
-  auth.resume.mockResolvedValue(exists ? { ...session, activeOrganizationId: undefined } : null);
+it("ignores a stale personal query and restores the clinic", async () => {
+  auth.query.set("personal", "1"); auth.resume.mockResolvedValue(session);
+  auth.contexts.mockResolvedValue([{ organizationId: "org", organizationDisplayName: "Clinic", capabilities: ["BUYER"] }]);
   render(); flushEffects();
-  await vi.waitFor(() => expect(auth.personal).toHaveBeenCalled());
-  await new Promise<void>(resolve => setImmediate(resolve));
-  expect(find(render(), "loading")).toBeDefined();
-  expect(find(render(), "form")).toBeUndefined();
-  expect(auth.open).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(auth.open).toHaveBeenCalledWith(session, "BUYER", "org", undefined));
+  expect(auth.personal).not.toHaveBeenCalled();
 });
 
 it("shows the form when personal entry has expired", async () => {

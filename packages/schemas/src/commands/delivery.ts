@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ORDER_QUANTITY_STEP } from "../order-quantity.js";
 import { shipmentStatusSchema } from "../core-api.js";
 
 export const deliveryMethodSchema = z.enum(["PICKUP", "SUPPLIER_CITY", "SELECTED_CITIES", "NATIONWIDE", "CARRIER", "MARKETPLACE_LOGISTICS", "PRICE_ON_REQUEST", "SPECIAL"]);
@@ -68,6 +69,7 @@ export const deliveryQuoteSchema = z.object({
 });
 
 export const createShipmentSchema = z.object({
+  deliveryTripNumber: z.union([z.literal(1), z.literal(2)]).optional(),
   warehouseId: z.uuid(),
   method: deliveryMethodSchema,
   recipientName: z.string().trim().min(2).max(160),
@@ -77,7 +79,7 @@ export const createShipmentSchema = z.object({
   deliveryWindowEnd: z.iso.datetime().nullable().optional(),
   trackingNumber: z.string().trim().max(160).nullable().optional(),
   carrierName: z.string().trim().max(160).nullable().optional(),
-  items: z.array(z.object({ supplierOrderItemId: z.uuid(), quantity: z.number().positive() })).min(1).max(500),
+  items: z.array(z.object({ supplierOrderItemId: z.uuid(), quantity: z.number().positive().multipleOf(ORDER_QUANTITY_STEP) })).min(1).max(500),
   fulfillmentSteps: z.array(z.object({ type: z.enum(["PICKUP", "DELIVERY", "INSTALLATION", "TRAINING", "SERVICE"]), providerOrganizationId: z.uuid().nullable().optional(), scheduledAt: z.iso.datetime().nullable().optional(), notes: z.string().trim().max(1_000).nullable().optional() })).max(50).default([]),
 }).refine((value) => !value.deliveryWindowStart || !value.deliveryWindowEnd || value.deliveryWindowStart <= value.deliveryWindowEnd, "Delivery window start must not be after end");
 
@@ -88,7 +90,7 @@ export const transitionShipmentSchema = z.object({
   carrierName: z.string().trim().max(160).nullable().optional(),
   failureReason: z.string().trim().max(1_000).nullable().optional(),
   proofOfDelivery: z.record(z.string(), z.unknown()).nullable().optional(),
-  deliveredItems: z.array(z.object({ shipmentItemId: z.uuid(), deliveredQuantity: z.number().nonnegative() })).max(500).optional(),
+  deliveredItems: z.array(z.object({ shipmentItemId: z.uuid(), deliveredQuantity: z.number().nonnegative().multipleOf(ORDER_QUANTITY_STEP) })).max(500).optional(),
 });
 
 export const transitionFulfillmentStepSchema = z.object({

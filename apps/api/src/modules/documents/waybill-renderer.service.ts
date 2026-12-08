@@ -7,9 +7,10 @@ import { invoiceMoney } from "./invoice-renderer.service";
 
 @Injectable()
 export class WaybillRendererService {
-  render(snapshot: ShipmentWaybillSnapshot) {
+  render(snapshot: ShipmentWaybillSnapshot, testOriginal = false) {
+    const label = testOriginal ? "ТЕСТОВАЯ НАКЛАДНАЯ" : "ПРЕДПРОСМОТР — НЕ ПОДПИСАНО";
     const text = [
-      "ПРЕДПРОСМОТР — НЕ ПОДПИСАНО",
+      label,
       `Накладная ${snapshot.number} · версия ${snapshot.version} · ${snapshot.date}`,
       `Заказ ${snapshot.orderNumber} · партия ${snapshot.shipmentNumber}`,
       `Поставщик: ${snapshot.supplier.source.legalName}; БИН/ИИН ${snapshot.supplier.source.identifier}`,
@@ -24,13 +25,14 @@ export class WaybillRendererService {
     assertPdfCharacters(JSON.stringify(snapshot));
     return new Promise<Buffer>((resolve, reject) => {
       const doc = new PDFDocument({ size: "A4", layout: "landscape", bufferPages: true,
-        margins: { top: 40, bottom: 45, left: 40, right: 40 }, info: { Title: `${snapshot.number} — предпросмотр` } });
+        margins: { top: 40, bottom: 45, left: 40, right: 40 }, info: { Title: `${snapshot.number} — ${testOriginal ? "тестовая накладная" : "предпросмотр"}`,
+          ...(testOriginal ? { CreationDate: new Date(`${snapshot.date}T00:00:00Z`) } : {}) } });
       const chunks: Buffer[] = []; doc.on("data", (chunk: Buffer) => chunks.push(chunk));
       doc.on("end", () => resolve(Buffer.concat(chunks))); doc.on("error", reject);
       try {
         const width = 762, bottom = 540, widths = [24, 230, 50, 65, 65, 90, 90, 148];
         const xs = widths.map((_, i) => 40 + widths.slice(0, i).reduce((a, b) => a + b, 0));
-        const pageHeading = () => { doc.fontSize(9).text(`${snapshot.number} · R${snapshot.version} · ПРЕДПРОСМОТР — НЕ ПОДПИСАНО`, 40, 22, { width }); doc.y = 45; };
+        const pageHeading = () => { doc.fontSize(9).text(`${snapshot.number} · R${snapshot.version} · ${label}`, 40, 22, { width }); doc.y = 45; };
         doc.font(join(__dirname, "fonts", "NotoSans.ttf")); doc.on("pageAdded", pageHeading); pageHeading();
         doc.fontSize(17).text("Товарная накладная", { width }).moveDown(0.4);
         doc.fontSize(10).text(text, { width, lineGap: 2 }).moveDown(0.4);
@@ -68,7 +70,8 @@ export class WaybillRendererService {
         doc.fontSize(12).text(`Сумма партии: ${invoiceMoney(snapshot.totalMinor)} ₸`, 40, doc.y + 12, { width });
         doc.fontSize(10).text(`Без НДС: ${invoiceMoney(snapshot.baseMinor)} ₸; в том числе НДС: ${invoiceMoney(snapshot.vatMinor)} ₸.`, { width }).moveDown();
         doc.fontSize(9).text(`Подготовил(а) в системе: ${snapshot.preparedBy.name}.\nОтпуск разрешил: ____________________    Отпустил: ____________________\nПолучил: ____________________    Доверенность (при применимости): ____________________`, { width, lineGap: 3 }).moveDown();
-        doc.text("Это предпросмотр по составу партии. Факт передачи и получения товара не подтверждён.\nПодписи сторон отсутствуют. Документ не завершает поставку, оплату или документальную приёмку.", { width });
+        doc.text(testOriginal ? "Документ тестового контура. Состояние тестовых подписей сторон хранится отдельно в заказе."
+          : "Это предпросмотр по составу партии. Факт передачи и получения товара не подтверждён.\nПодписи сторон отсутствуют. Документ не завершает поставку, оплату или документальную приёмку.", { width });
         const pages = doc.bufferedPageRange();
         for (let i = 0; i < pages.count; i++) {
           doc.switchToPage(i); doc.page.margins.bottom = 0;

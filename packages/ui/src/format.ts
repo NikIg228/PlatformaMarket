@@ -82,6 +82,17 @@ export function formatStatus(value: string | null | undefined) {
   );
 }
 
+const pickupStatusLabels: Record<string, string> = {
+  READY: "Готово к выдаче",
+  DISPATCHED: "Выдано",
+  PARTIALLY_DELIVERED: "Получено частично",
+  DELIVERED: "Получено",
+};
+
+export function formatShipmentStatus(method: string, status: string) {
+  return (method === "PICKUP" ? pickupStatusLabels[status] : undefined) ?? formatStatus(status);
+}
+
 export function errorMessage(error: unknown) {
   return feedbackErrorMessage(error);
 }

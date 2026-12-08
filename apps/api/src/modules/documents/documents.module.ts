@@ -13,5 +13,5 @@ import { ShipmentWaybillController } from "./shipment-waybill.controller";
 import { ShipmentWaybillService } from "./shipment-waybill.service";
 import { WaybillRendererService } from "./waybill-renderer.service";
 
-@Module({ controllers: [ResupplyDocumentController, DocumentsController, OrderDocumentsController, OrderInvoiceController, ShipmentWaybillController], providers: [ResupplyDocumentService, DocumentsService, DocumentRendererService, SignatureAdapterRegistry, OrderInvoiceService, InvoiceRendererService, ShipmentWaybillService, WaybillRendererService], exports: [DocumentsService, OrderInvoiceService] })
+@Module({ controllers: [ResupplyDocumentController, DocumentsController, OrderDocumentsController, OrderInvoiceController, ShipmentWaybillController], providers: [ResupplyDocumentService, DocumentsService, DocumentRendererService, SignatureAdapterRegistry, OrderInvoiceService, InvoiceRendererService, ShipmentWaybillService, WaybillRendererService], exports: [DocumentsService, OrderInvoiceService, DocumentRendererService] })
 export class DocumentsModule {}

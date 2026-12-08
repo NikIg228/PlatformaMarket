@@ -6,11 +6,12 @@ import type { BackgroundQueueService } from "../../platform/jobs/background-queu
 
 describe("reservation expiry commerce metrics", () => {
   it.each([
-    ["COMPLETED", "AWAITING_CONFIRMATION", 1],
+    ["COMPLETED", "AWAITING_CONFIRMATION", 0],
+    ["COMPLETED", "CONFIRMED", 0],
     ["FAILED", "AWAITING_CONFIRMATION", 0],
     ["COMPLETED", "CANCELLED", 0],
     ["COMPLETED", "REJECTED", 0],
-  ])("records only a new commercial cancellation: %s / %s", async (checkoutStatus, status, count) => {
+  ])("releases the hold without cancelling order or creating cancellation metrics: %s / %s", async (checkoutStatus, status, count) => {
     const order = { id: "order", supplierOrganizationId: "supplier", buyerOrganizationId: "buyer", status,
       checkout: { status: checkoutStatus }, paymentStatus: "UNPAID", transferClaims: [], shipments: [],
       items: [{ reservation: { id: "reservation", inventoryBalanceId: "balance", status: "ACTIVE", expiresAt: new Date(0) } }] };
@@ -23,6 +24,8 @@ describe("reservation expiry commerce metrics", () => {
     const inventory = { releaseReservationInTransaction: vi.fn() } as unknown as InventoryService;
     expect(await new ReservationExpiryService(prisma, inventory, {} as BackgroundQueueService).expireOrder("order", new Date())).toBe(true);
     expect(create).toHaveBeenCalledTimes(count);
-    if (count) expect(create).toHaveBeenCalledWith({ data: { supplierOrderId: "order", sourceKey: "cancelled:order", kind: "CANCELLED", goodsAmountMinor: "0", commissionAmountMinor: "0" } });
+    expect(tx.supplierOrderItem.updateMany).not.toHaveBeenCalled();
+    expect(tx.supplierOrder.update).toHaveBeenCalledWith({ where: { id: "order" }, data: { version: { increment: 1 }, ...(status === "CONFIRMED" ? { proposalState: "REVIEW_REQUIRED" } : {}) } });
+    expect(tx.inventoryReservation.update).toHaveBeenCalledWith({ where: { id: "reservation" }, data: { status: "EXPIRED" } });
   });
 });

@@ -1,4 +1,12 @@
 import type { ClientTransport } from "../transport-contract";
+import type {CreatePurchaseDraftRequest} from '@marketplace/schemas';
+
+export function createPurchaseDraft(transport: ClientTransport, buyerOrganizationId: string, input: CreatePurchaseDraftRequest) {
+  return transport.post<CartResponse>(`/buyers/${buyerOrganizationId}/purchase-drafts`, input);
+}
+export function getCart(transport: ClientTransport, cartId: string) {
+  return transport.get<CartResponse>(`/carts/${cartId}`);
+}
 import type { CartResponse, CreateCartRequest, AddCartItemRequest, CartItemResponse, UpdateCartItemRequest, CartVersionRequest, RepriceCartRequest, CartValidationResponse, CheckoutCartRequest, CheckoutResponse, RecoverCartRequest } from "@marketplace/schemas";
 
 export function listCarts(transport: ClientTransport, buyerOrganizationId: string) {
@@ -43,3 +51,7 @@ export function getCheckout(transport: ClientTransport, checkoutId: string) {
 export function recoverCart(transport: ClientTransport, cartId: string, input: RecoverCartRequest) {
     return transport.post<CartResponse>(`/carts/${cartId}/recover`, input);
   }
+
+export function postponeCartItem(transport:ClientTransport,cartId:string,itemId:string,input:CartVersionRequest){
+  return transport.post<CartResponse>(`/carts/${cartId}/items/${itemId}/postpone`,input);
+}

@@ -69,6 +69,7 @@ export function CatalogFilterDialog({ initial, initialOptions, onLoadOptions, on
             </DmField>
             {storefront ? null : <DmCheckbox label="Только в наличии" checked={draft.stock === "true"}
               onChange={(_, data) => change({ stock: data.checked ? "true" : "all" })} />}
+            <FilterChoice label="Способ получения" value={draft.delivery} searchable={false} items={[{id:'CDEK',name:'СДЭК'},{id:'SUPPLIER',name:'Доставка поставщика'},{id:'PICKUP',name:'Самовывоз'}]} onChange={delivery=>change({delivery})}/>
             <PriceFields filters={draft} onChange={change} error={priceValidation} />
             <FilterChoice label="Бренд" value={draft.brandId} items={options?.brands ?? []}
               onChange={brandId => change({ brandId, brand: "" })} disabled={!options} />
@@ -97,7 +98,7 @@ export function CatalogFilterDialog({ initial, initialOptions, onLoadOptions, on
           <DmButton appearance="primary" disabled={loading || Boolean(error) || resolved.categoryId !== draft.categoryId} onClick={() => {
             const message = priceError(draft.minPrice, draft.maxPrice);
             setPriceValidation(message);
-            if (!message) onApply(draft);
+            if (!message) { try { localStorage.setItem('market:delivery-preference', draft.delivery); } catch {} onApply(draft); }
           }}>Показать товары</DmButton>
         </DialogActions>
       </DialogBody>

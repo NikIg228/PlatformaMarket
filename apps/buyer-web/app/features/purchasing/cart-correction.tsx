@@ -71,7 +71,7 @@ export function useCartCorrection({ cart, api, onChanged, onValidated }: Props) 
     if (!cart || inFlight.current) return;
     const draft = drafts[id];
     const quantity = draft ? parseCartQuantity(draft.value) : null;
-    if (!remove && quantity === null) { setError("Введите количество больше нуля, не более 1000000 и до 6 знаков после запятой. Для удаления используйте отдельную кнопку."); return; }
+    if (!remove && quantity === null) { setError("Введите количество больше нуля, не более 100 и до 6 знаков после запятой. Для удаления используйте отдельную кнопку."); return; }
     inFlight.current = true; setPending(true); setError(null); setNotice(null); onValidated(null);
     try {
       const next = remove
@@ -116,8 +116,8 @@ export function CartQuantityEditor({ id, name, quantity, snapshot, editor, disab
   return <div className={styles.quantityEditor} ref={root}>
     <div className={styles.stepper} data-stepped={Boolean(snapshot)}>
       {snapshot ? <DmButton size="small" appearance="subtle" icon={<Subtract20Regular />} aria-label={`Уменьшить количество: ${name}`} disabled={disabled || !fewer} onClick={() => { if (fewer) editor.edit(id, fewer); }} /> : null}
-      <DmField className={styles.quantityField} validationMessage={invalid ? "Число больше 0, до 1000000; не более 6 знаков после запятой." : undefined} validationState={invalid ? "error" : "none"}>
-        <DmInput className={styles.quantityInput} size="small" aria-label={`Количество: ${name}`} inputMode="decimal" value={value} disabled={disabled} onChange={(_, data) => editor.edit(id, data.value)} />
+      <DmField className={styles.quantityField} validationMessage={invalid ? "Число больше 0, до 100; не более 6 знаков после запятой." : undefined} validationState={invalid ? "error" : "none"}>
+        <DmInput className={styles.quantityInput} size="small" aria-label={`Количество: ${name}`} inputMode="decimal" maxLength={10} value={value} disabled={disabled} onChange={(_, data) => editor.edit(id, data.value)} />
       </DmField>
       {snapshot ? <DmButton size="small" appearance="subtle" icon={<Add20Regular />} aria-label={`Увеличить количество: ${name}`} disabled={disabled || !more} onClick={() => { if (more) editor.edit(id, more); }} /> : null}
       <Popover><PopoverTrigger disableButtonEnhancement><Tooltip content="Количество в единицах продажи" relationship="description"><DmButton size="small" appearance="subtle" aria-label={`Помощь: количество ${name}`}>?</DmButton></Tooltip></PopoverTrigger><PopoverSurface>

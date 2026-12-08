@@ -1,8 +1,24 @@
 import { describe, expect, it } from "vitest";
 import { defaultSupplierCalendar } from "@marketplace/schemas";
-import { calendarDraft, parseCalendarDraft } from "./calendar-draft";
+import { calendarDraft, formatTimeInput, parseCalendarDraft, validExceptionDraft } from "./calendar-draft";
 
 describe("calendar editor payload", () => {
+  it("formats four digits without changing partial input or hiding invalid time", () => {
+    expect(["1", "12", "120", "1200"].map(formatTimeInput)).toEqual(["1", "12", "120", "12:00"]);
+    expect(formatTimeInput("0000")).toBe("00:00");
+    expect(formatTimeInput("2400")).toBe("24:00");
+    expect(formatTimeInput("12:00")).toBe("12:00");
+    expect(formatTimeInput("")).toBe("");
+    expect(formatTimeInput("2561")).toBe("25:61");
+    expect(validExceptionDraft({ date: "2026-12-16", intervals: [{ from: formatTimeInput("2561"), to: "18:00" }] })).toBe(false);
+  });
+  it("validates manual dates and working hours, including end of day", () => {
+    expect(validExceptionDraft({ date: "2027-01-01", intervals: [] })).toBe(true);
+    expect(validExceptionDraft({ date: "2027-02-29", intervals: [] })).toBe(false);
+    expect(validExceptionDraft({ date: "", intervals: [] })).toBe(false);
+    expect(validExceptionDraft({ date: "2028-02-29", intervals: [{ from: "12:00", to: "24:00" }] })).toBe(true);
+    expect(validExceptionDraft({ date: "2028-02-29", intervals: [{ from: "18:00", to: "12:00" }] })).toBe(false);
+  });
   it("round trips the default, a break, midnight and a closed exception", () => {
     const value = defaultSupplierCalendar();
     value.week[0]!.intervals = [{ fromMinute: 0, toMinute: 720 }, { fromMinute: 780, toMinute: 1440 }];

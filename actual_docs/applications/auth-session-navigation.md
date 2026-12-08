@@ -45,8 +45,7 @@ Security38469520083, PostgreSQL и container jobs SUCCESS. Receipt переда�
 [ADR014](../architecture/adr/014-local-workspace-sessions.md),
 [ADR015](../architecture/adr/015-unified-frontend.md),
 [Admin roadmap](admin-roadmap.md),
-[Workflow](../governance/DEVELOPMENT_WORKFLOW.md),
-[дизайн-система](../ui-ux/DESIGN_SYSTEM.md).
+[Workflow](../governance/DEVELOPMENT_WORKFLOW.md).
 
 ## Основание анализа и пределы доказательства
 
@@ -187,7 +186,7 @@ cookie. Не подставлять новый CSRF вслепую: иначе �
   автоматически. Logout — отдельный контракт повторяемого завершения.
 - Pending блокирует двойную отправку; ошибка доступна screen reader, retry
   работает с клавиатуры. Меню выхода доступно на desktop/mobile. Controls и
-  состояния реализуются через shared adapters и DESIGN_SYSTEM.
+  состояния реализуются через общие адаптеры компонентов.
 
 ## Матрица приёмки будущей реализации
 

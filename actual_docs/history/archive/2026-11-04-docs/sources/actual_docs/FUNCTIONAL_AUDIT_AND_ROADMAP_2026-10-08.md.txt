@@ -248,7 +248,7 @@ ERP-уточнение08.10: основной фокус поставщики; �
 2. [PROJECT_OVERVIEW](PROJECT_OVERVIEW.md) — подробное описание продукта и сохраняемые бизнес-правила; при противоречии новому решению здесь требуется согласованная актуализация, а не молчаливый выбор.
 3. [Реестр исполнения R0–R9](MAIN_ROADMAP_TO_PRODUCTION_2026-10-06.md) — единственная очередь и текущие checklist/status этих же результатов. Раздел roadmap ниже раскрывает их содержание, не создаёт второй backlog.
 4. [Acceptance Matrix](governance/PROJECT_ACCEPTANCE_MATRIX.md) — доказательства на конкретных версиях.
-5. [AGENTS](../AGENTS.md), [Workflow](governance/DEVELOPMENT_WORKFLOW.md), [дизайн-система](ui-ux/DESIGN_SYSTEM.md), профильные ADR и исполняемые схемы/API — правила реализации и проверки.
+5. [AGENTS](../AGENTS.md), [Workflow](governance/DEVELOPMENT_WORKFLOW.md), профильные ADR и исполняемые схемы/API — правила реализации и проверки.
 
 Эта редакция фиксирует документирование принятых решений. Он не объявляет существующий UI исправленным, не закрывает R0–R9 и не является разрешением на произвольный deploy, рабочую миграцию, подключение внешнего аккаунта или изменение рабочих данных. Выбранная задача реализации должна иметь конкретную границу и владельца.
 
@@ -287,7 +287,7 @@ ERP подключается непосредственно в кабинете 
 - loading, empty, error, success, conflict/recovery и сохранение ввода;
 - проверки серверных инвариантов и достижимого пользовательского пути.
 
-UI создаётся по [DESIGN_SYSTEM](ui-ux/DESIGN_SYSTEM.md), [component-contract.json](../packages/ui/src/component-contract.json) и [semantic-light.json](../packages/ui/src/semantic-light.json) и текущему экрану. Применяются shared adapters и tokens; локальные копии стандартных controls запрещены. Недостающий общий вариант расширяется с проверкой consumers. Приёмка включает релевантные viewport, клавиатуру, screenshot и computed styles.
+UI создаётся по [component-contract.json](../packages/ui/src/component-contract.json) и [semantic-light.json](../packages/ui/src/semantic-light.json) и текущему экрану. Применяются shared adapters и tokens; локальные копии стандартных controls запрещены. Недостающий общий вариант расширяется с проверкой consumers. Приёмка включает релевантные viewport, клавиатуру, screenshot и computed styles.
 
 Если UI действительно не нужен, например для внутренней совместимой оптимизации, причина «UI не требуется» записывается явно со ссылкой на существующий наблюдаемый путь. Отсутствие интерфейса нельзя скрыть этим исключением.
 

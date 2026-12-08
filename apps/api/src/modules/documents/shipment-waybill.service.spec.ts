@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ShipmentWaybillService } from "./shipment-waybill.service";
 import { invoiceRequisites } from "./order-invoice.rules";
 import { invoiceTestId as id, invoiceTestRevision } from "./order-invoice.test-fixture";
@@ -7,24 +7,38 @@ vi.mock("./order-invoice.rules", async original => ({ ...await original<object>(
 const context = { actorId: id(91), organizationId: id(20) };
 const input = { expectedOrderVersion: 1, expectedShipmentVersion: 2, idempotencyKey: "prepare-batch-one" };
 function setup() {
-  const shipment = waybillTestShipment(), documents = new Map<string, any>(); let next = 100;
+  const shipment = waybillTestShipment(), documents = new Map<string, any>(), signatures: any[] = []; let next = 100;
   const db: any = { $queryRaw: vi.fn(async () => []),
     shipment: { findFirst: vi.fn(async () => shipment), findFirstOrThrow: vi.fn(async () => shipment) },
     document: {
-      findFirst: vi.fn(async ({ where }: any) => [...documents.values()].filter(row => where.externalId ? row.externalId === where.externalId : row.documentNumber === where.documentNumber).at(-1) ?? null),
+      findFirst: vi.fn(async ({ where }: any) => {
+        if (where.id) return documents.get(where.id);
+        return [...documents.values()].filter(row => where.externalId ? where.externalId.in.includes(row.externalId) : row.documentNumber === where.documentNumber).at(-1) ?? null;
+      }),
       findUniqueOrThrow: vi.fn(async ({ where }: any) => documents.get(where.id)),
       findMany: vi.fn(async ({ where }: any) => where.kind === "WAYBILL" ? [...documents.values()] : []),
-      create: vi.fn(async ({ data }: any) => { const row = { id: id(next++), checksumSha256: null, immutableAt: null, ...data }; documents.set(row.id, row); return row; }),
+      create: vi.fn(async ({ data }: any) => { const row = { id: id(next++), checksumSha256: null, immutableAt: null, signatures, ...data }; documents.set(row.id, row); return row; }),
+      count: vi.fn(async ({ where }: any) => [...documents.values()].filter(row => row.version > where.version.gt).length),
       update: vi.fn(async ({ where, data }: any) => Object.assign(documents.get(where.id), data)),
       updateMany: vi.fn(async ({ where, data }: any) => { const row = documents.get(where.id); if (row && where.status.in.includes(row.status)) Object.assign(row, data); return { count: 1 }; }),
-    }, user: { findUniqueOrThrow: vi.fn(async () => ({ displayName: "Поставщик" })) }, auditLog: { create: vi.fn() },
+    }, documentSignature: { create: vi.fn(async ({ data }: any) => { const row = { id: id(next++), ...data }; signatures.push(row); return row; }) },
+    organizationMembership: { findFirst: vi.fn(async () => ({ user: { displayName: "Подписант" } })) },
+    user: { findUniqueOrThrow: vi.fn(async () => ({ displayName: "Поставщик" })) }, auditLog: { create: vi.fn() }, outboxEvent: { create: vi.fn() },
   };
   db.$transaction = vi.fn(async (run: any) => run(db));
-  const renderer = { render: vi.fn(async () => Buffer.from("waybill-preview")) };
-  const storage = { put: vi.fn() }, access = { hasAll: vi.fn(async () => true) };
+  const renderer = { render: vi.fn(async (_snapshot: unknown, original?: boolean) => Buffer.from(original ? "test-original" : "waybill-preview")) };
+  const storage = { put: vi.fn(), get: vi.fn(async () => Buffer.from("test-original")) }, access = { hasAll: vi.fn(async () => true) };
   return { db, shipment, documents, renderer, storage, access, service: new ShipmentWaybillService(db, access as never, renderer as never, storage as never) };
 }
 beforeEach(() => vi.mocked(invoiceRequisites).mockImplementation(async (_db, org) => ({ current: invoiceTestRevision(org === id(20) ? 1 : 2), issues: [] })));
+afterEach(() => vi.unstubAllEnvs());
+
+function enableTestSigning() {
+  vi.stubEnv("NODE_ENV", "test");
+  vi.stubEnv("WAYBILL_TEST_SIGNING", "true");
+  vi.stubEnv("OBJECT_STORAGE_DRIVER", "local");
+  vi.stubEnv("DATABASE_URL", "postgresql://fixture@127.0.0.1:5432/dentmarket_audit_20260914?schema=public");
+}
 describe("shipment waybill preparation", () => {
   it("reserves one draft on replay, uses batch amounts and never signs it", async () => {
     const f = setup(), first = await f.service.prepare(id(10), id(60), input, context);
@@ -68,5 +82,45 @@ describe("shipment waybill preparation", () => {
     await expect(f.service.prepare(id(10), id(60), input, context)).rejects.toThrow("устарели");
     vi.mocked(invoiceRequisites).mockResolvedValue({ current: null, issues: [{ party: "BUYER", code: "UNCONFIRMED", message: "Подтвердите реквизиты" }] });
     await expect(f.service.prepare(id(10), id(60), { ...input, idempotencyKey: "new-missing-requisites" }, context)).rejects.toThrow("Подтвердите реквизиты");
+  });
+
+  it("issues the latest preview, binds separate signatures to its PDF and requires acceptance before the clinic signs", async () => {
+    enableTestSigning();
+    const f = setup();
+    f.shipment.supplierOrder.commerceDataset = "TEST";
+    const a = await f.service.prepare(id(10), id(60), input, context);
+    const b = await f.service.prepare(id(10), id(60), { ...input, idempotencyKey: "prepare-batch-two" }, context);
+    const command = (view: typeof a, action: "ISSUE" | "SIGN", actor = context) => f.service.testCommand(id(10), id(60), {
+      action, documentId: view.documentId, version: view.version, checksum: view.checksum!,
+    }, actor);
+    const buyer = { actorId: id(92), organizationId: f.shipment.supplierOrder.buyerOrganizationId };
+    await expect(command(a, "ISSUE")).rejects.toThrow("устарели");
+    const original = await command(b, "ISSUE");
+    expect((await command(b, "ISSUE")).documentId).toBe(original.documentId);
+    expect(original.checksum).not.toBe(b.checksum);
+    await expect(command(b, "SIGN")).rejects.toThrow("контрольную сумму");
+    await expect(command(original, "SIGN", buyer)).rejects.toThrow("Подписание недоступно");
+    f.storage.get.mockResolvedValueOnce(Buffer.from("changed PDF"));
+    await expect(command(original, "SIGN")).rejects.toThrow("целостность PDF");
+    expect((await command(original, "SIGN")).testSigning).toMatchObject({ supplierSigned: true, buyerSigned: false });
+    await command(original, "SIGN");
+    await expect(command(original, "SIGN", buyer)).rejects.toThrow("Подписание недоступно");
+    f.shipment.status = "DELIVERED";
+    f.shipment.items[0].deliveredQuantity = f.shipment.items[0].quantity;
+    expect((await command(original, "SIGN", buyer)).testSigning).toMatchObject({ supplierSigned: true, buyerSigned: true });
+    expect(f.db.documentSignature.create).toHaveBeenCalledTimes(2);
+    expect(f.db.outboxEvent.create).toHaveBeenCalledTimes(3);
+  });
+
+  it.each(["working database", "production", "remote storage"])("keeps test issuance closed on %s", async scene => {
+    enableTestSigning();
+    if (scene === "working database") vi.stubEnv("DATABASE_URL", "postgresql://fixture@127.0.0.1:5432/marketplace?schema=public");
+    if (scene === "production") vi.stubEnv("NODE_ENV", "production");
+    if (scene === "remote storage") vi.stubEnv("OBJECT_STORAGE_DRIVER", "s3");
+    const f = setup();
+    f.shipment.supplierOrder.commerceDataset = "TEST";
+    await expect(f.service.testCommand(id(10), id(60), { action: "ISSUE", documentId: id(99), version: 1, checksum: "a".repeat(64) }, context))
+      .rejects.toMatchObject({ status: 404 });
+    expect(f.db.document.update).not.toHaveBeenCalled();
   });
 });

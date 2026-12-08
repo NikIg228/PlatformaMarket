@@ -17,11 +17,16 @@ permissions/изоляции и не отключение security guards. До�
 
 `AUTH_MODE=jwt` проверяет HS256 либо RS256/ES256 подпись, срок жизни, issuer, audience, subject и tenant claims `organization_id`/`organization_ids`. Переданный клиентом user header удаляется и заменяется проверенным `sub`. Активная организация должна входить в подписанный список, после чего `PermissionsGuard` дополнительно проверяет активную membership и permissions.
 
-При `JWT_REQUIRE_MFA=true` обычный password/social токен обязан содержать `mfa`,
-`otp` или `totp` в `amr`. Принятое владельцем13.10 исключение — серверная
-`password,operator_password` сессия одной операторской организации с активным
-членством и отзывом на каждом запросе; [точные условия](../operations/operations.md).
-Это исключение не распространяется на обычный вход или произвольный клиентский `amr`.
+С 07.12.2026 подтверждение email и обычный вход участника требуют второй
+фактор, если он включён в профиле. Сервер сверяет статус фактора при проверке
+активной сессии. С включённым фактором в подписанном токене и сессии должен
+присутствовать `mfa`, `otp` или `totp`.
+
+`JWT_REQUIRE_MFA=true` сохраняет требование MFA для защищённых операций оплаты,
+подписания и обычных операторских сессий. Отдельный операторский вход выдаёт
+серверную `password,operator_password` сессию одной операторской организации с
+проверкой активного членства и отзыва на каждом запросе.
+[Точные условия](../operations/operations.md).
 
 Google и Apple OIDC проверяются по issuer, audience, сроку и JWKS. Автоматическое связывание допускается только для подтверждённого email. Refresh token хранится как hash, вращается при каждом использовании; повтор старого токена отзывает всю token family. Cookie-refresh защищён double-submit CSRF.
 
@@ -60,8 +65,8 @@ Google и Apple OIDC проверяются по issuer, audience, сроку и
 - `AUTH_MODE=jwt`, `JWT_PUBLIC_KEY` или 32+ symbol `JWT_SECRET`;
 - отдельные `INTEGRATION_ENCRYPTION_KEY` и `APP_SECURITY_ENCRYPTION_KEY`;
 - ротация integration key выполняется без простоя: новый ключ задаётся в `INTEGRATION_ENCRYPTION_KEY`, старый временно остаётся в `INTEGRATION_ENCRYPTION_KEY_PREVIOUS`; новые записи шифруются новым ключом, старые расшифровываются обоими;
-- `JWT_REQUIRE_MFA=true`, с принятым исключением только для ограниченного
-  operator-password входа выше; обычные финансовые password/social сессии требуют MFA;
+- `JWT_REQUIRE_MFA=true` для защищённых действий и обычных операторских сессий.
+  Для активного фактора в профиле MFA проверяется и при обычном входе.
 - `AV_SCAN_MODE=required` и доступный ClamAV;
 - TLS termination, `TRUST_PROXY=true` только за доверенным proxy;
 - production Redis с TLS обязателен для shared rate limiting и BullMQ;

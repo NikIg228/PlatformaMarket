@@ -1,11 +1,12 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { updatePersonalProfileSchema, requestProfileEmailSchema, AVATAR_MAX_BYTES } from "@marketplace/schemas";
+import { agentProgramPath, updatePersonalProfileSchema, requestProfileEmailSchema, AVATAR_MAX_BYTES } from "@marketplace/schemas";
 import { DmButton, DmEditableAvatar, DmFeedback, DmInlineEdit, DmSurface, ErrorState, LoadingState, errorMessage, useUnsavedChanges, useSaveToast } from "@marketplace/ui";
 import { useWorkspace } from "./workspace";
 import { useResource } from "./use-resource";
 import { ProfileSessions } from "./profile-sessions";
 import { ProfileIdentity } from "./profile-identity";
+import { ProfileMfa } from "./profile-mfa";
 import styles from "./account-settings.module.css";
 
 export default function Profile() {
@@ -70,7 +71,9 @@ export default function Profile() {
       {resource.data && (saveError || avatarError) ? <div className={styles.refresh}><DmButton appearance="subtle" density="compact" disabled={avatarBusy || resource.loading} onClick={() => { setAvatarError(null); setAvatarRevision(value => value + 1); void resource.refresh(); }}>Повторить загрузку</DmButton></div> : null}
     </DmSurface>
     <ProfileIdentity />
+    <ProfileMfa />
     <ProfileSessions />
+    <DmButton as="a" href={agentProgramPath} appearance="secondary">Агентская программа</DmButton>
     <DmButton appearance="outline" intent="brand" className={styles.logout} disabled={logout.logoutPending} onClick={logout.onLogout}>{logout.logoutPending ? "Выходим…" : "Выйти из профиля"}</DmButton>
   </div>;
 }

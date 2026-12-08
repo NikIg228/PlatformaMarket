@@ -7,7 +7,8 @@
 [roadmap](../../../MAIN_ROADMAP_TO_PRODUCTION_2026-10-06.md), [открытые вопросы](../../../OPEN_QUESTIONS.md).
 
 База main@e9431988eca972967cdad498a3e4f362bb7974bf плюс существовавший рабочий WIP.
-[Manifest SHA-256](manifest.json) позволяет проверить точные исходные bytes.
+[Manifest SHA-256](manifest.json) фиксирует исходные редакции. В архивных
+копиях позднее убраны ссылки на удалённые дизайн-стандарты.
 [Перенос ID и проверка](../../../governance/evidence/docs-consolidation-20261104/coverage.md).
 
 | Прежний источник | Точная редакция | Текущее назначение |

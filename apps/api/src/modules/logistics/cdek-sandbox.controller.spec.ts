@@ -3,11 +3,12 @@ import { describe, expect, it, vi } from "vitest";
 import { CdekSandboxController } from "./cdek-sandbox.controller";
 import { PrismaService } from "../../platform/prisma/prisma.service";
 import { CdekSandboxAdapter } from "./cdek-sandbox.adapter";
+import { CdekSandboxShipmentService } from "./cdek-sandbox-shipment.service";
 
 function fixture(allowed = true) {
   const findFirst = vi.fn().mockResolvedValue(allowed ? { id: "order" } : null);
   const quote = vi.fn().mockResolvedValue({ payable: false }), cities = vi.fn().mockResolvedValue([]);
-  const controller = new CdekSandboxController({ supplierOrder: { findFirst } } as unknown as PrismaService, { quote, cities, enabled: () => true } as unknown as CdekSandboxAdapter);
+  const controller = new CdekSandboxController({ supplierOrder: { findFirst } } as unknown as PrismaService, { quote, cities, enabled: () => true } as unknown as CdekSandboxAdapter, {} as CdekSandboxShipmentService);
   return { controller, findFirst, quote, cities };
 }
 describe("CDEK order access", () => {

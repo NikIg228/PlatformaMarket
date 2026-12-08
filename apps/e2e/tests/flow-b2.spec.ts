@@ -1145,7 +1145,7 @@ test.describe.serial("@flow-b2 supplier order confirmation", () => {
     await expect(buyerPage.getByLabel("Квитанция, PDF до 10 МБ")).toBeVisible({ timeout: 15000 });
     await buyerPage.getByLabel("Квитанция, PDF до 10 МБ").setInputFiles({ name: "proof.pdf", mimeType: "application/pdf", buffer: pdf });
     await buyerPage.getByLabel("Дата и время перевода").fill("2026-09-27T12:00");
-    await buyerPage.getByRole("button", { name: "Отправить квитанцию" }).click();
+    await buyerPage.getByRole("button", { name: "Сообщить о переводе", exact: true }).click();
     await expect.poll(async () => (await read()).claims.length).toBe(1);
     let state = await read();
     expect(state.paymentStatus).toBe("UNPAID");

@@ -1,5 +1,4 @@
-> Архивировано03.11.2026 при комплексном аудите. Исторический receipt консолидации docs; действующий стандарт и tokens сохранены в каноническом источнике.
-> Актуальная замена: [действующий источник](../../../../../ui-ux/DESIGN_SYSTEM.md).
+> Архивировано03.11.2026 при комплексном аудите. Историческая запись о консолидации документации.
 > Содержательные решения, старые результаты и незакрытые пункты ниже сохранены как история; это не текущее поручение.
 
 # DESIGN-SYSTEM-2026-10-07
@@ -9,7 +8,7 @@ Executor: PlatformaMarket UI; docs/rules-only authorization, primary product own
 Base: main75dab02. Preexisting handoff changes in project-session.json,
 PROJECT_HANDOFF.md and PRIMARY-SESSION.md preserved and excluded from staging.
 
-Plan: consolidate normative rules in DESIGN_SYSTEM.md, retain two disjoint JSON
+Plan: consolidate normative rules in a single document, retain two disjoint JSON
 value contracts, preserve historical audit, route legacy links and correct light-only.
 Risk: stale duplicated rules or broken links. No runtime/token/API changes.
 Checks: link existence, manual source consistency, preserved audit, diff hygiene.

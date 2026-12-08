@@ -1,13 +1,13 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { SaveSupplierCalendar, SupplierCalendarResponse } from "@marketplace/schemas";
-import { DmButton, DmDisclosureSummary, DmDropdown, DmFeedback, DmField, DmHeading, DmInput, DmSurface,
+import { supplierCalendarDateIssues, type SaveSupplierCalendar, type SupplierCalendarResponse } from "@marketplace/schemas";
+import { DmButton, DmDropdown, DmFeedback, DmField, DmHeading, DmSurface, DmTable,
   ErrorState, LoadingState, errorMessage, useSaveToast, useUnsavedChanges } from "@marketplace/ui";
 import { useWorkspace } from "./workspace";
 import { useResource } from "./use-resource";
 import { calendarCopy, type CalendarLocale } from "./calendar-copy";
 import { calendarDraft, parseCalendarDraft } from "./calendar-draft";
-import { calendarHolidays, holidaySource } from "./calendar-holidays";
+import { CalendarExceptions } from "./calendar-exceptions";
 import { CalendarIntervals } from "./calendar-intervals";
 import styles from "./calendar.module.css";
 import { workspaceText } from "./workspace-locale";
@@ -42,6 +42,12 @@ function CalendarEditor({ initial, onDirtyChange, locale }: {
       requestAnimationFrame(() => form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
       return;
     }
+    const dateIssues = supplierCalendarDateIssues(parsed.data, saved.calendar.exceptions);
+    if (dateIssues.length) {
+      setIssues(dateIssues.map(index => `exceptions.${index}.dateRange`));
+      requestAnimationFrame(() => form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
+      return;
+    }
     const signature = JSON.stringify({ ...parsed.data, expectedVersion: saved.version });
     if (retry.current?.signature !== signature) retry.current = { signature, input: { ...parsed.data, expectedVersion: saved.version, idempotencyKey: crypto.randomUUID() } };
     lock.current = true; setBusy(true); setError(""); setIssues([]);
@@ -65,54 +71,34 @@ function CalendarEditor({ initial, onDirtyChange, locale }: {
   const hasIssue = (path: string) => issues.some(issue => issue === path || issue.startsWith(`${path}.`));
   const zones = [...new Set(["Asia/Almaty", "Asia/Qyzylorda", "Asia/Aqtobe", "Asia/Aqtau", "Asia/Atyrau", "Asia/Oral", "Asia/Qostanay", draft.timezone])];
   return <DmSurface className={styles.card} lang={locale}>
-    <DmHeading title={t.title} />
-    <p className={styles.text}>{t.intro}</p>
-    {saved.source === "DEFAULT" ? <DmFeedback presentation="note" tone="neutral" title={t.week} description={t.fallback} /> : null}
-    {!saved.canEdit ? <DmFeedback presentation="note" tone="neutral" title={t.title} description={t.readonly} /> : null}
     <form ref={form} className={styles.form} onSubmit={event => { event.preventDefault(); void save(); }}>
+    <div className={styles.toolbar}>
+    <DmHeading title={t.title} description={t.intro} />
       <DmField className={styles.zone} label={t.zone} validationState={hasIssue("timezone") ? "error" : "none"}>
         <DmDropdown value={draft.timezone} disabled={disabled} onChange={(_, data) => setDraft(value => ({ ...value, timezone: data.value }))}>
           {zones.map(zone => <option key={zone} value={zone}>{zone}</option>)}
         </DmDropdown>
       </DmField>
+    </div>
+    {!saved.canEdit ? <DmFeedback presentation="note" tone="neutral" title={t.title} description={t.readonly} /> : null}
       <section className={styles.section} aria-label={t.week}>
-        <h3 className={styles.heading}>{t.week}</h3><p className={styles.text}>{t.intervals}</p>
         {issues.includes("week") ? <DmField validationState="error" validationMessage={t.validation} /> : null}
-        <div className={styles.days}>{draft.week.map((day, index) => <div key={day.day} className={styles.day}>
-          <h4 className={styles.heading}>{t.days[day.day - 1]}</h4>
-          <CalendarIntervals value={day.intervals} label={t.days[day.day - 1]!} locale={locale} disabled={disabled}
+        <DmTable className={styles.weekTable} caption={t.week} columns={[{key:'day',label:locale==='kk'?'Күн':'День'},{key:'periods',label:locale==='kk'?'Қабылдау кезеңдері':'Периоды приёма'},{key:'actions',label:locale==='kk'?'Әрекеттер':'Действия'}]}>
+        {draft.week.map((day, index) => <tr key={day.day}>
+          <td><strong>{t.days[day.day - 1]}</strong></td>
+          <td><CalendarIntervals compact value={day.intervals} label={t.days[day.day - 1]!} locale={locale} disabled={disabled}
             error={hasIssue(`week.${index}`) ? t.timeError : undefined}
-            onChange={intervals => setDraft(value => ({ ...value, week: value.week.map(row => row.day === day.day ? { ...row, intervals } : row) }))} />
-        </div>)}</div>
+            onChange={intervals => setDraft(value => ({ ...value, week: value.week.map(row => row.day === day.day ? { ...row, intervals } : row) }))} /></td>
+          <td><DmButton appearance="subtle" disabled={disabled||day.intervals.length>=8} aria-label={`${t.add} · ${t.days[day.day-1]}`}
+            onClick={()=>setDraft(value=>({...value,week:value.week.map(row=>row.day===day.day?{...row,intervals:[...row.intervals,{from:row.intervals.at(-1)?.to??'09:00',to:'18:00'}]}:row)}))}>{locale==='kk'?'+ Кезең':'+ Период'}</DmButton></td>
+        </tr>)}</DmTable>
       </section>
-      <section className={styles.section} aria-label={t.exceptions}>
-        <h3 className={styles.heading}>{t.exceptions}</h3><p className={styles.text}>{t.exceptionHelp}</p>
-        {draft.exceptions.length === 0 ? <p className={styles.text}>{t.empty}</p> : null}
-        <div className={styles.days}>{draft.exceptions.map((day, index) => <div key={index} className={styles.day}>
-          <DmField className={styles.date} label={`${t.date} · ${index + 1}`} validationState={issues.includes("exceptions") || hasIssue(`exceptions.${index}.date`) ? "error" : "none"}
-            validationMessage={issues.includes("exceptions") || hasIssue(`exceptions.${index}.date`) ? t.dateError : undefined}>
-            <DmInput type="date" value={day.date} disabled={disabled} aria-invalid={issues.includes("exceptions") || hasIssue(`exceptions.${index}.date`)}
-              onChange={(_, data) => setDraft(value => ({ ...value, exceptions: value.exceptions.map((row, at) => at === index ? { ...row, date: data.value } : row) }))} />
-          </DmField>
-          {calendarHolidays.filter(holiday => holiday.dates.includes(day.date)).map(holiday => <p className={styles.text} key={holiday.ru}>{holiday[locale]}</p>)}
-          {day.date && !day.date.startsWith("2026-") ? <p className={styles.text}>{t.unknownYear}</p> : null}
-          <CalendarIntervals value={day.intervals} label={`${t.date} ${index + 1}`} locale={locale} disabled={disabled}
-            error={hasIssue(`exceptions.${index}.intervals`) ? t.timeError : undefined}
-            onChange={intervals => setDraft(value => ({ ...value, exceptions: value.exceptions.map((row, at) => at === index ? { ...row, intervals } : row) }))} />
-          <div className={styles.actions}><DmButton disabled={disabled} aria-label={`${t.removeDate} · ${index + 1}`} onClick={() => setDraft(value => ({ ...value, exceptions: value.exceptions.filter((_, at) => at !== index) }))}>{t.removeDate}</DmButton></div>
-        </div>)}</div>
-        <div className={styles.actions}><DmButton disabled={disabled || draft.exceptions.length >= 366} onClick={() => setDraft(value => ({ ...value, exceptions: [...value.exceptions, { date: "", intervals: [] }] }))}>{t.addDate}</DmButton></div>
-      </section>
-      <details className={styles.section}>
-        <DmDisclosureSummary>{t.holidays}</DmDisclosureSummary>
-        <p className={styles.text}>{t.holidayHelp}</p>
-        <ul className={styles.holidays}>{calendarHolidays.map(holiday => <li key={holiday.ru}>{holiday.dates.map(date => date.slice(5).split("-").reverse().join(".")).join(", ")} · {holiday[locale]}</li>)}</ul>
-        <a href={holidaySource} target="_blank" rel="noopener noreferrer">{t.source}</a>
-      </details>
+      <CalendarExceptions value={draft.exceptions} timezone={draft.timezone} issues={issues} disabled={disabled} locale={locale}
+        onChange={exceptions => setDraft(value => ({ ...value, exceptions }))} />
       {issues.length ? <DmFeedback presentation="note" tone="danger" title={t.invalid} description={t.validation} alert /> : null}
       {error ? <DmFeedback presentation="note" tone="danger" title={t.error} description={locale === "ru" ? `${error} ${t.draftKept}` : t.draftKept} alert
         action={<DmButton disabled={busy} onClick={() => void reload()}>{t.reload}</DmButton>} /> : null}
-      <div className={styles.actions}><DmButton type="submit" appearance="primary" disabled={disabled || (!dirty && saved.source !== "DEFAULT")}>{busy ? t.saving : t.save}</DmButton></div>
+      <div className={styles.saveActions}><DmButton type="submit" appearance="primary" disabled={disabled || (!dirty && saved.source !== "DEFAULT")}>{busy ? t.saving : t.save}</DmButton></div>
     </form>
   </DmSurface>;
 }

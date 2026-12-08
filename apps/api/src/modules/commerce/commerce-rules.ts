@@ -11,19 +11,6 @@ export function calculateLineTotal(
     .toDecimalPlaces(0, Prisma.Decimal.ROUND_HALF_UP);
 }
 
-export function calculateAllocation(
-  grossAmountMinor: string | number,
-  feeBasisPoints = 200,
-) {
-  const gross = BigInt(String(grossAmountMinor));
-  const fee = (gross * BigInt(feeBasisPoints) + 5_000n) / 10_000n;
-  return {
-    gross: gross.toString(),
-    fee: fee.toString(),
-    net: (gross - fee).toString(),
-  };
-}
-
 export function resolveSupplierOrderState(
   items: Array<{
     quantity: string | number;

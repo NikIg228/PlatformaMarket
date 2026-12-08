@@ -20,7 +20,6 @@ vi.mock("react", async original => ({
   },
 }));
 vi.mock("../../use-buyer-session", () => ({ useBuyerSession: () => state.buyer }));
-vi.mock("../../personal-session", () => ({ usePersonalSession: () => ({ ready: true, error: null, session: { user: { id: "user", displayName: "Personal" } } }), personalSessionStore: { retry: vi.fn() } }));
 vi.mock("../../resilient-get", () => ({ resilientGet: state.get }));
 vi.mock("../../public-links", () => ({ loginUrl: "/login" }));
 vi.mock("@marketplace/ui/controls", () => ({ DmButton: "button" }));
@@ -53,5 +52,5 @@ it("keeps navigation closed until the replacement session check completes", asyn
   await new Promise<void>(resolve => setImmediate(resolve));
   expect(render().props.children?.props.label).toBe("Загружаем кабинет…");
   pending[1](Response.json(null));
-  await vi.waitFor(() => expect(render().props.href).toBe("/personal/cart"));
+  await vi.waitFor(() => expect(render().props.href).toContain("/login"));
 });

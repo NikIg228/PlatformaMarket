@@ -26,8 +26,7 @@
 
 Для любой задачи дополнительно обязательны корневой
 [AGENTS.md](../AGENTS.md) и
-[Development Workflow](governance/DEVELOPMENT_WORKFLOW.md). Для интерфейса
-также обязателен [UI/UX Standard](ui-ux/UI_UX_IMPLEMENTATION_STANDARD.md).
+[Development Workflow](governance/DEVELOPMENT_WORKFLOW.md).
 
 Workflow — канонические правила scope, выбора gates, лимита попыток, preflight,
 reuse и остановки. Runbooks — инструкции для выбранной процедуры, не повод
@@ -132,8 +131,6 @@ PSP, 1С, НУЦ РК, перевозчики и остальные live-про�
 
 ### `ui-ux/` — единый стандарт интерфейсов
 
-- [UI/UX Implementation Standard](ui-ux/UI_UX_IMPLEMENTATION_STANDARD.md)
-- [UI/UX Consolidation Standard](../../ui-ux/DENTMARKET_UI_UX_CONSOLIDATION_STANDARD.md)
 - [Полировка текущего UX по аудиту](../../ui-ux/AUDIT_UX_POLISH_2026-09-15.md)
 
 ### `architecture/` — система и ADR

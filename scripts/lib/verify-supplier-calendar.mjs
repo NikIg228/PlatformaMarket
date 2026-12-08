@@ -41,6 +41,7 @@ export async function verifySupplierCalendar({ prisma, fixture, request, runId, 
   const identity = { userId: users[0].id, organizationId: supplierId }, reader = { userId: users[1].id, organizationId: supplierId };
   const trigger = `calendar_fail_${process.pid}`;
   const body = (version, calendar = defaultSupplierCalendar()) => ({ ...calendar, expectedVersion: version, idempotencyKey: randomUUID() });
+  const futureExceptionDate = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
   const check = async (options, status) => {
     const response = await request(route, options);
     assert(response.status === status, `Calendar ${options?.method ?? "GET"}: expected${status}, got${response.status}: ${JSON.stringify(response.body)}`);
@@ -57,7 +58,8 @@ export async function verifySupplierCalendar({ prisma, fixture, request, runId, 
       { ...body(0), timezone: "Invalid/Zone" },
       { ...body(0), organizationId: fixture.buyerIds[0] },
       { ...body(0), exceptions: [{ date: "2027-02-29", intervals: [] }] },
-      { ...body(0), exceptions: [{ date: "2026-11-03", intervals: [{ fromMinute: 10, toMinute: 30 }, { fromMinute: 20, toMinute: 40 }] }] },
+      { ...body(0), exceptions: [{ date: futureExceptionDate, intervals: [{ fromMinute: 10, toMinute: 30 }, { fromMinute: 20, toMinute: 40 }] }] },
+      { ...body(0), exceptions: [{ date: "1222-12-12", intervals: [] }] },
     ]) await check({ method: "POST", identity, body: invalid }, 400);
 
     const buyer = await createBuyer(88), service = commerce(prisma);
@@ -71,7 +73,7 @@ export async function verifySupplierCalendar({ prisma, fixture, request, runId, 
     assert(order.responseDeadlineAt.getTime() === supplierResponseDeadline(order.responseStartedAt, order.responseCalendar.calendar).getTime(), "Checkout deadline does not follow its snapshot");
 
     const custom = defaultSupplierCalendar(); custom.week[0].intervals = [{ fromMinute: 0, toMinute: 120 }, { fromMinute: 1320, toMinute: 1440 }];
-    custom.exceptions = [{ date: "2026-11-03", intervals: [] }];
+    custom.exceptions = [{ date: futureExceptionDate, intervals: [] }];
     const save = body(0, custom);
     const concurrentReplay = await Promise.all([check({ method: "POST", identity, body: save }, 201), check({ method: "POST", identity, body: save }, 201)]);
     assert(concurrentReplay.every(result => result.version === 1), "Concurrent same-key save did not converge");

@@ -9,11 +9,13 @@ export function orderAttention(role: "buyer" | "supplier", organizationId: strin
     { paymentReductions: { some: { status: "PENDING", proposedByOrganizationId: { not: organizationId } } } },
   ];
   const active: Prisma.SupplierOrderWhereInput[] = role === "supplier" ? [
+    { paymentStatus: "UNPAID", proposalState: "REVIEW_REQUIRED", transferClaims: { none: {} }, paymentAllocation: { is: null } },
     { status: "AWAITING_CONFIRMATION" },
     { status: { in: ["CONFIRMED", "AWAITING_PAYMENT"] }, manualInvoiceDocumentId: null, transferClaims: { none: { status: { not: "CONFIRMED" } } } },
     { transferClaims: { some: { status: { in: ["PENDING", "NOT_RECEIVED", "DISPUTED"] } } } },
     { paymentStatus: "PAID", status: { in: ["PAID", "ASSEMBLING", "READY_TO_SHIP"] } },
   ] : [
+    { paymentStatus: "UNPAID", proposalState: "PENDING" },
     { status: "PARTIALLY_CONFIRMED" },
     { status: "AWAITING_PAYMENT", paymentStatus: "UNPAID", manualInvoiceDocumentId: { not: null }, transferClaims: { none: { status: { not: "CONFIRMED" } } } },
     { transferClaims: { some: { status: "NEEDS_INFORMATION" } } },

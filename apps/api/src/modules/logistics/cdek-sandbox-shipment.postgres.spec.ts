@@ -1,0 +1,94 @@
+import { randomUUID } from "node:crypto";
+import { PrismaClient, type Prisma } from "@prisma/client";
+import { expect, it, vi } from "vitest";
+import type { PrismaService } from "../../platform/prisma/prisma.service";
+import type { CdekSandboxAdapter } from "./cdek-sandbox.adapter";
+import { CdekSandboxShipmentService } from "./cdek-sandbox-shipment.service";
+
+it.skipIf(!process.env.POSTGRES_TEST_DATABASE_URL)("CDEK PostgreSQL: tenant, replay, concurrency, unknown recovery, stale refresh and cancellation", async () => {
+  const target = new URL(process.env.POSTGRES_TEST_DATABASE_URL!);
+  expect(["localhost", "127.0.0.1"]).toContain(target.hostname);
+  expect(target.pathname).toBe("/dentmarket_audit_20260914");
+  expect(process.env.DATABASE_URL).toBe(process.env.POSTGRES_TEST_DATABASE_URL);
+  const db = new PrismaClient(); const ids: string[] = [];
+  const providerId = randomUUID();
+  const point = { code: "ALM1", name: "Test", address: "Test address", cityCode: 4756, workTime: "" };
+  const input = { fromCityCode: 4756, toCityCode: 7669, packages: [{weight:1000,length:20,width:20,height:10}],tariffCode:136,expectedAmountMinor:"10000",shipmentPoint:"ALM1",deliveryPoint:"KAR1" };
+  const provider = {providerId,number:null,trackingNumber:"123",status:"CREATED",rejected:false,cancelled:false};
+  const adapter = { enabled:()=>true, quote:vi.fn().mockResolvedValue({tariffs:[{code:136,name:"Test tariff",deliveryMode:4,amountMinor:"10000"}]}), points:vi.fn().mockImplementation(async (city:number)=>city===4756?[point]:[{...point,code:"KAR1",cityCode:7669}]), createShipment:vi.fn().mockResolvedValue(provider),shipment:vi.fn().mockResolvedValue(provider),cancelShipment:vi.fn().mockResolvedValue({...provider,cancelled:true}) };
+  const service = new CdekSandboxShipmentService(db as unknown as PrismaService, adapter as unknown as CdekSandboxAdapter);
+  let order: {id:string;supplierOrganizationId:string;buyerOrganizationId:string} | null=null;
+  try {
+    const candidates = await db.$queryRaw<{id:string;supplierOrganizationId:string;buyerOrganizationId:string}[]>`SELECT o."id",o."supplierOrganizationId",o."buyerOrganizationId" FROM "SupplierOrder" o LEFT JOIN "CdekSandboxShipment" s ON s."orderId"=o."id" WHERE s."id" IS NULL LIMIT 1`;
+    order=candidates[0]; expect(order).toBeTruthy();
+    const actor={organizationId:order!.supplierOrganizationId,actorId:randomUUID()};
+    await expect(service.create(order!.id,input,{...actor,organizationId:randomUUID()})).rejects.toThrow("not found");
+    await expect(service.create(order!.id,input,{...actor,organizationId:order!.buyerOrganizationId})).rejects.toThrow("not found");
+    expect(adapter.createShipment).not.toHaveBeenCalled();
+    await expect(service.create(order!.id,{...input,expectedAmountMinor:"1"},actor)).rejects.toThrow("изменился");
+    await expect(service.create(order!.id,{...input,deliveryPoint:"OTHER"},actor)).rejects.toThrow("ПВЗ");
+    const pair=await Promise.all([service.create(order!.id,input,actor),service.create(order!.id,input,actor)]);
+    ids.push(pair[0].id); expect(pair[0].id).toBe(pair[1].id); expect(adapter.createShipment).toHaveBeenCalledTimes(1);
+    expect((await service.create(order!.id,input,actor)).id).toBe(pair[0].id);
+    await expect(service.create(order!.id,{...input,tariffCode:999},actor)).rejects.toThrow("другими параметрами");
+    expect((await service.get(order!.id,{...actor,organizationId:order!.buyerOrganizationId}))?.id).toBe(pair[0].id);
+    let release!: (value:typeof provider)=>void; let started!:()=>void;
+    const startedPromise=new Promise<void>(resolve=>{started=resolve;});
+    adapter.shipment.mockImplementationOnce(()=>{started();return new Promise(resolve=>{release=resolve;});});
+    const stale=service.refresh(order!.id,actor); await startedPromise;
+    await Promise.all([service.cancel(order!.id,actor),service.cancel(order!.id,actor)]);
+    expect(adapter.cancelShipment).toHaveBeenCalledTimes(1);
+    release(provider); expect((await stale).state).toBe("CANCELLED");
+    expect((await service.get(order!.id,actor))?.state).toBe("CANCELLED");
+    await db.$executeRaw`DELETE FROM "CdekSandboxShipment" WHERE "id"=${pair[0].id}::uuid`;
+    const broken = new Proxy(db, {get(target,key) {
+      if(key==="$transaction") return (callback:(tx:Prisma.TransactionClient)=>Promise<unknown>)=>db.$transaction(tx=>callback(new Proxy(tx,{get(client,property){
+        if(property==="auditLog")return {create:async()=>{throw new Error("audit unavailable");}};
+        const value=Reflect.get(client,property);return typeof value==="function"?value.bind(client):value;
+      }})));
+      const value=Reflect.get(target,key);return typeof value==="function"?value.bind(target):value;
+    }});
+    const brokenService=new CdekSandboxShipmentService(broken as unknown as PrismaService,adapter as unknown as CdekSandboxAdapter);
+    await expect(brokenService.create(order!.id,input,actor)).rejects.toThrow("audit unavailable");
+    expect(await service.get(order!.id,actor)).toBeNull();expect(adapter.createShipment).toHaveBeenCalledTimes(1);
+    adapter.createShipment.mockRejectedValueOnce(new Error("lost response"));
+    const unknown=await service.create(order!.id,input,actor); ids.push(unknown.id); expect(unknown.state).toBe("UNKNOWN");
+    expect(Math.abs(Date.now()-Date.parse(unknown.updatedAt))).toBeLessThan(5000);
+    expect((await service.create(order!.id,input,actor)).state).toBe("UNKNOWN");
+    expect(adapter.createShipment).toHaveBeenCalledTimes(2);
+    adapter.shipment.mockResolvedValueOnce({...provider,number:unknown.number});
+    expect((await service.refresh(order!.id,actor)).state).toBe("SUBMITTED");
+    expect(adapter.shipment).toHaveBeenLastCalledWith(unknown.number,null,null,false);
+    adapter.cancelShipment.mockRejectedValueOnce(new Error("lost cancel"));
+    expect((await service.cancel(order!.id,actor)).state).toBe("CANCEL_UNKNOWN");
+    await service.cancel(order!.id,actor); expect(adapter.cancelShipment).toHaveBeenCalledTimes(2);
+    adapter.shipment.mockResolvedValueOnce({...provider,cancelled:true});
+    expect((await service.refresh(order!.id,actor)).state).toBe("CANCELLED");
+    expect(await db.auditLog.count({where:{entityId:{in:ids},action:"cdek.sandbox.create_requested"}})).toBe(2);
+    // A legacy rejection must remain recoverable without a second create request.
+    await db.$executeRaw`UPDATE "CdekSandboxShipment" SET "state"='REJECTED',"providerId"=${randomUUID()}::uuid,"trackingNumber"=NULL WHERE "id"=${unknown.id}::uuid`;
+    adapter.shipment.mockResolvedValueOnce({...provider,number:unknown.number,rejected:true,trackingNumber:null,status:"INVALID"});
+    expect((await service.refresh(order!.id,actor)).state).toBe("UNKNOWN");
+    await expect(service.cancel(order!.id,actor)).rejects.toThrow("подтверждённый");
+    adapter.shipment.mockResolvedValueOnce({...provider,number:"another-order"});
+    await expect(service.refresh(order!.id,actor)).rejects.toThrow("другой номер");
+    adapter.shipment.mockResolvedValueOnce({...provider,number:null});
+    await expect(service.refresh(order!.id,actor)).rejects.toThrow("подтвердить номер");
+    adapter.shipment.mockResolvedValueOnce({...provider,number:unknown.number});
+    const recovered=await service.refresh(order!.id,actor);
+    expect(recovered).toMatchObject({state:"SUBMITTED",providerId,trackingNumber:"123"});
+    expect(adapter.createShipment).toHaveBeenCalledTimes(2);
+    adapter.shipment.mockResolvedValueOnce({...provider,providerId:randomUUID(),number:unknown.number});
+    await expect(service.refresh(order!.id,actor)).rejects.toThrow("подтверждённого");
+    expect((await service.get(order!.id,actor))?.providerId).toBe(providerId);
+    adapter.cancelShipment.mockResolvedValueOnce({...provider,providerId:randomUUID(),cancelled:true});
+    expect((await service.cancel(order!.id,actor)).state).toBe("CANCEL_UNKNOWN");
+    expect((await service.get(order!.id,actor))?.providerId).toBe(providerId);
+    adapter.shipment.mockResolvedValueOnce({...provider,cancelled:true});
+    expect((await service.refresh(order!.id,actor)).state).toBe("CANCELLED");
+  } finally {
+    for(const id of ids) await db.$executeRaw`DELETE FROM "CdekSandboxShipment" WHERE "id"=${id}::uuid`;
+    if(ids.length) await db.auditLog.deleteMany({where:{entityType:"CdekSandboxShipment",entityId:{in:ids}}});
+    await db.$disconnect();
+  }
+},30000);

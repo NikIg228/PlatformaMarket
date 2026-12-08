@@ -7,7 +7,9 @@ import { ObjectStorageService } from "../../platform/storage/object-storage.serv
 import { AccessControlService } from "../access-control/access-control.service";
 import type { SupplierActorContext } from "../suppliers/supplier-access.service";
 import { DocumentRendererService } from "./document-renderer.service";
+import { createResupplyDocumentArchive, type ResupplyArchiveSelection } from "./resupply-document-archive";
 import { RESUPPLY_PREVIEW, resupplyDocumentConflict, resupplyDocumentInclude, resupplyDocumentIssues, resupplyDocumentSnapshot, resupplyDocumentText, resupplyPreviewCurrent, type ResupplyDocumentClaim } from "./resupply-document.rules";
+import { TEST_WAYBILL_ORIGINAL, testWaybillEnabled } from "./shipment-waybill.rules";
 
 const hash = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 @Injectable()
@@ -50,11 +52,58 @@ export class ResupplyDocumentService {
       const repeatedClaim = facts.replacement && await tx.orderDiscrepancy.count({ where: { shipmentId: facts.replacement.id, status: { not: "DRAFT" } } });
       const settlementIssues = [...facts.settlementIssues, ...(repeatedClaim ? ["По допоставке есть отдельное заявление. Требуется его урегулирование."] : [])];
       const documents = await tx.document.findMany({ where: this.where(claim), orderBy: [{ createdAt: "desc" }, { id: "desc" }] });
+      const archive = testWaybillEnabled(claim.supplierOrder) && facts.source.documentId ? {
+        ready: !settlementIssues.length && Boolean(await this.archiveSelection(tx, claim, documents, facts)),
+      } : undefined;
       return { orderId, discrepancyId: claimId, party: access.party, orderVersion: claim.supplierOrder.version, shipmentVersion: claim.shipment.version,
         exceptionVersion: claim.version, resupplyVersion: facts.replacement?.version ?? null,
         canPrepare: access.canWrite && !facts.issues.length, canPrepareSettlement: access.canWrite && !facts.issues.length && !settlementIssues.length,
-        issues: facts.issues, settlementIssues, documents: documents.map(document => this.view(document, claim)) };
+        issues: facts.issues, settlementIssues, documents: documents.map(document => this.view(document, claim)), ...(archive ? { archive } : {}) };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  }
+
+  private async archiveSelection(tx: Prisma.TransactionClient, claim: ResupplyDocumentClaim, documents: Document[],
+    { source, replacement, issues, settlementIssues }: ReturnType<typeof resupplyDocumentIssues>): Promise<ResupplyArchiveSelection | null> {
+    const order = claim.supplierOrder;
+    if (!source.documentId || !source.documentVersion || !source.documentChecksum || !replacement || issues.length || settlementIssues.length) return null;
+    const drafts = documents.filter(document => document.status === "DRAFT" && document.checkoutId === order.checkoutId)
+      .map(document => ({ document, snapshot: resupplyDocumentSnapshotSchema.parse(document.dataSnapshot) }))
+      .filter(({ snapshot }) => snapshot.discrepancyId === claim.id && snapshot.orderId === order.id && snapshot.sourceShipmentId === claim.shipmentId &&
+        snapshot.resupplyShipmentId === replacement.id && snapshot.sourceDocumentId === source.documentId &&
+        snapshot.sourceDocumentVersion === source.documentVersion && snapshot.sourceDocumentChecksum === source.documentChecksum)
+      .sort((a, b) => b.document.version - a.document.version);
+    const transfer = drafts.find(({ snapshot }) => snapshot.kind === "TRANSFER");
+    const settlement = drafts.find(({ snapshot }) => snapshot.kind === "SETTLEMENT");
+    if (!transfer || !settlement || !resupplyPreviewCurrent(settlement.snapshot, claim) ||
+      [transfer.document, settlement.document].some(document => !document.storageKey || !document.checksumSha256)) return null;
+    const original = await tx.document.findFirst({ where: { id: source.documentId, supplierOrderId: order.id, checkoutId: order.checkoutId,
+      shipmentId: claim.shipmentId, ownerOrganizationId: order.supplierOrganizationId, kind: "WAYBILL", status: "PARTIALLY_SIGNED",
+      externalId: { startsWith: TEST_WAYBILL_ORIGINAL }, version: source.documentVersion, checksumSha256: source.documentChecksum,
+      immutableAt: { not: null }, participants: { some: { organizationId: order.buyerOrganizationId } } },
+      include: { signatures: { where: { status: "SIGNED" } } } });
+    if (!original?.storageKey || original.signatures.length !== 1) return null;
+    const [signature] = original.signatures;
+    const evidence = signature.evidence as { mode?: string; documentVersion?: number; checksumSha256?: string } | null;
+    if (signature.method !== "MOCK" || signature.signerOrganizationId !== order.supplierOrganizationId || !signature.signedAt ||
+      evidence?.mode !== "TEST" || evidence.documentVersion !== original.version || evidence.checksumSha256 !== original.checksumSha256) return null;
+    return { orderId: order.id, orderNumber: order.orderNumber, discrepancyId: claim.id, sourceShipmentId: claim.shipmentId,
+      resupplyShipmentId: replacement.id, original, transfer: transfer.document, settlement: settlement.document, signature };
+  }
+
+  async downloadArchive(orderId: string, claimId: string, context: SupplierActorContext) {
+    await this.visible(orderId, context);
+    const selection = await this.prisma.$transaction(async tx => {
+      const claim = await this.claim(tx, orderId, claimId, context.organizationId);
+      if (!testWaybillEnabled(claim.supplierOrder)) throw new NotFoundException("Тестовый архив недоступен");
+      const facts = resupplyDocumentIssues(claim);
+      if (facts.replacement && await tx.orderDiscrepancy.count({ where: { shipmentId: facts.replacement.id, status: { not: "DRAFT" } } }))
+        throw resupplyDocumentConflict("По допоставке есть отдельное заявление");
+      const documents = await tx.document.findMany({ where: this.where(claim) });
+      return this.archiveSelection(tx, claim, documents, facts);
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+    if (!selection) throw resupplyDocumentConflict("Для архива нужны исходная накладная с подписью поставщика и оба черновика довоза");
+    const body = await createResupplyDocumentArchive(selection, key => this.storage.get(key));
+    return { body, fileName: `resupply-${orderId}-${claimId}.zip`, checksum: hash(body) };
   }
 
   async prepare(orderId: string, claimId: string, input: PrepareResupplyDocumentInput, context: SupplierActorContext): Promise<ResupplyDocumentView> {
@@ -83,7 +132,9 @@ export class ResupplyDocumentService {
         const actor = await tx.user.findUniqueOrThrow({ where: { id: context.actorId }, select: { displayName: true } });
         const snapshot = resupplyDocumentSnapshot(claim, input.kind, (previous?.version ?? 0) + 1, { id: context.actorId, name: actor.displayName });
         if (snapshot.sourceDocumentId && !await tx.document.findFirst({ where: { id: snapshot.sourceDocumentId, supplierOrderId: orderId, shipmentId: claim.shipmentId,
-          version: snapshot.sourceDocumentVersion!, checksumSha256: snapshot.sourceDocumentChecksum, immutableAt: { not: null } } }))
+          kind: "WAYBILL", version: snapshot.sourceDocumentVersion!, checksumSha256: snapshot.sourceDocumentChecksum, immutableAt: { not: null },
+          ...(snapshot.sourceDocumentNumber ? { documentNumber: snapshot.sourceDocumentNumber } : {}),
+          participants: { some: { organizationId: claim.supplierOrder.buyerOrganizationId } } } }))
           throw resupplyDocumentConflict("Исходная накладная недоступна или её версия изменилась");
         const title = input.kind === "TRANSFER" ? "Рабочий черновик документа допоставки" : "Рабочий черновик урегулирования недостачи";
         const body = await this.renderer.render("PDF", title, "{{body}}", { body: resupplyDocumentText(snapshot) });

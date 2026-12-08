@@ -18,6 +18,19 @@ export class GeoCommerceService {
     return this.prisma.address.findMany({ where: { organizationId: context.organizationId }, include: { city: { include: { region: true } }, country: true }, orderBy: { line1: "asc" } });
   }
 
+  async deliveryLocations(context: SupplierActorContext) {
+    const [addresses, warehouses] = await Promise.all([
+      this.prisma.address.findMany({ where: { organizationId: context.organizationId }, orderBy: { line1: 'asc' } }),
+      this.prisma.warehouse.findMany({ where: { supplierOrganizationId: context.organizationId, status: 'ACTIVE' }, orderBy: { name: 'asc' } }),
+    ]);
+    const point = (value: { id: string; latitude: Prisma.Decimal | null; longitude: Prisma.Decimal | null; version: number; geoStatus: string }) => ({
+      id: value.id, latitude: value.latitude === null ? null : Number(value.latitude),
+      longitude: value.longitude === null ? null : Number(value.longitude), version: value.version, status: value.geoStatus,
+    });
+    return [...addresses.map(value => ({ ...point(value), kind: 'ADDRESS' as const, label: value.line1 })),
+      ...warehouses.map(value => ({ ...point(value), kind: 'WAREHOUSE' as const, label: [value.name, value.addressLine].filter(Boolean).join(', ') }))];
+  }
+
   async updateAddress(addressId: string, input: GeoUpdate, context: SupplierActorContext) {
     const address = await this.prisma.address.findUnique({ where: { id: addressId } });
     if (!address || (address.organizationId !== context.organizationId && !(await this.isOperator(context.organizationId)))) throw new NotFoundException("Organization address not found");

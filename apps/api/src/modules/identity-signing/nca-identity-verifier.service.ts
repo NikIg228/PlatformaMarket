@@ -3,7 +3,8 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { environment } from "../../platform/config/environment";
-import { identityVerificationSchema, type IdentityVerification, type IdentityVerifierInput } from "./identity-verifier.contract";
+import { identityVerificationSchema, MAX_CRL_BYTES, MAX_TOTAL_CRL_BYTES, MAX_VERIFIER_OUTPUT_BYTES,
+  type IdentityVerification, type IdentityVerifierInput } from "./identity-verifier.contract";
 
 const unavailable = (): IdentityVerification => ({ protocol: 1, status: "REJECTED", code: "VERIFIER_UNAVAILABLE" });
 const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
@@ -25,7 +26,7 @@ export class NcaIdentityVerifierService {
     try {
       const policy = await readFile(config.NCA_IDENTITY_POLICY_PATH!);
       if (sha256(policy) !== config.NCA_IDENTITY_POLICY_SHA256) return unavailable();
-      const output = await this.execute(config.NCA_IDENTITY_JAVA_PATH!, ["-Xmx256m", "-cp", config.NCA_IDENTITY_CLASSPATH!,
+      const output = await this.execute(config.NCA_IDENTITY_JAVA_PATH!, ["-Xmx512m", "-cp", config.NCA_IDENTITY_CLASSPATH!,
         "NcaIdentityVerifier", config.NCA_IDENTITY_POLICY_PATH!, config.NCA_IDENTITY_POLICY_SHA256!, config.NODE_ENV === "production" ? "production" : "test"],
       [input.original.toString("base64"), input.cms.toString("base64"), input.createdAt.toISOString(), input.acceptedAt.toISOString(), ""].join("\n"));
       const parsed = identityVerificationSchema.safeParse(JSON.parse(output));
@@ -36,8 +37,12 @@ export class NcaIdentityVerifierService {
           (config.NODE_ENV === "production" && result.trustProfile !== "PRODUCTION")) return unavailable();
         const now = Date.now();
         if (Math.abs(Date.parse(result.verifiedAt) - now) > 120_000 || Date.parse(result.validFrom) > now || Date.parse(result.validUntil) <= now) return unavailable();
+        let remainingCrlBytes = MAX_TOTAL_CRL_BYTES;
         for (const crl of result.revocations) {
-          if (Date.parse(crl.thisUpdate) > now || Date.parse(crl.nextUpdate) <= now || sha256(Buffer.from(crl.contentBase64, "base64")) !== crl.sha256) return unavailable();
+          if (Date.parse(crl.thisUpdate) > now || Date.parse(crl.nextUpdate) <= now) return unavailable();
+          const bytes = Buffer.from(crl.contentBase64, "base64");
+          if (bytes.length > MAX_CRL_BYTES || bytes.length > remainingCrlBytes || sha256(bytes) !== crl.sha256) return unavailable();
+          remainingCrlBytes -= bytes.length;
         }
       }
       return result;
@@ -51,7 +56,7 @@ export class NcaIdentityVerifierService {
       const chunks: Buffer[] = []; let bytes = 0, settled = false;
       const fail = () => { if (settled) return; settled = true; clearTimeout(timer); child.kill(); reject(new Error("Verifier unavailable")); };
       const timer = setTimeout(fail, 45_000);
-      child.stdout.on("data", (chunk: Buffer) => { bytes += chunk.length; if (bytes > 44_000_000) fail(); else chunks.push(chunk); });
+      child.stdout.on("data", (chunk: Buffer) => { bytes += chunk.length; if (bytes > MAX_VERIFIER_OUTPUT_BYTES) fail(); else chunks.push(chunk); });
       child.on("error", fail); child.stdin.on("error", fail);
       child.on("close", code => {
         if (settled) return; settled = true; clearTimeout(timer);

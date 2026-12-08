@@ -24,7 +24,6 @@ Scope того поручения: только этот документ. Он�
 - [ADR 010](../snapshots/actual_docs/architecture/adr/010-frontend-deployment-profile.md): согласованные профили frontend/backend.
 - [ADR 014](../snapshots/actual_docs/architecture/adr/014-local-workspace-sessions.md): действующая модель сессий.
 - [Development Workflow](../snapshots/actual_docs/governance/DEVELOPMENT_WORKFLOW.md): проверки, evidence и публикация.
-- [UI/UX Standard](../snapshots/actual_docs/ui-ux/UI_UX_IMPLEMENTATION_STANDARD.md): интерфейсы и доступность.
 
 Этот план описывает будущую миграцию, а не заменяет действующие ADR. Перед
 реализацией оформить ADR перехода: явно перечислить заменяемые положения

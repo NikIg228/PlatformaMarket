@@ -24,7 +24,7 @@ export function DocumentRegistry({ role, organizationId, items, summary, filters
   const [periodOpen, setPeriodOpen] = useState(false);
   const [selected, setSelected] = useState<string | null>(initialDocumentId ?? null);
   const opener = useRef<HTMLButtonElement | null>(null);
-  const heading = useRef<HTMLHeadingElement>(null);
+  const heading = useRef<HTMLElement>(null);
   useEffect(() => setQuery(filters.q), [filters.q]);
   useEffect(() => { if (initialDocumentId) setSelected(initialDocumentId); }, [initialDocumentId]);
   useEffect(() => { setSelected(initialDocumentId ?? null); }, [organizationId]);
@@ -36,7 +36,7 @@ export function DocumentRegistry({ role, organizationId, items, summary, filters
   const date = (value: string) => new Intl.DateTimeFormat("ru-KZ", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: calendarTimeZone }).format(new Date(value));
   return <div className={`dm-registry-layout${selected ? " dm-registry-layout-open" : ""}`}>
     <DmSurface className="dm-registry">
-      <header className="dm-registry-heading"><h2 ref={heading} tabIndex={-1}>Документы по {role === "clinic" ? "закупкам" : "продажам"}</h2>{uploadAction}</header>
+      <header className="dm-registry-heading" ref={heading} tabIndex={-1} aria-label="Действия с документами"><h2 className="dm-sr-only">Реестр документов</h2>{uploadAction}</header>
       <div className="dm-registry-tools">
         <DmSearch aria-label="Поиск документов" placeholder="Найти документ" value={query} onChange={setQuery} onSearch={q => apply({ ...filters, q })} pending={loading} />
         <DocumentCounterpartyFilter label={role === "clinic" ? "Все поставщики" : "Все клиники"} value={filters.counterpartyOrganizationId ?? ""} load={loadCounterparties} onChange={counterpartyOrganizationId => apply({ ...filters, counterpartyOrganizationId })} />

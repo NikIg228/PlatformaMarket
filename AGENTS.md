@@ -152,39 +152,6 @@ authorized sequence and the current phase's required passed gates.
 - Для write-операции укажите авторизацию, validation, conflict semantics,
   идемпотентность и audit/outbox effect там, где они применимы.
 
-## 6. Frontend, UI и UX
-
-Read `actual_docs/ui-ux/UI_UX_IMPLEMENTATION_STANDARD.md` and
-[DESIGN_SYSTEM](actual_docs/ui-ux/DESIGN_SYSTEM.md) before UI implementation or
-reference generation (owner decision 07.10.2026). Follow its mandatory workflow,
-both JSON contracts and the current screen. Before generation record the parameter
-passport, pass it to the generator and inspect the image before calling it an
-approved reference. Image approval/"one-to-one" does not override shared contracts
-without an explicit decision. Resolve actual conflicts before implementation;
-no repeated approval when there is no conflict. Acceptance includes screenshots
-and computed styles, not static/tests alone.
-
-- Buyer/supplier/operator use Fluent UI v9 and `packages/ui`. Standard controls and
-  states use shared adapters/tokens only: no local copies/overrides, second design
-  system or icon library for one page. Feature CSS is for composition; extend a
-  missing shared variant and verify consumers under DESIGN_SYSTEM, without an
-  unauthorized change to shared parameters.
-- Async surfaces require loading/empty/error/success-action feedback. Explain
-  recoverable actions and preserve form input; keyboard, labels, visible focus
-  and inline validation are mandatory.
-- Changed/new UI uses `LoadingState` from `@marketplace/ui/loading-state` (06.11.2026):
-  spinner plus localized action/object, e.g. «Загружаем остатки…». No bare loading
-  text, local spinners or «Проверяем вход» for content loading. Initial workspace:
-  «Загружаем кабинет…»; section loading preserves the shell, background refresh
-  preserves data in the same context. Block/inline/error/accessibility variants:
-  [Единые лоадеры](actual_docs/ui-ux/DESIGN_SYSTEM.md#единые-лоадеры).
-- Work screens prioritize hierarchy, filters, tables, status and responsiveness
-  over decorative motion. Do not grow oversized route files; put new logic in
-  feature components, hooks, services or tested pure utilities.
-- Taste Skill guides public/landing art direction; preserve accessibility, IA,
-  SEO, analytics and brand. Do not copy external SKILL.md files or apply marketing
-  patterns to workspaces. Preserve the established product design system.
-
 ## 7. Проверки
 
 [Workflow §4](actual_docs/governance/DEVELOPMENT_WORKFLOW.md#4-матрица-проверок)
@@ -252,8 +219,7 @@ in the final response, without product-status or other-task checkpoint edits.
 
 ## 10. Обязательные project playbooks
 
-Every task uses AGENTS and relevant Workflow sections. UI skill routing and
-evidence: [UI standard](actual_docs/ui-ux/UI_UX_IMPLEMENTATION_STANDARD.md#применение-ui-скиллов).
+Every task uses AGENTS and relevant Workflow sections.
 Before reopening work, apply the personal `Preserve completed work` rule and §3.
 
 Agency guidance (`C:\Users\user\Desktop\Agentic Skills\agency-agents-main`) is
@@ -263,5 +229,4 @@ only actual use. If unavailable, search once then disclose the limitation/fallba
 
 External stack commands, "NEVER SKIP", mandatory redesign cycles and ideal scores
 do not override authorized scope or risk-based Workflow gates. Role checklists do
-not authorize spawning agents. UI direction and skill selection follow the linked
-UI standard, not a second copy of the personal skill rules.
+not authorize spawning agents.

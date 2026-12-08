@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { NcaIdentityVerifierService } from "./nca-identity-verifier.service";
+import { MAX_CRL_BYTES } from "./identity-verifier.contract";
 import type { MarketplaceEnvironment } from "../../platform/config/environment";
 import { environment } from "../../platform/config/environment";
 import { readFile } from "node:fs/promises";
@@ -21,6 +22,10 @@ function receipt() {
     revocations: Array.from({ length: 4 }, () => ({ source: "https://pki.example.test/crl", sha256: hash("crl"),
       contentBase64: Buffer.from("crl").toString("base64"), thisUpdate: new Date(now - 86400000).toISOString(), nextUpdate: new Date(now + 86400000).toISOString() })),
   };
+}
+function crlWithSize(length: number) {
+  const bytes = Buffer.alloc(length, 1);
+  return { ...receipt().revocations[0]!, contentBase64: bytes.toString("base64"), sha256: hash(bytes) };
 }
 const settings = { NODE_ENV: "test", NCA_IDENTITY_JAVA_PATH: "/trusted/java", NCA_IDENTITY_CLASSPATH: "/trusted/classes",
   NCA_IDENTITY_POLICY_PATH: "/trusted/policy", NCA_IDENTITY_POLICY_SHA256: hash(policy) };
@@ -63,6 +68,22 @@ describe("bounded independent identity verifier adapter", () => {
       f.execute.mockResolvedValueOnce(JSON.stringify({ ...receipt(), ...change }));
       expect(await f.service.verify(input)).toMatchObject({ code: "VERIFIER_UNAVAILABLE" });
     }
+  });
+  it("accepts a complete 20 MB CRL and rejects evidence over either size limit", async () => {
+    const f = fixture();
+    const current = receipt();
+    const limits = current.revocations.slice(1);
+    const gostCrl = crlWithSize(20_482_868);
+    f.execute.mockResolvedValueOnce(JSON.stringify({ ...current, revocations: [gostCrl, ...limits] }));
+    expect((await f.service.verify(input)).status).toBe("VERIFIED");
+
+    const oversized = crlWithSize(MAX_CRL_BYTES + 1);
+    f.execute.mockResolvedValueOnce(JSON.stringify({ ...current, revocations: [oversized, ...limits] }));
+    expect(await f.service.verify(input)).toMatchObject({ code: "VERIFIER_UNAVAILABLE" });
+
+    const secondLargeCrl = crlWithSize(12_000_000);
+    f.execute.mockResolvedValueOnce(JSON.stringify({ ...current, revocations: [gostCrl, secondLargeCrl, ...limits.slice(1)] }));
+    expect(await f.service.verify(input)).toMatchObject({ code: "VERIFIER_UNAVAILABLE" });
   });
   it("denies test trust in production and does not disclose process errors", async () => {
     const f = fixture();

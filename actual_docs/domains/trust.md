@@ -182,7 +182,6 @@ legacy reviews, version/idempotency, модерация и keyboard/mobile visua
 
 [Engine](../../apps/api/src/modules/trust-commerce/trust-score.engine.ts),
 [service](../../apps/api/src/modules/trust-commerce/trust-commerce.service.ts),
-[Zod](../../packages/schemas/src/trust-commerce.ts),
-[дизайн-система](../ui-ux/DESIGN_SYSTEM.md).
+[Zod](../../packages/schemas/src/trust-commerce.ts).
 Приёмка: свои/чужие заказы, lifecycle, duplicate/idempotency, версии/права,
 recovery, screenshots/computed styles; визуальный PASS не заменяет backend-инварианты.

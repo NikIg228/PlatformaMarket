@@ -3,6 +3,7 @@ import { dmLinkButtonProps } from "@marketplace/ui/link-button";
 
 import Link from "next/link";
 import { frontendFeatures } from "@marketplace/api-client";
+import { usePermissions } from "@marketplace/ui/permissions";
 import { AddSquare24Regular } from "@fluentui/react-icons/svg/add-square";
 import { ArrowUpload24Regular } from "@fluentui/react-icons/svg/arrow-upload";
 import { DocumentAdd24Regular } from "@fluentui/react-icons/svg/document-add";
@@ -19,8 +20,10 @@ const sectionIcons = {
 };
 
 export function ProductActions() {
+  const has = usePermissions();
+  const showPromotions = frontendFeatures.promotions && has("promotion.view", "promotion.manage");
   return (
-    <div role="group" aria-label="Действия с товарами" className={styles.actions} data-promotions={frontendFeatures.promotions}>
+    <div role="group" aria-label="Действия с товарами" className={styles.actions} data-promotions={showPromotions}>
       <Link href="/supplier/products/new" {...dmLinkButtonProps({ className: styles.card, fullWidth: true })}>
         <AddSquare24Regular className={styles.icon} aria-hidden="true" />
         <span>Добавить товар</span>
@@ -38,7 +41,7 @@ export function ProductActions() {
           </Link>
         );
       })}
-      {frontendFeatures.promotions ? (
+      {showPromotions ? (
         <Link href="/supplier/products/promotions" {...dmLinkButtonProps({ className: styles.card, fullWidth: true })}>
           <Tag24Regular className={styles.icon} aria-hidden="true" />
           <span>Акции</span>

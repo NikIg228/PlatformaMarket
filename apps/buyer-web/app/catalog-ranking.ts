@@ -116,6 +116,8 @@ export const rankCompareOffers = <T extends CompareRankOffer>(
 };
 
 export const deliveryLabel = (methods: string[]) => {
+  if (methods.includes("CDEK")) return "СДЭК";
+  if (methods.includes("SUPPLIER")) return "Доставка поставщика";
   if (methods.includes("NATIONWIDE")) return "Доставка по Казахстану";
   if (methods.includes("CARRIER")) return "Курьерская доставка";
   if (methods.includes("SUPPLIER_CITY")) return "Доставка по городу";

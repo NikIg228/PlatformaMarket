@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ConflictException, ForbiddenException, UnauthorizedException } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, UnauthorizedException } from "@nestjs/common";
 import { defaultSupplierCalendar } from "@marketplace/schemas";
 import { PrismaService } from "../../platform/prisma/prisma.service";
 import { SupplierCalendarService, supplierCalendarSnapshot } from "./supplier-calendar.service";
@@ -17,6 +17,25 @@ function fixture() {
   return { db, service: new SupplierCalendarService(db as PrismaService) };
 }
 describe("supplier calendar service", () => {
+  it("rejects new historical dates before any mutation or event", async () => {
+    const { db, service } = fixture(), request = input();
+    request.exceptions = [{ date: "1222-12-12", intervals: [] }];
+    await expect(service.save(request, context)).rejects.toBeInstanceOf(BadRequestException);
+    expect(db.supplierProfile.updateMany).not.toHaveBeenCalled();
+    expect(db.auditLog.create).not.toHaveBeenCalled();
+    expect(db.outboxEvent.create).not.toHaveBeenCalled();
+    expect(db.idempotencyRecord.create).not.toHaveBeenCalled();
+  });
+  it("keeps unchanged past exceptions and replays without revalidating their age", async () => {
+    const { db, service } = fixture(), request = input();
+    request.exceptions = [{ date: "2020-01-01", intervals: [] }];
+    db.supplierProfile.findUnique.mockResolvedValue({ status: "ACTIVE", workingCalendar: { ...defaultSupplierCalendar(), exceptions: request.exceptions }, workingCalendarVersion: 0 });
+    await expect(service.save(request, context)).resolves.toMatchObject({ version: 1 });
+    db.idempotencyRecord.findUnique.mockResolvedValue(db.idempotencyRecord.create.mock.calls[0][0].data);
+    db.supplierProfile.findUnique.mockRejectedValue(new Error("must not read for replay"));
+    await expect(service.save(request, context)).resolves.toMatchObject({ version: 1 });
+    expect(db.supplierProfile.updateMany).toHaveBeenCalledTimes(1);
+  });
   it("returns the fallback with edit capability and scopes authorization", async () => {
     const { db, service } = fixture();
     const result = await service.get(context);

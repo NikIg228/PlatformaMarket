@@ -1,3 +1,5 @@
+import {offerDeliveryAvailability} from '../logistics/delivery-availability';
+import type {OfferDeliveryAvailability} from '@marketplace/schemas';
 import {
   BadRequestException,
   ForbiddenException,
@@ -23,6 +25,21 @@ import { catalogSaleJoin } from "./catalog-sale-query";
 import { publicContactSelect, publicOrganizationContact } from "../organizations/contact-projection";
 
 type SearchRow = { productId: string; rank: number; storefrontOfferIds?: string[] };
+type SearchStock = {
+  warehouseId: string;
+  warehouse: { cityId: string | null };
+  freshnessStatus: string;
+  freshnessExpiresAt: Date | null;
+  quantityAvailable: Prisma.Decimal;
+};
+
+function hasFreshSearchStock(balance: SearchStock, input: { cityId?: string; warehouseId?: string }, now: Date) {
+  return (!input.cityId || balance.warehouse.cityId === input.cityId) &&
+    (!input.warehouseId || balance.warehouseId === input.warehouseId) &&
+    balance.freshnessStatus === "FRESH" &&
+    (!balance.freshnessExpiresAt || balance.freshnessExpiresAt > now) &&
+    balance.quantityAvailable.gt(0);
+}
 type PublicSearchPromotion = {
   id: string;
   supplierOrganizationId: string;
@@ -77,7 +94,7 @@ export class SearchService {
 
   async publicCities() {
     return this.prisma.city.findMany({
-      select: { id: true, nameRu: true, region: { select: { nameRu: true } } },
+      select: { id: true, nameRu: true, region: { select: { nameRu: true, country: { select: { nameRu: true } } } } },
       orderBy: [{ nameRu: "asc" }],
     });
   }
@@ -117,7 +134,10 @@ export class SearchService {
     const admittedSuppliers = await this.terms.activeSupplierIds();
     const pilotProfile = environment().DEPLOYMENT_PROFILE === "pilot";
     const saleBasis = input.priceBasis === "SALE_UNIT";
-    const saleJoin = saleBasis ? catalogSaleJoin(input, admittedSuppliers, storefront) : Prisma.empty;
+    const carrierFilter = input.deliveryMethod === 'CDEK' || input.deliveryMethod === 'SUPPLIER' || input.deliveryMethod === 'PICKUP';
+    const candidateIds = carrierFilter ? await this.prisma.supplierOffer.findMany({where:{status:'ACTIVE',supplierOrganizationId:{in:admittedSuppliers},publication:{is:{marketplaceVisible:true,status:{in:storefront?['PUBLISHED']:['PUBLISHED','RESTRICTED']}}}},select:{id:true,publication:{select:{allowedBuyerIds:true,allowedCityIds:true}}}}) : [];
+    const carrierOffers = carrierFilter ? (await offerDeliveryAvailability(this.prisma,candidateIds.filter(x=>(!Array.isArray(x.publication?.allowedBuyerIds)||!x.publication.allowedBuyerIds.length||(!storefront&&x.publication.allowedBuyerIds.includes(input.buyerOrganizationId)))&&(!input.cityId||!Array.isArray(x.publication?.allowedCityIds)||!x.publication.allowedCityIds.length||x.publication.allowedCityIds.includes(input.cityId))).map(x=>x.id))).filter(x=>x.methods.includes(input.deliveryMethod as 'CDEK'|'SUPPLIER'|'PICKUP')).map(x=>x.offerId) : undefined;
+    const saleJoin = saleBasis ? catalogSaleJoin(input, admittedSuppliers, storefront, carrierOffers) : Prisma.empty;
     if (input.minSalePriceMinor && input.maxSalePriceMinor && BigInt(input.minSalePriceMinor) > BigInt(input.maxSalePriceMinor))
       throw new BadRequestException("Minimum price exceeds maximum price");
     const searchIntent = expandDentalSearchQuery(input.q);
@@ -172,7 +192,8 @@ export class SearchService {
       where.push(
         Prisma.sql`CAST(${input.warehouseId} AS uuid) = ANY(d."warehouseIds")`,
       );
-    if (input.deliveryMethod)
+    if (carrierOffers) where.push(carrierOffers.length ? Prisma.sql`EXISTS (SELECT 1 FROM "SupplierOffer" co JOIN "ProductVariant" cv ON cv.id=co."productVariantId" WHERE cv."productId"=p.id AND co.id IN (${Prisma.join(carrierOffers.map(id=>Prisma.sql`${id}::uuid`))}))` : Prisma.sql`FALSE`);
+    if (input.deliveryMethod && !carrierFilter)
       where.push(
         Prisma.sql`${input.deliveryMethod} = ANY(d."deliveryMethods")`,
       );
@@ -278,6 +299,7 @@ export class SearchService {
         { rank: Number(row.rank), index, storefrontOfferIds: row.storefrontOfferIds },
       ]),
     );
+    const deliveryAvailability=await offerDeliveryAvailability(this.prisma,products.flatMap(p=>p.variants.flatMap(v=>v.supplierOffers.map(o=>o.id))));
     const items = products
       .map((product) =>
         this.toSearchItem(
@@ -287,6 +309,7 @@ export class SearchService {
           reviewSummary,
           promotions,
           rankById.get(product.id)?.storefrontOfferIds,
+          deliveryAvailability,
         ),
       )
       .filter(item => !storefront || item.offers.length > 0)
@@ -380,6 +403,7 @@ export class SearchService {
       : product.variants;
     if (input.variantId && !selectedVariants.length)
       throw new NotFoundException("Product variant not found");
+    const deliveryAvailability=await offerDeliveryAvailability(this.prisma,selectedVariants.flatMap(v=>v.supplierOffers.map(o=>o.id)));
     const offers = selectedVariants
       .flatMap((variant) =>
         variant.supplierOffers.map((offer) => {
@@ -422,13 +446,7 @@ export class SearchService {
           const normalizedPriceMinor = new Prisma.Decimal(
             decision.amountMinor,
           ).div(baseUnits);
-          const balances = offer.inventoryBalances.filter(
-            (balance) =>
-              (!input.cityId || balance.warehouse.cityId === input.cityId) &&
-              balance.freshnessStatus === "FRESH" &&
-              (!balance.freshnessExpiresAt || balance.freshnessExpiresAt > now) &&
-              Number(balance.quantityAvailable) > 0,
-          );
+          const balances = offer.inventoryBalances.filter(balance => hasFreshSearchStock(balance, input, now));
           const delivery = offer.deliveryOptions.filter(
             (option) =>
               !input.cityId ||
@@ -487,6 +505,7 @@ export class SearchService {
               updatedAt: balance.lastSuccessfulSyncAt,
               freshnessExpiresAt: balance.freshnessExpiresAt,
             })),
+            deliveryAvailability:deliveryAvailability.find(x=>x.offerId===offer.id),
             delivery: delivery.map((option) => ({
               method: option.method,
               priceType: option.priceType,
@@ -832,9 +851,11 @@ export class SearchService {
     >,
     promotions: PublicSearchPromotion[] = [],
     storefrontOfferIds?: string[],
+    deliveryAvailability:OfferDeliveryAvailability[]=[],
   ) {
     const categoryIds = product.categories.map(({ categoryId }) => categoryId);
     const now = new Date();
+    const stockLocation = { cityId: input.cityId ?? input.deliveryCityId, warehouseId: input.warehouseId };
     const offers = product.variants.flatMap((variant) =>
       variant.supplierOffers
         .filter((offer) => {
@@ -848,10 +869,10 @@ export class SearchService {
             return false;
           const allowedCities = offer.publication?.allowedCityIds;
           if (
-            input.cityId &&
+            stockLocation.cityId &&
             Array.isArray(allowedCities) &&
             allowedCities.length > 0 &&
-            !allowedCities.includes(input.cityId)
+            !allowedCities.includes(stockLocation.cityId)
           )
             return false;
           if (
@@ -868,6 +889,7 @@ export class SearchService {
             return false;
           if (
             input.cityId &&
+            !deliveryAvailability.find(x=>x.offerId===offer.id)?.methods.includes('CDEK') &&
             !offer.inventoryBalances.some(
               ({ warehouse }) => warehouse.cityId === input.cityId,
             ) &&
@@ -880,9 +902,7 @@ export class SearchService {
             return false;
           if (
             input.deliveryMethod &&
-            !offer.deliveryOptions.some(
-              ({ method }) => method === input.deliveryMethod,
-            )
+            !(input.deliveryMethod==='CDEK'||input.deliveryMethod==='SUPPLIER'||input.deliveryMethod==='PICKUP'?deliveryAvailability.find(x=>x.offerId===offer.id)?.methods.includes(input.deliveryMethod):offer.deliveryOptions.some(({method})=>method===input.deliveryMethod))
           )
             return false;
           if (input.priceBasis === "SALE_UNIT" && input.packaging && (offer.packaging?.name ?? offer.saleUnit?.nameRu) !== input.packaging) return false;
@@ -949,12 +969,9 @@ export class SearchService {
                   quantityInBaseUnit: offer.baseUnitsPerSaleUnit.toString(),
                   unit: offer.saleUnit?.symbol ?? null,
                 },
-            available: Boolean(offer.prices[0] && offer.prices[0].amountMinor.gt(0) && offer.prices[0].currency === "KZT") && offer.inventoryBalances.some(
-              (balance) =>
-                balance.freshnessStatus === "FRESH" &&
-                (!balance.freshnessExpiresAt || balance.freshnessExpiresAt > now) &&
-                Number(balance.quantityAvailable) > 0,
-            ),
+            available: Boolean(deliveryAvailability.find(x=>x.offerId===offer.id)?.methods.length) &&
+              Boolean(offer.prices[0] && offer.prices[0].amountMinor.gt(0) && offer.prices[0].currency === "KZT") &&
+              offer.inventoryBalances.some(balance => hasFreshSearchStock(balance, stockLocation, now)),
             freshness: offer.inventoryBalances.map(
               ({ lastSuccessfulSyncAt, freshnessStatus, warehouse }) => ({
                 status: freshnessStatus,
@@ -963,7 +980,8 @@ export class SearchService {
               }),
             ),
             confirmationMode: offer.confirmationMode,
-            deliveryMethods: offer.deliveryOptions.map(({ method }) => method),
+            deliveryMethods: deliveryAvailability.find(x=>x.offerId===offer.id)?.methods??[],
+            deliveryAvailability:deliveryAvailability.find(x=>x.offerId===offer.id),
             promotion: promotion
               ? {
                   label: promotion.sponsorshipLabel ?? promotion.name,

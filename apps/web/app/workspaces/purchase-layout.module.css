@@ -1,0 +1,46 @@
+.page{display:grid;gap:var(--dm-space-6);min-width:0}
+.heading{display:grid;gap:var(--dm-space-2)}
+.muted{color:var(--dm-text-secondary);margin:0}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 352px;gap:var(--dm-space-6);align-items:start}
+.panel{padding:var(--dm-space-6);min-width:0}
+.panelHeading{display:flex;justify-content:space-between;align-items:center;gap:var(--dm-space-4);margin-bottom:var(--dm-space-4)}
+.decision{display:grid;gap:var(--dm-space-4);align-self:start}
+.sticky{position:sticky;top:var(--dm-space-6)}
+.reviewAside{min-width:0;align-self:start}
+.reviewDecision{display:block;overflow:visible}
+.reviewDecision>*+*{margin-top:var(--dm-space-3)}
+@media(min-width:1051px){.reviewDecision>.summary{position:sticky;top:var(--dm-space-6);z-index:2;background:var(--dm-surface);padding-bottom:var(--dm-space-3)}}
+.summary{display:grid;gap:var(--dm-space-2)}
+.reviewDecision .reviewDelivery{min-height:0;overflow:visible;gap:var(--dm-space-3);padding-top:var(--dm-space-4)}
+.mobileTotal{display:none}
+@media(max-width:1050px){.page{padding-bottom:calc(var(--dm-space-6) * 4)}.mobileTotal{position:fixed;bottom:var(--dm-space-4);left:var(--dm-space-4);right:var(--dm-space-4);z-index:20;display:flex;justify-content:space-between;align-items:center;gap:var(--dm-space-3);padding:var(--dm-space-3)}.mobileTotal>div{display:grid;gap:var(--dm-space-1)}.reviewAside{scroll-margin-top:var(--dm-space-4)}}
+.totals{display:flex;justify-content:space-between;align-items:baseline;gap:var(--dm-space-4);font-variant-numeric:tabular-nums}
+.total{font-size:var(--dm-font-size-subtitle);white-space:nowrap}
+.delivery{display:grid;gap:var(--dm-space-4);border-top:1px solid var(--dm-border);padding-top:var(--dm-space-6)}
+.delivery input,.delivery textarea{width:100%}
+.address{white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
+.note{font-size:var(--dm-font-size-caption);color:var(--dm-text-secondary);margin:0}
+.items{display:grid;gap:0}
+.columns,.item{display:grid;grid-template-columns:minmax(120px,1fr) 100px 88px 112px;gap:var(--dm-space-4);align-items:center}
+.columns{font-size:var(--dm-font-size-caption);color:var(--dm-text-secondary);padding-bottom:var(--dm-space-2)}
+.item{padding:var(--dm-space-4) 0;border-top:1px solid var(--dm-border);font-variant-numeric:tabular-nums}
+.name{overflow-wrap:anywhere;display:grid;gap:var(--dm-space-1)}
+.editableRow{grid-template-columns:minmax(120px,1fr) 100px 64px 112px 44px}
+.money{text-align:right;white-space:nowrap}
+.quantity{min-width:0}
+.quantity>span{max-width:100%}
+.remove{grid-column:5;grid-row:1;justify-self:end}
+.saveQuantity{grid-column:1/-1;justify-self:start}
+.changes{grid-column:1/-1;display:grid;gap:var(--dm-space-2);margin:0;color:var(--dm-text-secondary)}
+.mobileLabel{display:none}
+.feedback{display:grid;gap:var(--dm-space-3)}
+@media(max-width:1150px){.layout{grid-template-columns:minmax(0,1fr) 320px}.columns,.item{grid-template-columns:minmax(110px,1fr) 80px 72px 96px;gap:var(--dm-space-2)}}
+@media(max-width:1050px){.layout{grid-template-columns:1fr}.decision,.reviewAside{position:static}.reviewDecision{max-height:none;overflow:visible;grid-template-rows:none}.reviewDelivery{overflow:visible}.panel{padding:var(--dm-space-4)}}
+@media(max-width:600px){.columns{display:none}.item{grid-template-columns:1fr 1fr;gap:var(--dm-space-4)}.name{grid-column:1/-1}.quantity{grid-column:1;grid-row:2}.money{text-align:left}.mobileLabel{display:block;font-size:var(--dm-font-size-caption);color:var(--dm-text-secondary);font-weight:var(--dm-font-weight-regular);margin-bottom:var(--dm-space-1)}.editableRow{grid-template-columns:1fr 1fr}.remove{grid-column:2;grid-row:3;justify-self:end}.panelHeading{align-items:start}.panelHeading>span{white-space:nowrap}}
+
+@media(min-width:761px) and (max-width:1050px){.mobileTotal{left:calc(var(--workspace-sidebar-width) + var(--dm-space-4))}}
+.deadlineContent { padding-top: var(--dm-space-4); }
+.reviewLayout{grid-template-columns:minmax(0,1fr) minmax(400px,480px)}
+.reviewHeading{display:flex;align-items:center;justify-content:space-between;gap:var(--dm-space-4);flex-wrap:wrap}
+@media(min-width:1201px) and (max-width:1399px){.reviewLayout{grid-template-columns:minmax(0,1fr) 40%}.reviewLayout .editableRow{grid-template-columns:minmax(110px,1fr) 84px 60px 96px 44px;gap:var(--dm-space-2)}}
+@media(max-width:1200px){.reviewLayout{grid-template-columns:1fr}.reviewLayout .reviewAside{position:static}}

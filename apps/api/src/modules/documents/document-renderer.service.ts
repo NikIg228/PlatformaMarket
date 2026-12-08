@@ -17,6 +17,25 @@ export function assertPdfCharacters(text: string) {
   }
 }
 
+export function renderDocumentPdf(title: string, text: string, createdAt?: Date) {
+  assertPdfCharacters(title);
+  assertPdfCharacters(text);
+  return new Promise<Buffer>((resolve, reject) => {
+    const document = new PDFDocument({
+      size: "A4", margins: { top: 56, bottom: 56, left: 56, right: 56 },
+      info: { Title: title, Producer: "B2B Marketplace", ...(createdAt ? { CreationDate: createdAt } : {}) },
+    });
+    const chunks: Buffer[] = [];
+    document.on("data", (chunk: Buffer) => chunks.push(chunk));
+    document.on("end", () => resolve(Buffer.concat(chunks)));
+    document.on("error", reject);
+    document.font(pdfFontPath);
+    document.fontSize(19).text(title, { align: "center" }).moveDown(1.5);
+    document.fontSize(11).text(text, { align: "left", lineGap: 4 });
+    document.end();
+  });
+}
+
 @Injectable()
 export class DocumentRendererService {
   renderTemplate(template: string, data: Record<string, unknown>) {
@@ -30,7 +49,7 @@ export class DocumentRendererService {
 
   async render(format: "PDF" | "DOCX", title: string, template: string, data: Record<string, unknown>) {
     const text = this.renderTemplate(template, data);
-    return format === "DOCX" ? this.docx(title, text) : this.pdf(title, text);
+    return format === "DOCX" ? this.docx(title, text) : renderDocumentPdf(title, text);
   }
 
   private async docx(title: string, text: string) {
@@ -47,19 +66,4 @@ export class DocumentRendererService {
     return Buffer.from(await Packer.toBuffer(document));
   }
 
-  private pdf(title: string, text: string) {
-    assertPdfCharacters(title);
-    assertPdfCharacters(text);
-    return new Promise<Buffer>((resolve, reject) => {
-      const document = new PDFDocument({ size: "A4", margins: { top: 56, bottom: 56, left: 56, right: 56 }, info: { Title: title, Producer: "B2B Marketplace" } });
-      const chunks: Buffer[] = [];
-      document.on("data", (chunk: Buffer) => chunks.push(chunk));
-      document.on("end", () => resolve(Buffer.concat(chunks)));
-      document.on("error", reject);
-      document.font(pdfFontPath);
-      document.fontSize(19).text(title, { align: "center" }).moveDown(1.5);
-      document.fontSize(11).text(text, { align: "left", lineGap: 4 });
-      document.end();
-    });
-  }
 }

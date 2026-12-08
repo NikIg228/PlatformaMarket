@@ -164,18 +164,13 @@
 .total {
   font-size: var(--dm-font-size-page-sm);
   font-weight: var(--dm-font-weight-semibold);
-  line-height: 1.2;
+  line-height: var(--dm-line-heading);
   letter-spacing: var(--dm-tracking-heading);
 }
 .taxSummary {
   padding-block: var(--dm-space-2);
   border-block: 1px solid var(--colorNeutralStroke2);
   min-width: 0;
-}
-.taxSummary > summary { cursor: pointer; }
-.taxSummary > summary:focus-visible {
-  outline: 2px solid var(--colorBrandStroke1);
-  outline-offset: var(--dm-space-micro);
 }
 .taxSummary > section { margin-top: var(--dm-space-2); }
 

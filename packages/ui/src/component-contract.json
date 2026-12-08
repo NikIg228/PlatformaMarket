@@ -5,6 +5,12 @@
     "default": { "labelSize": "14px", "labelWeight": 700 },
     "auth": { "labelSize": "14px", "labelWeight": 600, "labelLineHeight": "20px" }
   },
+  "calendar": { "width": "332px", "mobileWidth": "320px", "columns": 7, "dayHeight": "44px", "gap": "4px", "mobileGap": "2px", "buttonLayout": "calendar", "firstDay": "monday" },
+  "dialogVariants": {
+    "default": { "maxWidth": "620px" },
+    "calendar": { "maxWidth": "760px", "mobilePadding": "16px" },
+    "wide": { "maxWidth": "1040px", "maxHeight": "740px", "viewportInset": "16px", "scroll": "content-only", "footer": "outside-scroll" }
+  },
   "tokens": {
     "--dm-radius-field": "8px",
     "--dm-radius-button": "8px",

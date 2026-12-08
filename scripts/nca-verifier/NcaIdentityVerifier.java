@@ -16,7 +16,10 @@ import kz.gov.pki.provider.utils.*;
 /** One bounded verification per process. No signing keys, AIA discovery or OS trust. */
 public final class NcaIdentityVerifier {
     private static final Provider PROVIDER = new KalkanProvider();
-    private static final int MAX_INPUT = 1_600_000, MAX_CRL = 8_000_000;
+    private static final int MAX_INPUT = 1_600_000;
+    // Keep these limits aligned with identity-verifier.contract.ts. The aggregate
+    // bound leaves room for Base64 and certificates in the 44 MB API response cap.
+    private static final int MAX_CRL = 24_000_000, MAX_TOTAL_CRL = 32_000_000;
     private static final String SIGNING = "1.3.6.1.5.5.7.3.4", TIMESTAMP = "1.3.6.1.5.5.7.3.8";
     private static String failureCode = "VERIFIER_UNAVAILABLE";
     private static final class Rejected extends Exception {
@@ -36,6 +39,15 @@ public final class NcaIdentityVerifier {
             out.write(buffer, 0, count);
         }
         return out.toByteArray();
+    }
+    private static final class CrlBudget {
+        private int remaining = MAX_TOTAL_CRL;
+
+        byte[] read(InputStream in) throws IOException {
+            byte[] bytes = bounded(in, Math.min(MAX_CRL, remaining));
+            remaining -= bytes.length;
+            return bytes;
+        }
     }
     private static X509Certificate cert(Properties policy, Path folder, String key, boolean production) throws Exception {
         byte[] bytes = Files.readAllBytes(folder.resolve(policy.getProperty(key + ".file")));
@@ -66,7 +78,7 @@ public final class NcaIdentityVerifier {
         }
         require(bits != null && bits.length > 0 && (bits[0] || (bits.length > 1 && bits[1])), "INVALID_SIGNATURE");
     }
-    private static Map<String, Object> revocation(Properties policy, String key, X509Certificate target, X509Certificate issuer, Date now) throws Exception {
+    private static Map<String, Object> revocation(Properties policy, String key, X509Certificate target, X509Certificate issuer, Date now, CrlBudget budget) throws Exception {
         // URLs come exclusively from the deployment-pinned policy, never from a CMS/certificate.
         String source = policy.getProperty(key); byte[] bytes;
         try {
@@ -76,7 +88,7 @@ public final class NcaIdentityVerifier {
             connection.setConnectTimeout(5000); connection.setReadTimeout(5000); connection.setInstanceFollowRedirects(false);
             try {
                 require(connection.getResponseCode() == 200, "VERIFIER_UNAVAILABLE");
-                try (InputStream in = connection.getInputStream()) { bytes = bounded(in, MAX_CRL); }
+                try (InputStream in = connection.getInputStream()) { bytes = budget.read(in); }
             } finally { connection.disconnect(); }
         } catch (Rejected e) { throw e; }
         catch (Exception e) { throw new Rejected("VERIFIER_UNAVAILABLE"); }
@@ -135,11 +147,12 @@ public final class NcaIdentityVerifier {
         signerCert.checkValidity(Date.from(stamped));
         X509Certificate tsa = TSPUtil.getTSPCertificate(token, PROVIDER); usage(tsa, TIMESTAMP);
         tsa.checkValidity(Date.from(stamped)); chain(tsa, tsaIssuer, tsaRoot, Date.from(stamped));
+        CrlBudget budget = new CrlBudget();
         List<Object> revocations = Arrays.asList(
-            revocation(policy, "signer.leaf.crl", signerCert, issuer, now),
-            revocation(policy, "signer.issuer.crl", issuer, root, now),
-            revocation(policy, "tsa.leaf.crl", tsa, tsaIssuer, now),
-            revocation(policy, "tsa.issuer.crl", tsaIssuer, tsaRoot, now));
+            revocation(policy, "signer.leaf.crl", signerCert, issuer, now, budget),
+            revocation(policy, "signer.issuer.crl", issuer, root, now, budget),
+            revocation(policy, "tsa.leaf.crl", tsa, tsaIssuer, now, budget),
+            revocation(policy, "tsa.issuer.crl", tsaIssuer, tsaRoot, now, budget));
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("status", "VERIFIED"); result.put("protocol", 1); result.put("policySha256", hash(policyBytes));
         result.put("trustProfile", profile); result.put("iin", iin(signerCert));

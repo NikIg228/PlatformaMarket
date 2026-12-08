@@ -3,7 +3,7 @@ import { useState, type MouseEvent } from "react";
 import { DmButton, DmSurface } from "@marketplace/ui/actions";
 import { Circle12Filled } from "@fluentui/react-icons/svg/circle";
 import type { SearchMedia, SearchProduct } from "../../catalog-search-types";
-import { formatCatalogMoney, selectCatalogOffer } from "../../catalog/catalog-view-model";
+import { catalogProductHref, formatCatalogMoney, selectCatalogOffer } from "../../catalog/catalog-view-model";
 import { compactProductTitle } from "../../catalog/product-title";
 import { rememberCatalogPosition } from "./catalog-position";
 import styles from "./storefront-product-card.module.css";
@@ -20,7 +20,7 @@ export function StorefrontProductCard({ product, returnUrl, imageSource, locale 
   const offer = selectCatalogOffer(product);
   const available = product.offers.some(item => item.available);
   const title = compactProductTitle(product.name, product.catalogName);
-  const href = `/products/${product.id}?returnTo=${encodeURIComponent(returnUrl)}`;
+  const href = catalogProductHref(product.id, returnUrl, offer);
   const t = locale === "kk"
     ? { photo: "Фото әлі жоқ", available: "Қолда бар", unavailable: "Қолда жоқ", price: "Бағасы нақтылануда", details: "Толығырақ", open: "Тауарды ашу" }
     : { photo: "Фото пока нет", available: "В наличии", unavailable: "Нет в наличии", price: "Цена уточняется", details: "Подробнее", open: "Открыть карточку" };

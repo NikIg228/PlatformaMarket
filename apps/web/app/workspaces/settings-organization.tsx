@@ -9,7 +9,7 @@ import { ContactInputs, NewContact, contactFields, supplierContactFields } from 
 import { SupplierContactHeading } from "./supplier-contact-heading";
 import { SettingsAddresses } from "./settings-addresses";
 import styles from "./account-settings.module.css";
-export type SettingsCity = { id: string; nameRu: string; region?: { nameRu: string } };
+export type SettingsCity = { id: string; nameRu: string; region?: { nameRu: string; country?: { nameRu: string } } };
 const blank = (): OrganizationProfileFields => ({ contactName: "", phone: "", email: "", additionalContacts: [], legalAddress: { cityId: "", line1: "", postalCode: null }, deliveryAddress: { cityId: "", line1: "", postalCode: null } });
 function editableFields(profile: OrganizationProfileFields | null, supplier: boolean) {
   const fields = profile ?? blank();

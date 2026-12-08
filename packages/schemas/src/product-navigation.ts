@@ -4,6 +4,7 @@ export type { AdminQuery, AdminSection, AdminQueueType } from "./admin-query";
 const navigationOrigin = "https://navigation.invalid";
 const productPath = /^\/products\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const unsafeCharacters = /[\\#\u0000-\u001f\u007f]/;
+export const agentProgramPath = "/personal/agent";
 
 /** Only an explicitly scoped, allowlisted destination requests a workspace role. */
 export function requestedWorkspaceCapability(value: unknown): "BUYER" | "SUPPLIER" | undefined {
@@ -64,6 +65,7 @@ export function withProductReturn(href: string, value: unknown): string {
 /** Only existing read-only pages. A return hint never selects an organization or executes an action. */
 export function workspaceReturnPath(value: unknown, capability?: "BUYER" | "SUPPLIER"): string | undefined {
   if (typeof value !== "string" || value.length > 4096 || unsafeCharacters.test(value)) return;
+  if (value === agentProgramPath) return capability ? undefined : value;
   const scoped = /^\/(clinic|supplier)(?=\/|\?|$)/.exec(value);
   if (scoped) {
     const role = scoped[1] === "clinic" ? "BUYER" : "SUPPLIER";

@@ -1,10 +1,15 @@
 "use client";
+import { OrderPaymentChoice, type OrderPaymentApi } from "./order-payment-choice";
 import { OrderWorkflowHistory } from "./OrderWorkflowHistory";
 import { OrderCancellationForm } from "./OrderCancellationForm";
 import { OrderTransferUpload } from "./OrderTransferUpload";
 
 import { OrderDiscrepancyPanel } from "./order-discrepancy-panel";
 import { OrderShipmentReceipts } from "./order-shipment-receipt";
+import { OrderWaybillTestSigning, type OrderWaybillTestApi } from "./order-waybill-test-signing";
+import { OrderPaidPartsPanel } from "./order-paid-parts-panel";
+import { SupplierDeliveryPlan } from "./supplier-delivery-plan";
+import { PlatformaDeliveryPanel } from "./platforma-delivery-panel";
 import { OrderWorkflowFeedback } from "./order-workflow-feedback";
 import type { OrderDiscrepancyApi } from "./order-discrepancy-resource";
 import { DmTabList } from "./controls";
@@ -51,6 +56,7 @@ import {
 import { moneyInputValue, parseMoneyInput } from "./money";
 import {
   PaymentSummaryPanel,
+  LateTransferActions,
   TransferReviewPanel,
   PaymentReductionPanel,
 } from "./manual-payment-panels";
@@ -73,9 +79,9 @@ const OrderPromotionSummary = lazy(() =>
 
 const errorMessage = (cause: unknown, fallback: string) =>
   cause instanceof Error ? describeError(cause) : fallback;
-type Api = Partial<OrderDiscrepancyApi> &
+type Api = Partial<OrderPaymentApi> & Partial<OrderDiscrepancyApi> &
   Partial<PaymentPolicyApi> &
-  Partial<OrderInvoiceApi> & {
+  Partial<OrderInvoiceApi> & Partial<OrderWaybillTestApi> & {
     getOrderWorkflow(id: string): Promise<OrderWorkflowResponse>;
     executeOrderWorkflow(
       id: string,
@@ -89,11 +95,20 @@ const labels: Record<string, string> = {
   REPORT_TRANSFER: "Клиника сообщила о переводе",
   REQUEST_PAYMENT_DETAILS: "Поставщик запросил уточнение оплаты",
   CONFIRM_TRANSFER: "Поставщик подтвердил поступление",
+  RECORD_LATE_TRANSFER: "Поставщик зафиксировал позднее поступление",
+  DECLARE_LATE_REFUND: "Поставщик оформил возврат позднего перевода",
   CANCEL: "Клиника отменила неоплаченный заказ",
   RECORD_TRANSFER_CHECK:
     "Поставщик проверил перевод и назначил повторную проверку",
   OPEN_PAYMENT_DISPUTE: "Открыт спор по переводу",
   PROPOSE_PAYMENT_REDUCTION: "Предложено уменьшение заказа",
+  PROPOSE_PAID_PART: "Поставщик предложил оплаченную часть",
+  PAY_PLATFORM_DELIVERY: "Тестовая доставка оплачена",
+  READY_PLATFORM_DELIVERY: "Поставщик подтвердил готовность партии",
+  UPDATE_PLATFORMA_TEST_CARRIER: "Получен статус тестового перевозчика",
+  RECONCILE_PLATFORMA_TEST_BOOKING: "Сверена заявка тестового перевозчика",
+  CANCEL_PLATFORMA_DELIVERY: "Оплата тестовой доставки возвращена",
+  DECIDE_PAID_PART: "Клиника рассмотрела предложенную часть",
   DECIDE_PAYMENT_REDUCTION: "Рассмотрено уменьшение заказа",
 };
 
@@ -107,6 +122,8 @@ Object.assign(labels, {
   REORDER: "Создана корзина для повторной закупки",
 });
 type WorkflowProps = {
+  paymentOnly?: boolean;
+  locale?: "ru" | "kk";
   hideHeading?: boolean;
   orderId: string;
   organizationId: string;
@@ -135,6 +152,8 @@ export function OrderWorkflowWorkspace(props: WorkflowProps) {
 }
 
 function OrderWorkflowSession({
+  paymentOnly = false,
+  locale = "ru",
   hideHeading = false,
   orderId,
   organizationId,
@@ -153,15 +172,16 @@ function OrderWorkflowSession({
   const [selectedTab, setSelectedTab] = useState<OrderDetailTab | null>(null);
   const canAct = (action: Action["action"]) =>
     has(
-      ...(action === "SEND_MANUAL_REFUND"
+      ...(action === "READY_PLATFORM_DELIVERY" || action === "UPDATE_PLATFORMA_TEST_CARRIER" || action === "RECONCILE_PLATFORMA_TEST_BOOKING" ? ["shipment.manage"] : action === "SEND_MANUAL_REFUND"
         ? ["payment.transfer.confirm", "document.upload"]
         : [
-            action === "CONFIRM_TRANSFER"
+            ["CONFIRM_TRANSFER", "RECORD_LATE_TRANSFER", "DECLARE_LATE_REFUND"].includes(action)
               ? "payment.transfer.confirm"
               : action === "REORDER"
                 ? "order.create"
                 : [
                       "ISSUE_INVOICE",
+                      "PROPOSE_PAID_PART",
                       "REQUEST_PAYMENT_DETAILS",
                       "RECORD_TRANSFER_CHECK",
                       "DECIDE_RETURN",
@@ -188,6 +208,7 @@ function OrderWorkflowSession({
   const [paidAt, setPaidAt] = useState("");
   const [transferAmount, setTransferAmount] = useState<string | null>(null);
   const [file, setFile] = useState<File | null>(null);
+  const proofInput = useRef<HTMLInputElement>(null);
   const [noTransfer, setNoTransfer] = useState(false);
   const working = useRef(false);
   const alive = useRef(true);
@@ -268,6 +289,15 @@ function OrderWorkflowSession({
       );
       if (!alive.current) return;
       if (result.cartId) setReordered(true);
+      if (requestedAction.action === "REPORT_TRANSFER") {
+        setPaidAt("");
+        setTransferAmount(null);
+        setComment("");
+        setFile(null);
+        uploaded.current = null;
+        uploadNumber.current = "";
+        if (proofInput.current) proofInput.current.value = "";
+      }
       pending.current.succeeded();
       setNotice("Изменение сохранено. Обе стороны увидят обновлённый статус.");
       await refresh();
@@ -282,9 +312,10 @@ function OrderWorkflowSession({
       if (alive.current) setBusy(false);
     }
   };
-  const sendFile = async () => {
-    if (!data || !file || working.current) return;
+  const submitTransferForm = async () => {
+    if (!data || working.current) return;
     const supplier = organizationId === data.order.supplierOrganizationId;
+    if (supplier && !file) return;
     const amountMinor = supplier
       ? data.order.subtotalAmountMinor
       : parseMoneyInput(
@@ -301,7 +332,7 @@ function OrderWorkflowSession({
       return;
     }
     if (
-      !has("document.upload") ||
+      (file && !has("document.upload")) ||
       !canAct(supplier ? "ISSUE_INVOICE" : "REPORT_TRANSFER")
     ) {
       setError("Действие недоступно вашей роли. Ввод сохранён.");
@@ -314,6 +345,18 @@ function OrderWorkflowSession({
         !data.invoiceDocumentId)
     ) {
       setError("Укажите дату перевода и дождитесь счёта поставщика.");
+      return;
+    }
+    const report = (documentId?: string) => perform({
+      action: "REPORT_TRANSFER",
+      ...(documentId ? { documentId } : {}),
+      invoiceDocumentId: data.invoiceDocumentId!,
+      amountMinor,
+      paidAt: new Date(paidAt).toISOString(),
+      comment,
+    });
+    if (!file) {
+      await report();
       return;
     }
     const fileError = documentUploadFileError(file);
@@ -363,18 +406,8 @@ function OrderWorkflowSession({
         };
       }
       working.current = false;
-      await perform(
-        supplier
-          ? { action: "ISSUE_INVOICE", documentId: uploaded.current.id }
-          : {
-              action: "REPORT_TRANSFER",
-              documentId: uploaded.current.id,
-              invoiceDocumentId: data.invoiceDocumentId!,
-              amountMinor,
-              paidAt: new Date(paidAt).toISOString(),
-              comment,
-            },
-      );
+      if (supplier) await perform({ action: "ISSUE_INVOICE", documentId: uploaded.current.id });
+      else await report(uploaded.current.id);
     } catch (cause) {
       if (alive.current)
         setError(
@@ -407,10 +440,15 @@ function OrderWorkflowSession({
     );
   const buyer = organizationId === data.order.buyerOrganizationId;
   const supplier = organizationId === data.order.supplierOrganizationId;
+  const paidPartsPanel = buyer || supplier ? <OrderPaidPartsPanel data={data} buyer={buyer} supplier={supplier} busy={busy} canAct={canAct} perform={perform} /> : null;
+  const platformaPanel = buyer || supplier ? <PlatformaDeliveryPanel data={data} buyer={buyer} supplier={supplier} busy={busy} canAct={canAct} perform={perform} /> : null;
+  const deliveryPlan = <SupplierDeliveryPlan snapshot={data.order.agreedProposalSnapshot} supplierName={data.order.supplier?.displayName}
+    confirmedAmountMinor={data.paymentSummary?.confirmedAmountMinor} timezone={data.order.responseCalendar?.calendar.timezone} />;
   const unpaid = data.paymentStatus === "UNPAID";
   const reserveOverdue = ["DUE", "EXPIRED"].includes(
     data.reservationState?.status ?? "",
   );
+  const invoiceNeedsReview = Boolean(data.manualInvoiceReservation && reserveOverdue);
   const replacementInvoice =
     !data.invoiceDocumentId &&
     data.claims.length > 0 &&
@@ -423,9 +461,10 @@ function OrderWorkflowSession({
     (!data.claims.length || replacementInvoice);
   const mayReport =
     buyer &&
-    !reserveOverdue &&
+    data.paymentChannel !== "CARD" &&
+    (!reserveOverdue || invoiceNeedsReview) &&
     Boolean(data.invoiceDocumentId) &&
-    [
+    (invoiceNeedsReview && data.status === "CANCELLED" && unpaid || [
       "AWAITING_PAYMENT",
       "PAID",
       "ASSEMBLING",
@@ -434,7 +473,7 @@ function OrderWorkflowSession({
       "IN_TRANSIT",
       "PARTIALLY_FULFILLED",
       "DELIVERED",
-    ].includes(data.status);
+    ].includes(data.status));
   const download = async (id: string) => {
     try {
       await onDownload(id);
@@ -451,6 +490,49 @@ function OrderWorkflowSession({
       document.getElementById(`${tabId}-${tab}`)?.focus(),
     );
   };
+  const transferForm = mayInvoice || mayReport ? (
+              <details className="dm-order-disclosure" open={!mayInvoice && unpaid && !data.claims.length}>
+              <DmDisclosureSummary>{mayInvoice ? "Загрузить готовый счёт" : data.claims.length ? "Сообщить ещё об одном переводе" : "Сообщить о переводе"}</DmDisclosureSummary>
+              <OrderTransferUpload
+                mayInvoice={mayInvoice}
+                fileInputId={fileInputId}
+                fileInputRef={proofInput}
+                busy={busy}
+                setFile={setFile}
+                uploaded={uploaded}
+                uploadNumber={uploadNumber}
+                mayReport={mayReport}
+                data={data}
+                transferAmount={transferAmount}
+                setTransferAmount={setTransferAmount}
+                paidAt={paidAt}
+                setPaidAt={setPaidAt}
+                comment={comment}
+                setComment={setComment}
+                file={file}
+                has={has}
+                canAct={canAct}
+                submit={submitTransferForm}
+              />
+              </details>
+            ) : null;
+  if (paymentOnly) return <div className="dm-order-detail">
+    {readError ? <DmFeedback tone="warning" title="Не удалось обновить заказ" description={readError} action={<DmButton onClick={() => void refresh()}>Повторить загрузку</DmButton>} /> : null}
+    <OrderWorkflowFeedback error={error} notice={notice} busy={busy}
+      recovery={pending.current.retained() !== null}
+      canRecover={!!pending.current.retained() && canAct(pending.current.retained()!.action)}
+      retry={() => void perform()} refresh={() => void refresh()} />
+    {supplier ? <OrderInvoicePanel api={api} resource={invoiceResource} orderId={orderId} orderVersion={data.version} onConfirmed={refresh} onDownload={download} canIssue={has("order.confirm", "document.issue")} busy={busy} /> : null}
+    {data.invoiceDocumentId ? <DmButton onClick={() => void download(data.invoiceDocumentId!)}>Скачать счёт на оплату</DmButton> : buyer ? <p>Поставщик ещё не выставил счёт. Он появится здесь после подтверждения.</p> : null}
+    {transferForm}
+    <TransferReviewPanel data={data} busy={busy} supplier={supplier} party={buyer || supplier} canAct={canAct} perform={perform} download={download} />
+    {data.claims.length ? <PaymentSummaryPanel data={data} compact showConfigurationWarning={false} /> : null}
+    {paidPartsPanel}
+    {deliveryPlan}
+    {platformaPanel}
+    {invoiceNeedsReview ? <DmFeedback tone="warning" title="Сверка перевода" description="Если перевод уже отправлен, сообщите о нём. Дождитесь сверки перед любыми дальнейшими платежами." /> : reserveOverdue ? <DmFeedback tone="warning" title="Нужна проверка условий" description="Срок резерва истёк. Заказ сохранён, но перед оплатой нужно актуализировать наличие и условия." /> : null}
+    {supplier && invoiceNeedsReview ? <LateTransferActions data={data} busy={busy} canAct={canAct} perform={perform} /> : null}
+  </div>;
   const tabs: { value: OrderDetailTab; label: string }[] = [
     { value: "payment", label: "Оплата" },
     { value: "shipments", label: "Отгрузки" },
@@ -540,7 +622,7 @@ function OrderWorkflowSession({
               ? "Срок резерва истёк"
               : "Срок резерва истёк, освобождение ожидается"
           }
-          description="Оплата не была заявлена до окончания срока. Не переводите деньги по прежнему счёту. Для новой покупки заново проверьте цену и наличие в каталоге."
+          description="Заказ сохранён. Перед продолжением нужно проверить наличие и условия. Не переводите деньги по прежнему счёту до актуализации заказа."
         />
       ) : null}
       {data.reservationState?.status === "ACTIVE" &&
@@ -608,38 +690,16 @@ function OrderWorkflowSession({
               />
               </details>
             ) : null}
-            {!mayInvoice && !mayReport && !data.claims.length ? (
+            {!mayInvoice && !mayReport && !data.claims.length && !(buyer && ["CONFIRMED", "AWAITING_PAYMENT"].includes(data.status)) ? (
               <p className="dm-order-muted">
                 {overview.terminal
                   ? "Заказ закрыт. Оплата не требуется."
                   : "Доступные действия появятся после согласования состава и выставления счёта."}
               </p>
             ) : null}
-            {mayInvoice || mayReport ? (
-              <details className="dm-order-disclosure" open={!mayInvoice && unpaid && !data.claims.length}>
-              <DmDisclosureSummary>{mayInvoice ? "Загрузить готовый счёт" : data.claims.length ? "Сообщить ещё об одном переводе" : "Сообщить о переводе"}</DmDisclosureSummary>
-              <OrderTransferUpload
-                mayInvoice={mayInvoice}
-                fileInputId={fileInputId}
-                busy={busy}
-                setFile={setFile}
-                uploaded={uploaded}
-                uploadNumber={uploadNumber}
-                mayReport={mayReport}
-                data={data}
-                transferAmount={transferAmount}
-                setTransferAmount={setTransferAmount}
-                paidAt={paidAt}
-                setPaidAt={setPaidAt}
-                comment={comment}
-                setComment={setComment}
-                file={file}
-                has={has}
-                canAct={canAct}
-                sendFile={sendFile}
-              />
-              </details>
-            ) : null}
+            {buyer && !data.claims.length && (data.paymentChannel === "CARD" || ["CONFIRMED", "AWAITING_PAYMENT"].includes(data.status)) && api.orderPaymentOptions && api.startOrderCardPayment ? (
+              activeTab === "payment" ? <OrderPaymentChoice api={api as Api & OrderPaymentApi} orderId={orderId} version={data.version} locale={locale} onStarted={refresh}>{transferForm}</OrderPaymentChoice> : null
+            ) : transferForm}
             <TransferReviewPanel
               data={data}
               busy={busy}
@@ -649,6 +709,9 @@ function OrderWorkflowSession({
               perform={perform}
               download={download}
             />
+            {supplier && invoiceNeedsReview ? <LateTransferActions data={data} busy={busy} canAct={canAct} perform={perform} /> : null}
+            {paidPartsPanel}
+            {platformaPanel}
             <div className="dm-order-card dm-order-payment-summary">
               <div className="dm-order-card-heading">
                 <h2>Оплата</h2>
@@ -722,6 +785,8 @@ function OrderWorkflowSession({
             </Section>
           ) : null}
           <div {...panel("shipments")}>
+            {deliveryPlan}
+            {platformaPanel}
             {renderFulfillment?.(data, refresh)}
             {(buyer || supplier) &&
             api.getOrderDiscrepancies &&
@@ -734,15 +799,21 @@ function OrderWorkflowSession({
                 orderVersion={data.version}
                 events={data.events}
                 onChanged={refresh}
+                onDownloadOriginal={has("document.view") ? onDownload : undefined}
               />
             ) : null}
             {buyer ? (
               <OrderShipmentReceipts
                 shipments={data.order.shipments ?? []}
+                platformaDelivery={data.platformaDelivery}
                 busy={busy || !canAct("RECEIVE_SHIPMENT")}
                 onReceive={(shipmentId, items) =>
                   perform({ action: "RECEIVE_SHIPMENT", shipmentId, items })
                 }
+                renderWaybill={data.testWaybillSigning && has("document.view") && api.getShipmentWaybills && api.executeTestShipmentWaybill
+                  ? shipment => shipment.resupplyDiscrepancyId ? null : <OrderWaybillTestSigning api={api as OrderWaybillTestApi}
+                    orderId={orderId} shipmentId={shipment.id} shipmentVersion={shipment.version} onDownload={onDownload} />
+                  : undefined}
               />
             ) : null}
           </div>

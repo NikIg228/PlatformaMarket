@@ -4,24 +4,23 @@ import { LoadingState } from "./loading-state";
 import { ErrorState } from "./primitives";
 import { DmButton } from "./controls";
 
-export function sessionLoginUrl(loginUrl: string, returnTo: string, locale: string, personal = false) {
+export function sessionLoginUrl(loginUrl: string, returnTo: string, locale: string) {
   const url = new URL(loginUrl, window.location.origin);
   url.searchParams.set("signedOut", "1");
   if (returnTo.startsWith("/") && !returnTo.startsWith("//") && !returnTo.includes("\\")) url.searchParams.set("returnTo", returnTo);
   if (locale === "kk") url.searchParams.set("lang", "kk");
-  if (personal) url.searchParams.set("personal", "1");
   return url.href;
 }
 
 /** Render only at a protected boundary; public catalogue sessions never navigate. */
-export function SessionRequired({ error, termination, retry, loginUrl = "/login", locale = "ru", personal = false, returnTo }: {
+export function SessionRequired({ error, termination, retry, loginUrl = "/login", locale = "ru", returnTo }: {
   error: string | null; termination?: "expired" | "access-denied" | "identity-changed";
-  retry: () => void; loginUrl?: string; locale?: string; personal?: boolean; returnTo?: string;
+  retry: () => void; loginUrl?: string; locale?: string; returnTo?: string;
 }) {
   const redirecting = termination === "expired" || termination === "identity-changed" || (!termination && !error);
   useEffect(() => {
-    if (redirecting) window.location.replace(sessionLoginUrl(loginUrl, returnTo ?? window.location.pathname + window.location.search, locale, personal));
-  }, [redirecting, loginUrl, locale, personal, returnTo]);
+    if (redirecting) window.location.replace(sessionLoginUrl(loginUrl, returnTo ?? window.location.pathname + window.location.search, locale));
+  }, [redirecting, loginUrl, locale, returnTo]);
   const kk = locale === "kk";
   if (redirecting) return <LoadingState label={kk ? "Кіру бетіне өтудеміз…" : "Переходим ко входу…"} />;
   const denied = termination === "access-denied";

@@ -7,6 +7,7 @@ import { environment } from "../../platform/config/environment";
 import { OnboardingService } from "./onboarding.service";
 import { PermissionsGuard } from "../access-control/permissions.guard";
 import { RequirePermissions } from "../access-control/require-permissions.decorator";
+import { ApiCoreBody, ApiCoreErrors, ApiCoreResponse } from "../../platform/openapi/core-openapi";
 
 @ApiTags("onboarding")
 @Controller("onboarding")
@@ -14,6 +15,7 @@ export class OnboardingController {
   constructor(private readonly onboarding: OnboardingService) {}
 
   @Post("registrations")
+  @ApiCoreBody("CreateRegistrationIntentRequest") @ApiCoreResponse("RegistrationIntentResponse", 201) @ApiCoreErrors()
   @Throttle({ ip: { limit: 8, ttl: 60_000 }, user: { limit: 8, ttl: 60_000 }, tenant: { limit: 8, ttl: 60_000 } })
   create(@Body() body: unknown, @Req() request: Request) {
     const parsed = createRegistrationIntentSchema.safeParse(body);

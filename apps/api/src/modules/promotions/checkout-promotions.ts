@@ -5,14 +5,21 @@ import { environment } from "../../platform/config/environment";
 import { promotionGiftQuantity, promotionUnitPrice } from "./offer-promotion-rules";
 
 type QuoteInput = { offerId: string; supplierOrganizationId: string; buyerOrganizationId: string | null; source: string; unitPriceMinor: string;
-  currency: string; quantity: number; balanceId: string | null; lotId: string | null };
+  currency: string; quantity: number; balanceId: string | null; lotId: string | null;
+  redemption?: { orderId: string; checkoutId: string; itemId: string } };
 export async function quoteOfferPromotion(db: Prisma.TransactionClient, input: QuoteInput) {
   if (environment().DEPLOYMENT_PROFILE !== "go_live" || input.source !== "BASE") return null;
   const now = new Date();
   const matches = await db.promotion.findMany({ where: { offerId: input.offerId, status: "ACTIVE", moderationStatus: "APPROVED", startsAt: { lte: now }, endsAt: { gt: now } }, take: 2 });
   if (matches.length > 1) throw new ConflictException("У предложения пересекаются акции. Обратитесь к поставщику");
   const p = matches[0];
-  if (!p || p.approvedRevision !== p.termsRevision || !p.quantityLimit || p.claimedQuantity.plus(input.quantity).gt(p.quantityLimit) || (p.minimumQuantity && p.minimumQuantity.gt(input.quantity))) return null;
+  if (!p) return null;
+  const receipt = input.redemption && input.buyerOrganizationId ? await db.promotionRedemption.findFirst({ where: { promotionId: p.id,
+    supplierOrderId: input.redemption.orderId, checkoutId: input.redemption.checkoutId, buyerOrganizationId: input.buyerOrganizationId,
+    idempotencyKey: `checkout:${input.redemption.checkoutId}:${input.redemption.itemId}` } }) : null;
+  const metadata = receipt?.metadata as { quantity?: string; revision?: number; released?: boolean } | null;
+  const alreadyClaimed = metadata?.released === false && metadata.revision === p.termsRevision && metadata.quantity ? new Prisma.Decimal(metadata.quantity) : new Prisma.Decimal(0);
+  if (p.approvedRevision !== p.termsRevision || !p.quantityLimit || p.claimedQuantity.minus(alreadyClaimed).plus(input.quantity).gt(p.quantityLimit) || (p.minimumQuantity && p.minimumQuantity.gt(input.quantity))) return null;
   if (!p.baseAmountMinor?.eq(input.unitPriceMinor) || p.currency !== input.currency) throw new ConflictException("Обычная цена изменилась после проверки акции");
   const unit = promotionUnitPrice(p);
   const giftQuantity = p.kind === "BUY_X_GET_Y" ? promotionGiftQuantity(String(input.quantity), p.buyQuantity!.toString(), p.giftQuantity!.toString()) : "0";

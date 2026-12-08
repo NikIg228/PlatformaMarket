@@ -13,6 +13,12 @@ function service(prisma: unknown, registry = new NotificationAdapterRegistry(new
 }
 
 describe("notification projection and delivery", () => {
+  it("defers all new-order channels to the snapshotted processing start", async () => {
+    const createMany = vi.fn().mockResolvedValue({ count: 1 });
+    const prisma = { organization: { findUnique: vi.fn().mockResolvedValue({ id: "org" }) }, notificationPreference: { findMany: vi.fn().mockResolvedValue([]) }, notification: { createMany } };
+    await service(prisma).projectOutboxEvent({ id: "event", aggregateType: "SupplierOrder", aggregateId: "order", eventType: "SupplierOrderCreated", payload: { organizationId: "org", notificationAt: "2026-11-24T06:00:00Z" } });
+    expect(createMany).toHaveBeenCalledWith({ skipDuplicates: true, data: expect.objectContaining({ scheduledAt: new Date("2026-11-24T06:00:00Z"), channel: "IN_APP" }) });
+  });
   it("rejects a tenant manager from processing the global delivery queue", async () => {
     const findMany = vi.fn();
     const prisma = { organizationCapability: { findUnique: vi.fn().mockResolvedValue(null) }, notification: { findMany } };

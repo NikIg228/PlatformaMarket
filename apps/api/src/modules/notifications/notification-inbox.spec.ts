@@ -25,7 +25,9 @@ describe("business notification inbox", () => {
     expect(where.AND[1].OR).toContainEqual({ eventType: "OrderWorkflowChanged", payload: { path: ["action"], equals: "CANCEL" } });
     expect(db.notification.count.mock.calls[0][0].where).toMatchObject({ recipientOrganizationId: "org", readAt: null });
     expect(db.supplierOrder.findMany.mock.calls[0][0].where.OR).toEqual([{ supplierOrganizationId: "org" }, { buyerOrganizationId: "org" }]);
-    expect(data.items[0]).toMatchObject({ context: "SO-1 · Клиника", readScope: "organization", title: "Срок резерва заказа истёк" });
+    expect(where.scheduledAt.lte).toBeInstanceOf(Date);
+    expect(where.eventType.in).toContain("OrderProposalReservationExpired");
+    expect(data.items[0]).toMatchObject({ context: "SO-1 · Клиника", readScope: "organization", title: "Требуется актуализация заказа" });
   });
   it("removes target when an order no longer belongs to participant", async () => {
     const { db, reader } = fixture(); db.supplierOrder.findMany.mockResolvedValue([]);
@@ -42,6 +44,7 @@ describe("business notification inbox", () => {
   it("does not equate a reported transfer or sent refund with received money", () => {
     expect(inboxPresentation({ ...base, eventType: "OrderWorkflowChanged", payload: { action: "REPORT_TRANSFER" } }).description).toContain("требует проверки");
     expect(inboxPresentation({ ...base, eventType: "OrderWorkflowChanged", payload: { action: "SEND_MANUAL_REFUND" } }).description).toContain("требует подтверждения");
+    expect(inboxPresentation({ ...base, eventType: "OrderWorkflowChanged", payload: { action: "CONFIRM_TRANSFER" } }).description).toContain("подтверждённую поставщиком сумму");
   });
   it("links shipment to the order, not a made-up shipment route", () => {
     expect(inboxPresentation({ ...base, aggregateType: "Shipment", eventType: "ShipmentStatusChanged", payload: { supplierOrderId: id } }).target).toMatchObject({ type: "order", id });

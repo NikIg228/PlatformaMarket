@@ -9,15 +9,24 @@ import path from 'node:path';
 import { PrismaClient } from '@prisma/client';
 import { auditEnvironment, root } from './registration-resume-fixture.mjs';
 
-export async function startLocalAuthFixture({ web = false, operator = true, webApps = ['landing', 'admin'], publicCatalog = false, apiPort, deploymentProfile = 'pilot' } = {}) {
+export async function startLocalAuthFixture({ web = false, operator = true, webApps = ['landing', 'admin'], publicCatalog = false, apiPort, deploymentProfile = 'pilot', cdekSandboxCredentials, yandexDeliveryToken } = {}) {
   const webPorts = { landing: 3103, admin: 3100, buyer: 3101, supplier: 3102 };
   assert.ok(webApps.every(name => Object.hasOwn(webPorts, name)) && new Set(webApps).size === webApps.length, 'Known distinct owned applications only');
   const env = auditEnvironment();
   assert.ok(['pilot', 'go_live'].includes(deploymentProfile), 'Known deployment profile only');
   env.DEPLOYMENT_PROFILE = deploymentProfile;
+  if (yandexDeliveryToken) {
+    assert.ok(typeof yandexDeliveryToken === 'string' && !/\s/.test(yandexDeliveryToken), 'Explicit Yandex calculation token required');
+    env.YANDEX_DELIVERY_ESTIMATES_ENABLED = 'true';
+    env.YANDEX_DELIVERY_TOKEN = yandexDeliveryToken;
+  }
   const db = new PrismaClient({ datasourceUrl: env.DATABASE_URL });
   const [identity] = await db.$queryRaw`SELECT current_database() AS database`;
   assert.equal(identity.database, 'dentmarket_audit_20260914');
+  if (cdekSandboxCredentials) {
+    assert.ok(cdekSandboxCredentials.CDEK_SANDBOX_CLIENT_ID && cdekSandboxCredentials.CDEK_SANDBOX_CLIENT_SECRET, 'Explicit sandbox credentials required');
+    Object.assign(env, { CDEK_SANDBOX_ENABLED: 'true', CDEK_SANDBOX_CLIENT_ID: cdekSandboxCredentials.CDEK_SANDBOX_CLIENT_ID, CDEK_SANDBOX_CLIENT_SECRET: cdekSandboxCredentials.CDEK_SANDBOX_CLIENT_SECRET });
+  }
   if (publicCatalog) {
     // Match the existing pilot verification setup, without changing DB rights/data.
     const buyer = await db.organization.findUniqueOrThrow({ where: { bin: '970000000001' }, include: { capabilities: true } });
@@ -54,7 +63,7 @@ export async function startLocalAuthFixture({ web = false, operator = true, webA
   async function ready(url, child) {
     let status = 'unreachable';
     while (Date.now() < startupDeadline) {
-      if (child.exitCode !== null) throw Error(`Owned runtime exited: ${child.exitCode}`);
+      if (child.exitCode !== null) { status = `exited:${child.exitCode}`; break; }
       try { const response = await fetch(url, { signal: AbortSignal.timeout(1500) }); status = String(response.status); if (response.ok) { startupOutput = ''; return; } } catch {}
       await delay(300);
     }

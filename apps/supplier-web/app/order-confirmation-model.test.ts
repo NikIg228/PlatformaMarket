@@ -8,6 +8,12 @@ const item={id:"00000000-0000-4000-8000-000000000001",quantity:"3",unitPriceMino
 const order:ConfirmableOrder={id:"order",orderNumber:"TEST",version:1,status:"AWAITING_CONFIRMATION",subtotalAmountMinor:"27021597764222979",currency:"KZT",items:[item]};
 
 describe("confirmation preview and draft identity",()=>{
+ it("caps purchases at100 and preserves a calculated200-unit gift",()=>{
+  expect(confirmationQuantity("101","200")).toBeNull();
+  expect(confirmationQuantity("100","200")).toBe(100);
+  expect(confirmationQuantity("200","200",item.id)).toBe(200);
+  expect(confirmationQuantity("201","200",item.id)).toBeNull();
+ });
  it("proves large exact minor input is permitted by the existing contract",()=>{
   expect(createDataOverrideSchema.safeParse({target:"PRICE",offerId:item.id,mode:"PERMANENT",value:{amountMinor:item.unitPriceMinor},reason:"Test precision"}).success).toBe(true);
   expect(confirmSupplierOrderSchema.safeParse({decisions:[{itemId:item.id,acceptedQuantity:3}]}).success).toBe(true);

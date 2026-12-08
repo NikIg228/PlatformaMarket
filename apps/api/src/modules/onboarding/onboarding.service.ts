@@ -8,6 +8,8 @@ import type { CreateRegistrationIntentInput } from "@marketplace/schemas";
 import { Prisma, type OrganizationCapabilityType } from "@prisma/client";
 import { createHash, randomBytes } from "node:crypto";
 import { PrismaService } from "../../platform/prisma/prisma.service";
+import { SecurityCryptoService } from "../../platform/security/security-crypto.service";
+import { activeAgent, attributeNewSupplier, requireSupplierInvitation } from "./supplier-agent-attribution";
 
 const hashToken = (value: string) =>
   createHash("sha256").update(value).digest("hex");
@@ -104,13 +106,14 @@ type VerifiedRegistrationUser = {
 
 @Injectable()
 export class OnboardingService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly crypto: SecurityCryptoService) {}
 
   async createIntent(
     input: CreateRegistrationIntentInput,
     evidence: { ipAddress?: string | null; userAgent?: string | null } = {},
   ) {
     const now = new Date();
+    const invitation = requireSupplierInvitation(input.capability, input.agentCode, input.agentCodeSource);
     const replay = await this.prisma.registrationIntent.findUnique({
       where: { idempotencyKey: input.idempotencyKey },
     });
@@ -118,7 +121,9 @@ export class OnboardingService {
       if (
         replay.email !== input.email ||
         replay.bin !== input.bin ||
-        replay.capability !== input.capability
+        replay.capability !== input.capability ||
+        (replay.agentCode ?? null) !== invitation.agentCode ||
+        (replay.agentCodeSource ?? null) !== invitation.agentCodeSource
       )
         throw new ConflictException(
           "Idempotency key already belongs to another registration.",
@@ -145,11 +150,15 @@ export class OnboardingService {
     }
     const existingOrganization = await this.prisma.organization.findUnique({
       where: { bin: input.bin },
+      select: { id: true },
     });
     if (existingOrganization)
       throw new ConflictException(
-        "Организация с этим БИН уже зарегистрирована. Войдите или запросите приглашение у владельца.",
+        "Организация с этим БИН или ИИН уже зарегистрирована. Войдите или запросите приглашение у владельца.",
       );
+    if (invitation.agentCode && !await this.prisma.supplierAgentProfile.findFirst({
+      where: { code: invitation.agentCode, ...activeAgent }, select: { userId: true },
+    })) throw new BadRequestException("Код агента недоступен. Исправьте или удалите код.");
     const active = await this.prisma.registrationIntent.findFirst({
       where: {
         OR: [{ email: input.email }, { bin: input.bin }],
@@ -165,6 +174,7 @@ export class OnboardingService {
     try {
       const registration = await this.prisma.registrationIntent.create({
         data: {
+          ...invitation,
           email: input.email,
           ownerDisplayName: input.ownerDisplayName,
           legalName: input.legalName,
@@ -263,20 +273,22 @@ export class OnboardingService {
         });
         if (!claimed.count)
           throw new ConflictException("Заявка уже обрабатывается.");
-        const organization = await tx.organization.create({
+        const [organization] = await tx.organization.createManyAndReturn({
+          skipDuplicates: true,
           data: {
             legalName: registration.legalName,
             commerceDataset: "BUSINESS",
             displayName: registration.organizationDisplayName,
             bin: registration.bin,
-            capabilities: {
-              create: {
-                capability:
-                  registration.capability as OrganizationCapabilityType,
-              },
-            },
           },
+          select: { id: true, displayName: true },
         });
+        if (!organization)
+          throw new ConflictException("Организация с этим БИН или ИИН уже зарегистрирована.");
+        await tx.organizationCapability.create({ data: {
+          organizationId: organization.id,
+          capability: registration.capability as OrganizationCapabilityType,
+        } });
         if (registration.capability === "SUPPLIER")
           await tx.supplierProfile.create({
             data: {
@@ -284,6 +296,8 @@ export class OnboardingService {
               regulatoryDetails: { onboarding: "documents_required" },
             },
           });
+        if (registration.capability === "SUPPLIER")
+          await attributeNewSupplier(tx, registration, organization.id, user.id, now, this.crypto);
         const role = await tx.role.create({
           data: {
             organizationId: organization.id,

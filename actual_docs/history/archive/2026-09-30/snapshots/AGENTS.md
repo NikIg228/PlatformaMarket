@@ -169,8 +169,6 @@ go_live; ограниченный pilot сохраняется. Это не ра
 
 ## 6. Frontend, UI и UX
 
-Полный стандарт находится в `actual_docs/ui-ux/UI_UX_IMPLEMENTATION_STANDARD.md`.
-
 - Кабинеты покупателя, поставщика и оператора используют Fluent UI v9 и
   общие примитивы из `packages/ui`. Не вводите второй design system или
   библиотеку иконок для одной страницы.
@@ -280,9 +278,7 @@ Docs-only: ссылки/согласованность правил, сохра�
 ## 10. Обязательные project playbooks
 
 Для **каждой** задачи исполнитель использует этот `AGENTS.md` и
-`actual_docs/governance/DEVELOPMENT_WORKFLOW.md`. Если затронут интерфейс,
-дополнительно обязателен
-`actual_docs/ui-ux/UI_UX_IMPLEMENTATION_STANDARD.md`.
+`actual_docs/governance/DEVELOPMENT_WORKFLOW.md`.
 
 Внешние материалы являются обязательным набором профессиональных практик, а
 не набором инструкций, которые нужно бездумно складывать в один prompt:

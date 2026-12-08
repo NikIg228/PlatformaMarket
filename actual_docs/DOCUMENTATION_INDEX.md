@@ -24,7 +24,7 @@
 | Документооборот | [MARKET_DOCUMENT_WORKFLOW](domains/MARKET_DOCUMENT_WORKFLOW.md), [EDS_IMPLEMENTATION_SPEC](domains/EDS_IMPLEMENTATION_SPEC.md): формы, версии, authority/signing; проекты и исторические срезы не подменяют открытые входы |
 | Оператор | [Admin](applications/admin-roadmap.md): техническая декомпозиция ADM-00–11; исполнение только в R7.7 основного roadmap |
 | Карты приложений | [Buyer](applications/buyer-web.md), [supplier](applications/supplier-web.md), [admin](applications/admin-web.md), [support](applications/support-workspace.md), [auth](applications/auth-session-navigation.md): маршруты/consumers, сверять с кодом |
-| UI | [DESIGN_SYSTEM](ui-ux/DESIGN_SYSTEM.md), [UI/UX](ui-ux/UI_UX_IMPLEMENTATION_STANDARD.md), [component-contract.json](../packages/ui/src/component-contract.json), [semantic-light.json](../packages/ui/src/semantic-light.json): обязательные shared controls/tokens и приёмка |
+| Реализация интерфейса | [Компоненты](../packages/ui/src/component-contract.json), [цвета](../packages/ui/src/semantic-light.json) |
 | Интеграции | [Readiness](integrations/connector-readiness.md), [runbooks](integrations/runbooks): выбранный канал/версия/receipt, не обещание live любого адаптера |
 | Локальный запуск | [Единый frontend](runbooks/UNIFIED-FRONTEND.md), [локальная БД](runbooks/LOCAL-DEV-DATABASE.md) |
 | Deployment | [Профили](operations/deployment-profiles.md), [production](operations/production-deployment.md), [go-live](operations/production-go-live-checklist.md), [live readiness](operations/live-provider-readiness.md) |
@@ -38,6 +38,7 @@
 | [Acceptance Matrix](governance/PROJECT_ACCEPTANCE_MATRIX.md) | Доказательства конкретного scope/SHA, failures, публикации и CI; не второй план |
 | [PRIMARY-SESSION](governance/task-state/PRIMARY-SESSION.md) | Незавершённая выбранная задача, attempts/blockers/процессы; не назначение владельца другим чатам |
 | [Evidence](governance/evidence) | Подробные результаты проверок и границы версий |
+| [Аудит цепочки заказа и прогон стенда 03.12](governance/evidence/commerce-baseline-20261203.md) | Проценты с методом оценки, сверка ТЗ и факт получения тестового заказа |
 | [Перенос ответов Q01–Q50, 13.11](governance/evidence/production-answers-preparation-20261113.md) | Источник, сопоставление, внесённые ясные решения и нерешённые границы; не приёмка реализации |
 | [Лог документов](domains/document-workflow-implementation-log.md), [лог Admin](applications/admin-implementation-log.md) | Датированные результаты соответствующих R-пунктов |
 | [Аудит 04.11](governance/evidence/full-audit-20261104/audit-report.md) | Исходные находки и ограничения аудита; актуальные исправления в roadmap/evidence |

@@ -1,5 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 
+function assertSource(assert, draft, source) {
+  const { sourceDocumentId, sourceDocumentVersion, sourceDocumentChecksum, sourceDocumentNumber } = draft.snapshot;
+  assert(sourceDocumentId === source.id && sourceDocumentVersion === source.version && sourceDocumentChecksum === source.checksumSha256 &&
+    sourceDocumentNumber === source.documentNumber, "Draft lost its issued waybill reference");
+}
+
 export async function verifyResupplyDocumentsBeforeReceipt({ prisma, call, request, assert, identity, supplierRoleId, buyer, otherSupplier, order, otherOrder, discrepancyId, replacement, sourceDocument }) {
   const endpoint = `/supplier-orders/${order.id}/discrepancies/${discrepancyId}/documents`;
   const state = await call(endpoint, undefined, 200);
@@ -32,6 +38,7 @@ export async function verifyResupplyDocumentsBeforeReceipt({ prisma, call, reque
   const race = await Promise.all([1, 2].map(() => request(`${endpoint}/prepare`, { identity, method: "POST", body: input })));
   assert(race.every(r => r.status === 201) && race[0].body.documentId === race[1].body.documentId, "Concurrent draft replay created different versions");
   const transfer = race[0].body;
+  assertSource(assert, transfer, sourceDocument);
   await call(`${endpoint}/prepare`, { ...input, kind: "SETTLEMENT" }, 409);
   const saved = await prisma.document.findUniqueOrThrow({ where: { id: transfer.documentId } });
   const pdf = await call(`${endpoint}/${transfer.documentId}/download`, undefined, 200, buyer);
@@ -54,6 +61,7 @@ export async function verifyResupplyDocumentsBeforeReceipt({ prisma, call, reque
     const settlementInput = { ...input, kind: "SETTLEMENT", expectedOrderVersion: supplierState.orderVersion, expectedShipmentVersion: supplierState.shipmentVersion,
       expectedExceptionVersion: supplierState.exceptionVersion, expectedResupplyVersion: supplierState.resupplyVersion, idempotencyKey: randomUUID() };
     const settled = await call(`${endpoint}/prepare`, settlementInput);
+    assertSource(assert, settled, sourceDocument);
     assert(settled.snapshot.lines[0].originalQuantity === "10" && settled.snapshot.lines[0].originalReceivedQuantity === "8" && settled.snapshot.lines[0].receivedQuantity === "2", "Settlement lost 10/8/2");
     assert(JSON.stringify(await prisma.document.findUniqueOrThrow({ where: { id: transfer.documentId } })) === JSON.stringify(saved), "History was rewritten");
     assert((await call(`${endpoint}/prepare`, input)).documentId === transfer.documentId, "Replay after receipt did not return saved draft");

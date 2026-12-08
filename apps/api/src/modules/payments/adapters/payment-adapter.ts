@@ -15,6 +15,8 @@ export type PaymentSessionRequest = {
   amountMinor: string;
   currency: string;
   allocationCount: number;
+  payerType?: string;
+  buyerOrganizationId?: string;
   returnUrl?: string | null;
   idempotencyKey: string;
 };

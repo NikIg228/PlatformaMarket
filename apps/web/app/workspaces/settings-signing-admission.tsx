@@ -12,6 +12,13 @@ export function SettingsSigningAdmission({ onDirtyChange }: { onDirtyChange: (di
   const state = useSigningAdmission(), { role } = useWorkspace(), has = usePermissions();
   const fileId = useId(), form = useRef<HTMLFormElement>(null);
   const dirty = Boolean(state.file || state.description || state.busy);
+  useEffect(() => {
+    if (dirty || state.uncertain || state.data?.admission?.status !== "PENDING_REVIEW") return;
+    const refresh = () => { if (document.visibilityState === "visible") void state.refresh(); };
+    window.addEventListener("focus", refresh);
+    const timer = window.setInterval(refresh, 30000);
+    return () => { window.removeEventListener("focus", refresh); window.clearInterval(timer); };
+  }, [dirty, state.uncertain, state.data?.admission?.status, state.refresh]);
   useUnsavedChanges(dirty);
   useEffect(() => { onDirtyChange(dirty); return () => onDirtyChange(false); }, [dirty, onDirtyChange]);
   useEffect(() => { if (Object.keys(state.validation).length) form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus(); }, [state.validation]);
@@ -23,7 +30,7 @@ export function SettingsSigningAdmission({ onDirtyChange }: { onDirtyChange: (di
   return <DmSurface variant="card" className={`${styles.card} ${layout.page} ${layout.stack}`} role="region" aria-label="Допуск подписанта">
     <DmHeading title="Допуск подписанта" level={2} />
     <p>Руководитель организации или ИП подаёт основание своих полномочий. Оператор проверяет документы и связь с организацией.</p>
-    {state.loading ? <LoadingState label="Загружаем состояние допуска" /> : null}
+    {state.loading ? <LoadingState presentation={data ? "inline" : "block"} label={data ? "Обновляем состояние допуска…" : "Загружаем состояние допуска…"} /> : null}
     {state.error ? <ErrorState presentation="inline" title="Не удалось завершить действие" description={state.error} action={<DmButton disabled={state.busy || state.loading} onClick={() => void state.refresh()}>Проверить состояние заявки</DmButton>} /> : null}
     {data ? <>
       <dl className={layout.summary}><dt>Организация</dt><dd>{data.requisites.source.legalName}</dd><dt>Подписант</dt><dd>{ip ? "Индивидуальный предприниматель лично" : "Руководитель юридического лица"}</dd>
@@ -47,7 +54,7 @@ export function SettingsSigningAdmission({ onDirtyChange }: { onDirtyChange: (di
         <div className={layout.actions}><DmButton type="submit" appearance="primary" disabled={state.busy || state.loading || !has("document.upload")}>{state.uncertain ? "Повторить отправку заявки" : "Отправить на проверку"}</DmButton></div>
       </form> : null}
       {state.busy ? <LoadingState label="Сохраняем документ и заявку" /> : null}
-      <div className={layout.actions}><DmButton disabled={state.busy || state.loading} onClick={() => void state.refresh()}>Обновить статус</DmButton><Link href={`/${role}/support`} {...dmLinkButtonProps()}>Обратиться в поддержку</Link></div>
+      <div className={layout.actions}><Link href={`/${role}/support`} {...dmLinkButtonProps()}>Обратиться в поддержку</Link></div>
     </> : null}
   </DmSurface>;
 }

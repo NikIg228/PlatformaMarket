@@ -1,3 +1,4 @@
+import { parseFulfillmentQuantity, orderLineQuantityLimit } from "@marketplace/schemas";
 export type OrderConfirmationDecision = { itemId: string; acceptedQuantity: number; reason?: string; reasonCode?: "PRICE" | "STOCK" | "OTHER" };
 export type ConfirmableOrder = {
   id: string;
@@ -7,8 +8,9 @@ export type ConfirmableOrder = {
   subtotalAmountMinor: string;
   currency: string;
   items: Array<{
-    id: string; quantity: string; unitPriceMinor: string;
-    offer: { productVariant: { product: { canonicalName: string } } };
+    id: string; quantity: string; unitPriceMinor: string; giftForItemId?: string | null;
+    offerId?: string; warehouseId?: string; warehouse?: { name: string };
+    offer: { supplierSku?: string | null; productVariant: { sku?: string | null; product: { canonicalName: string } } };
   }>;
 };
 export type ConfirmationDraft = Record<string, { acceptedQuantity: string; reason: string; reasonCode?: "PRICE" | "STOCK" | "OTHER" }>;
@@ -22,10 +24,10 @@ export function confirmationSnapshot(order: ConfirmableOrder) {
     order.items.map(item => [item.id, item.quantity, item.unitPriceMinor])]);
 }
 
-export function confirmationQuantity(value: string | undefined, requested: string) {
-  if (value == null || !/^\+?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim())) return null;
-  const quantity = Number(value);
-  return Number.isFinite(quantity) && quantity >= 0 && quantity <= Math.min(1_000_000, Number(requested)) ? quantity : null;
+export function confirmationQuantity(value: string | undefined, requested: string, giftForItemId?: string | null) {
+  if (value == null) return null;
+  const quantity = parseFulfillmentQuantity(value, orderLineQuantityLimit(requested, giftForItemId));
+  return quantity !== null && quantity <= Number(requested) ? quantity : null;
 }
 
 // Match the existing API's positive per-line ROUND_HALF_UP. Money never enters Number.
@@ -41,7 +43,7 @@ export function confirmationLineMinor(price: string, quantity: number): bigint {
 export function confirmationPreview(order: ConfirmableOrder, draft: ConfirmationDraft) {
   let total = BigInt("0"), anyAccepted = false, partial = false;
   for (const item of order.items) {
-    const quantity = confirmationQuantity(draft[item.id]?.acceptedQuantity, item.quantity);
+    const quantity = confirmationQuantity(draft[item.id]?.acceptedQuantity, item.quantity, item.giftForItemId);
     if (quantity === null || !/^\d+$/.test(item.unitPriceMinor)) return null;
     total += confirmationLineMinor(item.unitPriceMinor, quantity);
     anyAccepted ||= quantity > 0;

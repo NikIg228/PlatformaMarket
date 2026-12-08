@@ -1,27 +1,27 @@
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
-import { calculateVatLine } from "@marketplace/schemas";
+import { calculateVatLine, orderQuantitySchema } from "@marketplace/schemas";
 import { resolvePriceRules } from "../pricing/price-resolver";
 import { quoteOfferPromotion } from "../promotions/checkout-promotions";
 import { assertVatCurrent, storedVat } from "../vat/vat-rules";
 import { calculateLineTotal, quantityMatchesOffer, type CartLineSnapshot } from "./commerce-rules";
 import type { MarketplaceAgreementsService } from "../agreements/marketplace-agreements.service";
 
-// Null buyer means personal/public conditions. Never substitute an active membership.
+// Cart pricing requires the clinic identity, independently of the eventual payer.
 export async function resolveCartOffer(db: Prisma.TransactionClient, agreements: Pick<MarketplaceAgreementsService, "assertActive">,
-  buyerOrganizationId: string | null, offerId: string, quantity: number, expectedCurrency?: string) {
+  buyerOrganizationId: string, offerId: string, quantity: number, expectedCurrency?: string,
+  redemption?: { orderId: string; checkoutId: string; itemId: string }) {
+    if (!buyerOrganizationId) throw new ForbiddenException("Для покупки требуется клиника");
+    if (!orderQuantitySchema.safeParse(quantity).success)
+      throw new BadRequestException("Количество должно быть больше 0 и не более 100, до 6 знаков после запятой");
     const at = new Date();
     const offer = await db.supplierOffer.findFirst({
       where: {
         id: offerId,
         status: "ACTIVE",
-        ...(buyerOrganizationId ? {} : {
-          productVariant: { status: "ACTIVE", product: { status: "ACTIVE" } },
-          supplier: { organization: { status: "ACTIVE", capabilities: { some: { capability: "SUPPLIER" } } } },
-        }),
         publication: {
           is: {
-            status: buyerOrganizationId ? { in: ["PUBLISHED", "RESTRICTED"] } : "PUBLISHED",
+            status: { in: ["PUBLISHED", "RESTRICTED"] },
             marketplaceVisible: true,
           },
         },
@@ -61,7 +61,7 @@ export async function resolveCartOffer(db: Prisma.TransactionClient, agreements:
         },
         contractPrices: {
           where: {
-            ...(buyerOrganizationId ? { buyerOrganizationId } : { id: { in: [] } }),
+            buyerOrganizationId,
             status: "ACTIVE",
             minimumQuantity: { lte: quantity },
             validFrom: { lte: at },
@@ -69,9 +69,7 @@ export async function resolveCartOffer(db: Prisma.TransactionClient, agreements:
           },
         },
         inventoryBalances: {
-          where: { freshnessStatus: "FRESH", ...(buyerOrganizationId ? {} : {
-            warehouse: { status: "ACTIVE" }, OR: [{ freshnessExpiresAt: null }, { freshnessExpiresAt: { gt: at } }],
-          }) },
+          where: { freshnessStatus: "FRESH" },
           include: {
             warehouse: true,
             _count: { select: { lots: true } },
@@ -104,14 +102,14 @@ export async function resolveCartOffer(db: Prisma.TransactionClient, agreements:
     if (
       Array.isArray(allowedBuyerIds) &&
       allowedBuyerIds.length > 0 &&
-      (!buyerOrganizationId || !allowedBuyerIds.includes(buyerOrganizationId))
+      !allowedBuyerIds.includes(buyerOrganizationId)
     )
       throw new ForbiddenException("Offer is not available to this buyer");
 
     const decision = resolvePriceRules({
       quantity,
       at,
-      contracts: (buyerOrganizationId ? offer.contractPrices : []).map((rule) => ({
+      contracts: offer.contractPrices.map((rule) => ({
         id: rule.id,
         amountMinor: rule.amountMinor.toString(),
         currency: rule.currency,
@@ -176,7 +174,7 @@ export async function resolveCartOffer(db: Prisma.TransactionClient, agreements:
         ? ("AVAILABLE" as const)
         : ("INSUFFICIENT_STOCK" as const);
     const promotion = await quoteOfferPromotion(db, { offerId, supplierOrganizationId: offer.supplierOrganizationId, buyerOrganizationId,
-      source: decision.source, unitPriceMinor: decision.amountMinor, currency: decision.currency, quantity, balanceId: balance?.id ?? null, lotId: lot?.id ?? null });
+      source: decision.source, unitPriceMinor: decision.amountMinor, currency: decision.currency, quantity, balanceId: balance?.id ?? null, lotId: lot?.id ?? null, redemption });
     if (promotion) decision.amountMinor = promotion.snapshot.unitPriceMinor;
     const total = calculateLineTotal(decision.amountMinor, quantity);
     const taxDeclaration = storedVat(offer.prices[0]?.taxSnapshot);

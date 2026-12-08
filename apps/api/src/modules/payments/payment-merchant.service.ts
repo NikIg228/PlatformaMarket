@@ -91,12 +91,18 @@ export class PaymentMerchantService {
     if (existing) return existing;
     if (!["PENDING", "AUTHORIZED", "PARTIALLY_CAPTURED"].includes(intent.status)) throw new ConflictException("Payment intent cannot create a payment session in its current state");
     const { adapter, context: adapterContext } = this.registry.resolve(intent.provider);
-    const request = { paymentIntentId: intent.id, amountMinor: intent.totalAmountMinor.toString(), currency: intent.currency, allocationCount: intent.allocations.length, returnUrl: input.returnUrl, idempotencyKey: input.idempotencyKey };
+    const request = { paymentIntentId: intent.id, amountMinor: intent.totalAmountMinor.toString(), currency: intent.currency, allocationCount: intent.allocations.length, payerType: intent.cardPayerType, buyerOrganizationId: intent.buyerOrganizationId, returnUrl: input.returnUrl, idempotencyKey: input.idempotencyKey };
     const result = await adapter.createSession(adapterContext, request);
     return this.prisma.$transaction(async (tx) => {
       const session = await tx.paymentSession.create({ data: { paymentIntentId: intent.id, externalSessionId: result.externalId, status: result.status === "SUCCEEDED" ? "ACTIVE" : result.status === "FAILED" ? "FAILED" : "PENDING", checkoutUrl: result.checkoutUrl, idempotencyKey: input.idempotencyKey, requestPayload: request as Prisma.InputJsonValue, responsePayload: result.data as Prisma.InputJsonValue, expiresAt: result.expiresAt } });
       await tx.auditLog.create({ data: { ...context, action: "payment.session.created", entityType: "PaymentSession", entityId: session.id, after: { paymentIntentId: intent.id, providerCode: intent.provider.code, status: session.status, expiresAt: session.expiresAt } } });
       return session;
+    }).catch(async error => {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+        const raced = await this.prisma.paymentSession.findUnique({ where: { paymentIntentId_idempotencyKey: { paymentIntentId, idempotencyKey: input.idempotencyKey } } });
+        if (raced) return raced;
+      }
+      throw error;
     });
   }
 }

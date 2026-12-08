@@ -15,7 +15,7 @@ export function offerPriceText(minor: string): string {
 
 export function offerQuantity(value: string, allowZero = false): number {
   const text = value.trim().replace(",", ".");
-  if (!/^\d{1,6}(?:\.\d{1,6})?$/.test(text)) throw new Error("Количество должно быть числом до 999999 с точностью до 6 знаков.");
+  if (!/^\d{1,6}(?:\.\d{1,6})?$/.test(text)) throw new Error("Введите неотрицательное число: до 6 цифр до и после запятой.");
   const quantity = Number(text);
   if (!Number.isFinite(quantity) || (allowZero ? quantity < 0 : quantity <= 0)) throw new Error("Проверьте количество: партия и шаг должны быть больше нуля.");
   return quantity;

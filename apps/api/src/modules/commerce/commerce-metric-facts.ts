@@ -14,8 +14,8 @@ export function goodsCommission(receivedMinor: bigint, returnedMinor = 0n): bigi
   return (net + 5n) / 10n;
 }
 
-export async function metricFact(tx: Prisma.TransactionClient, orderId: string, key: string, kind: string, goods = 0n, commission = 0n) {
-  await tx.commerceMetricEvent.create({ data: { supplierOrderId: orderId, sourceKey: key, kind,
+export async function metricFact(tx: Prisma.TransactionClient, orderId: string, key: string, kind: string, goods = 0n, commission = 0n, occurredAt?: Date) {
+  await tx.commerceMetricEvent.create({ data: { supplierOrderId: orderId, sourceKey: key, kind, occurredAt,
     goodsAmountMinor: goods.toString(), commissionAmountMinor: commission.toString() } });
 }
 
@@ -43,9 +43,9 @@ export async function receivedGoodsSnapshot(tx: Prisma.TransactionClient, orderI
   return { received, returned, commission: goodsCommission(received, returned) };
 }
 
-export async function recordReceiptMetrics(tx: Prisma.TransactionClient, orderId: string, sourceId: string, before: Awaited<ReturnType<typeof receivedGoodsSnapshot>>, kind: "RECEIVED" | "RETURNED") {
+export async function recordReceiptMetrics(tx: Prisma.TransactionClient, orderId: string, sourceId: string, before: Awaited<ReturnType<typeof receivedGoodsSnapshot>>, kind: "RECEIVED" | "RETURNED", occurredAt?: Date) {
   const after = await receivedGoodsSnapshot(tx, orderId);
   const goods = kind === "RECEIVED" ? after.received - before.received : after.returned - before.returned;
   if (goods !== 0n || after.commission !== before.commission)
-    await metricFact(tx, orderId, `workflow:${sourceId}`, kind, goods, after.commission - before.commission);
+    await metricFact(tx, orderId, `workflow:${sourceId}`, kind, goods, after.commission - before.commission, occurredAt);
 }

@@ -18,7 +18,7 @@ export function PermissionFields({ required, children }: { required: string[]; c
   const has = usePermissions();
   const allowed = has(...required);
   return <>
-    {!allowed ? <p role="status">Действие недоступно вашей роли. Ввод сохранён; обратитесь к администратору организации.</p> : null}
+    {!allowed ? <p role="status">Действие недоступно вашей роли. Обратитесь к администратору организации.</p> : null}
     <fieldset disabled={!allowed} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>{children}</fieldset>
   </>;
 }

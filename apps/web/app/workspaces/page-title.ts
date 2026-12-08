@@ -11,6 +11,7 @@ export function workspacePageTitle(pathname: string, locale: WorkspaceLocale = "
   };
   if (page === "analytics") return workspaceText(locale, pathname.startsWith("/clinic") ? "Аналитика закупок" : "Аналитика продаж");
   if (page.startsWith("orders/")) return workspaceText(locale, "Заказ");
+  if (page.startsWith("purchase/")) return workspaceText(locale, "Заказ");
   return workspaceText(locale, titles[page] ?? "Главная");
 }
 

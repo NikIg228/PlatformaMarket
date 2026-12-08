@@ -12,8 +12,34 @@
 .heading { font-size: var(--dm-font-size-body-lg); font-weight: var(--dm-font-weight-semibold); line-height: var(--dm-line-heading); }
 .text { font-size: var(--dm-font-size-body); line-height: var(--dm-line-body); color: var(--dm-text-secondary); }
 .actions { display: flex; flex-wrap: wrap; gap: var(--dm-space-3); }
+.saveActions { display:flex; justify-content:flex-end; }
+.toolbar { display:flex; align-items:center; justify-content:space-between; gap:var(--dm-space-4); flex-wrap:wrap; }
+.compactIntervals { display:flex; align-items:center; flex-wrap:wrap; gap:var(--dm-space-2) var(--dm-space-4); }
+.compactTime { width:96px; min-width:0; }
+.separator { align-self:center; color:var(--dm-text-secondary); }
+.weekTable { table-layout:fixed; }
+.weekTable th:first-child { width:20%; }
+.weekTable th:last-child { width:144px; }
+.exceptionTable th:first-child { width:200px; }
+.exceptionTable th:last-child { width:200px; }
+.dateEditor { display:grid; grid-template-columns:332px minmax(0,1fr); gap:var(--dm-space-6); align-items:start; }
+.dateDetails { display:grid; gap:var(--dm-space-4); min-width:0; }
+.modeChoices { display:grid; gap:var(--dm-space-2); }
+.dateDetails .compactTime { width:80px; }
 .holidays { margin: 0; padding-inline-start: var(--dm-space-6); display: grid; gap: var(--dm-space-2); }
 @media (max-width: 760px) {
   .card { padding: var(--dm-space-4); }
   .days { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  .dateEditor { grid-template-columns:minmax(0,1fr); justify-items:center; }
+  .dateDetails { width:100%; }
+  .weekTable tbody tr { grid-template-columns:minmax(0,1fr) auto; }
+  .weekTable td { display:block; min-width:0; }
+  .weekTable td::before { content:none; }
+  .weekTable td:nth-child(2) { grid-column:1 / -1; grid-row:2; }
+  .weekTable td:last-child { grid-column:2; grid-row:1; }
+  .compactTime { width:80px; }
+  .exceptionTable tbody tr { grid-template-columns:minmax(0,1fr); }
+  .exceptionTable td:last-child { grid-column:1; grid-row:3; }
 }

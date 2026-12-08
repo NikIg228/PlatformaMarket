@@ -74,7 +74,7 @@ for(const role of ["clinic","supplier"] as const) test(`profile-edit ${role} con
 });
 test("profile-edit readonly organization and supplier tabs",async({page})=>{
  const state=await fixture(page,"supplier",false); await page.goto("/supplier/settings"); await expect(page.getByRole("button",{name:"Добавить ещё"})).toHaveCount(0); await expect(page.getByRole("button",{name:"Изменить: Официальный представитель",exact:true})).toBeDisabled(); await expect(page.getByRole("textbox",{name:"Адрес получения: адрес",exact:true})).toBeDisabled();
- await page.getByRole("tab",{name:"Склады",exact:true}).click(); await expect(page.getByText("Складов пока нет",{exact:true})).toBeVisible(); await page.getByRole("tab",{name:"Источники товаров",exact:true}).click(); await expect(page.getByText("Пока нет загрузок. Добавьте товары из прайса или выберите учётную систему.",{exact:true})).toBeVisible(); expect(state.writes).toHaveLength(0); expect(state.unexpected).toEqual([]);
+ await page.getByRole("tab",{name:"Склады",exact:true}).click(); await expect(page.getByText("Складов пока нет",{exact:true})).toBeVisible(); await page.getByRole("tab",{name:"Источники товаров",exact:true}).click(); await expect(page.getByText("Пока нет загрузок. Добавьте товары из прайса.",{exact:true})).toBeVisible(); expect(state.writes).toHaveLength(0); expect(state.unexpected).toEqual([]);
 });
 
 test("profile-edit address conflict preserves local draft and fresh remote contacts", async ({ page }) => {
@@ -136,8 +136,8 @@ for (const width of [1440,390]) test(`supplier-sources cards request retry and i
   await expect(one).toBeVisible(); await expect(moy).toBeVisible();
   const a=await one.boundingBox(), b=await moy.boundingBox(); expect(a&&b).toBeTruthy(); if(width===1440) expect(a!.y).toBe(b!.y); else expect(b!.y).toBeGreaterThan(a!.y);
   await page.screenshot({path:info.outputPath(`sources-${width}.png`),fullPage:true});
-  await one.getByRole("button",{name:"Подключить",exact:true}).click(); const dialog=page.getByRole("dialog");
-  await expect(dialog).toContainText("Подключение 1С"); await dialog.getByRole("button",{name:"Отправить заявку",exact:true}).click();
+  await one.getByRole("button",{name:"Запросить помощь",exact:true}).click(); const dialog=page.getByRole("dialog");
+  await expect(dialog).toHaveAccessibleName("Помощь с 1С"); await dialog.getByRole("button",{name:"Отправить заявку",exact:true}).click();
   const field=dialog.getByRole("textbox",{name:"Название базы или конфигурации 1С",exact:false}); await expect(field).toBeFocused(); expect(state.writes).toHaveLength(0);
   await field.fill("Тестовая торговая база"); state.fail=true; await dialog.getByRole("button",{name:"Отправить заявку",exact:true}).click();
   await expect(page.getByRole("alert").filter({hasText:"Заявка не отправлена"})).toBeVisible(); await expect(field).toHaveValue("Тестовая торговая база");
@@ -150,9 +150,9 @@ for (const width of [1440,390]) test(`supplier-sources cards request retry and i
   await expect(page.getByRole("alert").filter({hasText:"Заявка не отправлена"})).toBeVisible();
   await expect(page.locator(".dm-save-toast")).toHaveCount(1);
   state.fail=false; await dialog.getByRole("button",{name:"Отправить заявку",exact:true}).click(); await expect(dialog).toBeHidden();
-  expect(state.writes[0].idempotencyKey).toBe(state.writes.at(-1)?.idempotencyKey); await expect(page.locator(".dm-save-toast")).toContainText("Заявка на подключение 1С отправлена");
-  await moy.getByRole("button",{name:"Подключить",exact:true}).click(); await expect(dialog).toContainText("Подключение МойСклад"); await page.keyboard.press("Escape"); await expect(dialog).toBeHidden();
-  await expect(moy.getByRole("button",{name:"Подключить",exact:true})).toBeFocused();
+  expect(state.writes[0].idempotencyKey).toBe(state.writes.at(-1)?.idempotencyKey); await expect(page.locator(".dm-save-toast")).toContainText("Обращение по 1С отправлено");
+  await moy.getByRole("button",{name:"Запросить помощь",exact:true}).click(); await expect(dialog).toHaveAccessibleName("Помощь с МойСклад"); await page.keyboard.press("Escape"); await expect(dialog).toBeHidden();
+  await expect(moy.getByRole("button",{name:"Запросить помощь",exact:true})).toBeFocused();
   const settingsTab=page.getByRole("tab",{name:"Источники товаров",exact:true}); const expected=await settingsTab.evaluate(el=>({padding:getComputedStyle(el).paddingInline,radius:getComputedStyle(el,"::after").borderRadius}));
   await page.getByRole("link",{name:"Загрузить прайс",exact:true}).click(); const tabs=page.getByRole("tablist",{name:"Импорт",exact:true});
   const newTab=tabs.getByRole("tab",{name:"Новая загрузка",exact:true}), history=tabs.getByRole("tab",{name:"История загрузок",exact:true});

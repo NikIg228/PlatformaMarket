@@ -30,14 +30,16 @@ export class WorkspaceReadsService {
     };
     const rows = await this.db.supplierOrder.findMany({ where, orderBy: [...workspaceOrderBy], take: query.limit + 1,
       select: { id: true, orderNumber: true, status: true, paymentStatus: true, subtotalAmountMinor: true, currency: true, createdAt: true,
-        manualInvoiceDocumentId: true,
+        manualInvoiceDocumentId: true, proposalState: true,
         transferClaims: { select: { status: true }, take: 1, where: { status: { not: "CONFIRMED" } } },
         manualReturns: { select: { id: true }, take: 1, where: { status: { notIn: ["REJECTED", "REFUND_RECEIVED"] } } },
         supplier: { select: { id: true, displayName: true } }, buyer: { select: { id: true, displayName: true } }, _count: { select: { items: true, transferClaims: { where: { status: "CONFIRMED" } } } } } });
     const result = page.finish(rows, query.limit);
-    return { ...result, items: result.items.map(({ _count, transferClaims, manualReturns, manualInvoiceDocumentId, ...row }) => {
+    return { ...result, items: result.items.map(({ _count, transferClaims, manualReturns, manualInvoiceDocumentId, proposalState, ...row }) => {
       const terminal = ["CANCELLED", "REJECTED", "DELIVERED"].includes(row.status);
       const nextAction = manualReturns.length ? "Посмотреть возврат" : terminal ? null
+        : row.paymentStatus === "UNPAID" && proposalState === "REVIEW_REQUIRED" ? role === "supplier" ? "Актуализировать условия" : "Ожидаем актуализацию поставщика"
+        : row.paymentStatus === "UNPAID" && proposalState === "PENDING" ? role === "buyer" ? "Согласовать условия" : "Ожидаем согласование клиники"
         : role === "supplier" ? row.status === "AWAITING_CONFIRMATION" ? "Подтвердить состав"
           : transferClaims.length ? transferClaims[0].status === "NEEDS_INFORMATION" ? "Ожидается уточнение оплаты" : "Проверить перевод"
           : ["CONFIRMED", "AWAITING_PAYMENT"].includes(row.status) && !manualInvoiceDocumentId ? "Выставить счёт"

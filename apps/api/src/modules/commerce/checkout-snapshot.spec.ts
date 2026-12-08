@@ -21,7 +21,7 @@ function fixture() {
   };
   const cart = {
     id: "cart", buyerOrganizationId: "buyer", version: 3, status: "ACTIVE", currency: "KZT", checkout: null,
-    items: [{ id: "line", offerId: "offer", quantity: decimal("1"),
+    items: [{ id: "line", offerId: "offer", offer:{supplierOrganizationId:'supplier'}, quantity: decimal("1"),
       unitPriceMinor: decimal(snapshot.unitPriceMinor), totalPriceMinor: decimal(snapshot.totalPriceMinor),
       currency: "KZT", pricingSnapshot: snapshot }],
   };
@@ -63,6 +63,16 @@ function fixture() {
 }
 
 describe("checkout accepted commercial snapshot", () => {
+  it("requires delivery for a purchase draft and persists it without charging an unknown delivery amount", async () => {
+    const { service, cart, tx, inventory } = fixture(); cart.status = 'DRAFT';
+    await expect(service.checkout('cart', {expectedVersion:3,idempotencyKey:'purchase-1'}, context)).rejects.toThrow('Укажите способ доставки');
+    expect(inventory.reserveForOrder).not.toHaveBeenCalled();
+    await service.checkout('cart', {expectedVersion:3,idempotencyKey:'purchase-1',deliveryRequest:{method:'SUPPLIER',address:'Test address 1'}}, context);
+    expect(tx.supplierOrder.create).toHaveBeenCalledWith({data:expect.objectContaining({deliveryRequest:{method:'SUPPLIER',address:'Test address 1'}})});
+    expect(tx.cart.updateMany).toHaveBeenCalledWith(expect.objectContaining({where:expect.objectContaining({status:'DRAFT'})}));
+    const start = tx.supplierOrder.create.mock.calls[0]![0].data.responseStartedAt;
+    expect(tx.outboxEvent.create).toHaveBeenCalledWith({data:{aggregateType:'SupplierOrder',aggregateId:'order',eventType:'SupplierOrderCreated',availableAt:start,payload:{supplierOrganizationId:'supplier',supplierOrderId:'order',notificationAt:start.toISOString()}}});
+  });
   it("reads terms once inside the serializable write transaction and keeps exact money", async () => {
     const { run, prisma, tx } = fixture();
     await run();

@@ -14,6 +14,7 @@ import type { Dispatch, SetStateAction, RefObject } from "react";
 type Props = {
   mayInvoice: boolean;
   fileInputId: string;
+  fileInputRef: RefObject<HTMLInputElement | null>;
   busy: boolean;
   setFile: Dispatch<SetStateAction<File | null>>;
   uploaded: RefObject<{
@@ -34,12 +35,13 @@ type Props = {
   file: File | null;
   has: (...required: string[]) => boolean;
   canAct: (action: Action["action"]) => boolean;
-  sendFile: () => Promise<void>;
+  submit: () => Promise<void>;
 };
 
 export function OrderTransferUpload({
   mayInvoice,
   fileInputId,
+  fileInputRef,
   busy,
   setFile,
   uploaded,
@@ -55,31 +57,34 @@ export function OrderTransferUpload({
   file,
   has,
   canAct,
-  sendFile,
+  submit,
 }: Props) {
+  const canUpload = has("document.upload");
   return (
     <Section
       title={mayInvoice ? "Загрузить готовый счёт" : "Сообщить о переводе"}
     >
-      <DmField
+      {mayInvoice || canUpload ? <DmField
         label={{
           htmlFor: fileInputId,
           children: mayInvoice
             ? "Счёт, PDF до 10 МБ"
             : "Квитанция, PDF до 10 МБ",
         }}
+        hint={mayReport ? "Квитанция необязательна." : undefined}
       >
         <DmFileInput
           id={fileInputId}
+          ref={fileInputRef}
           accept="application/pdf,.pdf"
-          disabled={busy}
+          disabled={busy || !canUpload}
           onChange={(event) => {
             setFile(event.target.files?.[0] ?? null);
             uploaded.current = null;
             uploadNumber.current = "";
           }}
         />
-      </DmField>
+      </DmField> : null}
       {mayReport ? (
         <>
           <DmField
@@ -112,11 +117,12 @@ export function OrderTransferUpload({
             <DmInput
               type="datetime-local"
               value={paidAt}
+              disabled={busy}
               onChange={(_, d) => setPaidAt(d.value)}
             />
           </DmField>
           <DmField label="Комментарий к переводу">
-            <DmInput value={comment} onChange={(_, d) => setComment(d.value)} />
+            <DmInput value={comment} disabled={busy} onChange={(_, d) => setComment(d.value)} />
           </DmField>
         </>
       ) : null}
@@ -124,17 +130,17 @@ export function OrderTransferUpload({
         appearance="primary"
         disabled={
           busy ||
-          !file ||
-          !has("document.upload") ||
+          (mayInvoice && !file) ||
+          (Boolean(file) && !canUpload) ||
           !canAct(mayInvoice ? "ISSUE_INVOICE" : "REPORT_TRANSFER")
         }
-        onClick={() => void sendFile()}
+        onClick={() => void submit()}
       >
         {busy
           ? "Сохраняем…"
           : mayInvoice
             ? "Выставить счёт"
-            : "Отправить квитанцию"}
+            : "Сообщить о переводе"}
       </DmButton>
     </Section>
   );

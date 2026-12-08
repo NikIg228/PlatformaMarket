@@ -1,5 +1,7 @@
 import { z } from "zod";
+import { orderQuantitySchema } from "../order-quantity.js";
 import { cartLineSnapshotSchema } from "../core-api.js";
+import { purchaseDeliveryRequestSchema,purchaseDeliveryPlanSchema } from "../purchase-draft.js";
 
 export const createCartSchema = z.object({
   currency: z.string().trim().regex(/^[A-Z]{3}$/).default("KZT"),
@@ -7,10 +9,12 @@ export const createCartSchema = z.object({
 
 export const addCartItemSchema = z.object({
   offerId: z.uuid(),
-  quantity: z.number().positive().max(1_000_000),
+  quantity: orderQuantitySchema,
 });
 
 export const checkoutCartSchema = z.object({
+  deliveryPlan:purchaseDeliveryPlanSchema.optional(),
+  deliveryRequest: purchaseDeliveryRequestSchema.optional(),
   idempotencyKey: z.string().trim().min(8).max(160),
   expectedVersion: z.number().int().positive().optional(),
 });
@@ -23,7 +27,7 @@ export const recoverCartSchema = cartVersionSchema;
 export type RecoverCartRequest = z.infer<typeof recoverCartSchema>;
 
 export const updateCartItemSchema = cartVersionSchema.extend({
-  quantity: z.number().positive().max(1_000_000).multipleOf(0.000001),
+  quantity: orderQuantitySchema,
 });
 
 export const repriceCartSchema = z.object({

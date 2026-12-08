@@ -284,9 +284,6 @@ Docs-only задача проверяет ссылки, сохранность �
   `../backend/DENTMARKET_BACKEND_FOUNDATION_V2.md`;
 - архитектурный trade-off — новый файл в `../architecture/adr/`;
 - команда запуска/операционный процесс — соответствующий runbook;
-- пользовательский UI contract —
-  `../ui-ux/UI_UX_IMPLEMENTATION_STANDARD.md` только
-  если это новое общее правило, а не частный дизайн страницы.
 
 ## 7. Финальный отчёт
 

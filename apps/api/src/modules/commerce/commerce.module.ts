@@ -1,8 +1,9 @@
-import { PersonalCartController } from "./personal-cart.controller";
+import { OrderProposalsController } from "./order-proposals.controller";
+import { OrderProposalsService } from "./order-proposals.service";
+import { OrderProposalTimersService } from "./order-proposal-timers.service";
 import { OrderResponseService } from "./order-response.service";
 import { SupplierCalendarController } from "./supplier-calendar.controller";
 import { SupplierCalendarService } from "./supplier-calendar.service";
-import { PersonalCartService } from "./personal-cart.service";
 import { OrderDiscrepancyController } from "./order-discrepancy.controller";
 import { OrderDiscrepancyService } from "./order-discrepancy.service";
 import { SupplierAuxiliaryReadsService } from "./supplier-auxiliary-reads.service";
@@ -24,6 +25,9 @@ import { PaymentReviewService } from "./payment-review.service";
 import { CommerceAnalyticsController } from "./commerce-analytics.controller";
 import { CommerceAnalyticsService } from "./commerce-analytics.service";
 import { DocumentsModule } from "../documents/documents.module";
+import { LogisticsModule } from '../logistics/logistics.module';
+import { CommissionPackagesController } from "./commission-packages.controller";
+import { CommissionPackagesService } from "./commission-packages.service";
 
-@Module({ imports: [InventoryModule, SuppliersModule, IntegrationsModule, ComplianceModule, MarketplaceAgreementsModule, DocumentsModule], controllers: [SupplierCalendarController, PersonalCartController, OrderDiscrepancyController, CommerceController, OrderWorkflowController, WorkspaceReadsController, SupplierPaymentPolicyController, CommerceAnalyticsController], providers: [OrderResponseService, SupplierCalendarService, PersonalCartService, OrderDiscrepancyService, SupplierAuxiliaryReadsService, CommerceService, OrderWorkflowService, WorkspaceReadsService, SupplierPaymentPolicyService, PaymentReviewService, CommerceAnalyticsService], exports: [CommerceService, OrderWorkflowService] })
+@Module({ imports: [InventoryModule, SuppliersModule, IntegrationsModule, ComplianceModule, MarketplaceAgreementsModule, DocumentsModule, LogisticsModule], controllers: [OrderProposalsController, SupplierCalendarController, OrderDiscrepancyController, CommerceController, OrderWorkflowController, WorkspaceReadsController, SupplierPaymentPolicyController, CommerceAnalyticsController, CommissionPackagesController], providers: [OrderProposalsService, OrderProposalTimersService, OrderResponseService, SupplierCalendarService, OrderDiscrepancyService, SupplierAuxiliaryReadsService, CommerceService, OrderWorkflowService, WorkspaceReadsService, SupplierPaymentPolicyService, PaymentReviewService, CommerceAnalyticsService, CommissionPackagesService], exports: [CommerceService, OrderWorkflowService] })
 export class CommerceModule {}

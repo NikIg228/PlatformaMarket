@@ -29,7 +29,7 @@ export async function offerPromotionFixture(options: { operatorOrderRead?: boole
   const template = await db.documentTemplate.findUniqueOrThrow({ where: { code_version: { code: "MARKETPLACE_SUPPLIER_AGREEMENT_RU", version: 1 } } });
   const doc = await db.document.create({ data: { ownerOrganizationId: supplier.organizationId, templateId: template.id, kind: "MARKETPLACE_SUPPLIER_AGREEMENT", format: "PDF", source: "GENERATED", status: "SIGNED", title: "Synthetic only", documentNumber: key, immutableAt: new Date(), metadata: { notLegallyBinding: true } } });
   await db.marketplaceAgreement.create({ data: { agreementNumber: key, supplierOrganizationId: supplier.organizationId, operatorOrganizationId: operator.organizationId, documentId: doc.id, templateId: template.id, templateVersion: 1, status: "ACTIVE", startsAt: new Date(Date.now() - 60000), endsAt: new Date(Date.now() + 86400000), autoRenew: false } });
-  const warehouse = await db.warehouse.create({ data: { supplierOrganizationId: supplier.organizationId, code: key, name: "Тестовый склад" } });
+  const warehouse = await db.warehouse.create({ data: { supplierOrganizationId: supplier.organizationId, code: key, name: "Тестовый склад", addressLine: "Учебный адрес, 1" } });
   const unit = await db.unitOfMeasure.findUniqueOrThrow({ where: { code: "piece" } });
   const offer = async (label: string) => {
     const name = `${label} ${key.slice(0, 8)}`;
@@ -37,6 +37,7 @@ export async function offerPromotionFixture(options: { operatorOrderRead?: boole
     const variant = await db.productVariant.create({ data: { productId: product.id, sku: `${label}-${key}`, status: "ACTIVE" } });
     const value = await db.supplierOffer.create({ data: { supplierOrganizationId: supplier.organizationId, productVariantId: variant.id, supplierSku: `${label}-${key.slice(0, 8)}`, saleUnitId: unit.id, status: "ACTIVE", sourceType: "MANUAL", minimumOrderQuantity: 1, orderIncrement: 1, baseUnitsPerSaleUnit: 1, publication: { create: { status: "PUBLISHED", marketplaceVisible: true } } } });
     await db.offerPrice.create({ data: { offerId: value.id, amountMinor: 100000, currency: "KZT", validFrom: new Date(Date.now() - 60000), freshnessExpiresAt: new Date(Date.now() + 3600000) } });
+    await db.offerDeliveryOption.create({ data: { offerId: value.id, warehouseId: warehouse.id, method: "PICKUP", priceType: "FREE" } });
     await db.inventoryBalance.create({ data: { supplierOrganizationId: supplier.organizationId, warehouseId: warehouse.id, productVariantId: variant.id, offerId: value.id, quantityOnHand: 100, quantityAvailable: 100, quantityReserved: 0, freshnessStatus: "FRESH", freshnessExpiresAt: new Date(Date.now() + 3600000), source: "MANUAL" } });
     return { id: value.id, productId: product.id, name };
   };
@@ -54,6 +55,7 @@ export async function offerPromotionFixture(options: { operatorOrderRead?: boole
     await db.orderWorkflowEvent.deleteMany({ where: { supplierOrderId: { in: orders.map(value => value.id) } } });
     await db.supplierOrderItem.deleteMany({ where: { supplierOrderId: { in: orders.map(value => value.id) } } });
     await db.commerceMetricEvent.deleteMany({ where: { supplierOrderId: { in: orders.map(value => value.id) } } });
+    await db.orderProposal.deleteMany({ where: { supplierOrderId: { in: orders.map(value => value.id) } } });
     await db.supplierOrder.deleteMany({ where: { id: { in: orders.map(value => value.id) } } });
     await db.checkout.deleteMany({ where: { buyerOrganizationId: buyer.organizationId } });
     await db.cart.deleteMany({ where: { buyerOrganizationId: buyer.organizationId } });

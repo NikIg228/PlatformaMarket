@@ -1,3 +1,4 @@
+import {ImportDeliveryReadiness} from './import-delivery-readiness';
 import type {
   MarketplaceApiClient,
   SupplierImportBatchResponse,
@@ -66,6 +67,7 @@ export function SpreadsheetImportHistory({
       <div className={styles.toolbar}>
         <h2>История загрузок</h2>
       </div>
+      {history?.length ? <ImportDeliveryReadiness api={api} revision={JSON.stringify(history.map(item=>[item.id,item.status,item.processedRows]))}/> : null}
       {historyError ? (
         <ErrorState
           description={historyError}

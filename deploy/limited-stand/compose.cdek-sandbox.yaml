@@ -1,0 +1,28 @@
+# Opt-in overlay: only this fixed-host proxy has an external network.
+services:
+  api:
+    env_file:
+      - ${SHARED_DIR}/cdek-sandbox.env
+    depends_on:
+      cdek-sandbox-egress: { condition: service_started }
+  cdek-sandbox-egress:
+    image: ${API_IMAGE}
+    user: "1000:1000"
+    command: [node, /sandbox/cdek-sandbox-proxy.mjs]
+    env_file: ["${SHARED_DIR}/cdek-proxy.env"]
+    volumes: ["./cdek-sandbox-proxy.mjs:/sandbox/cdek-sandbox-proxy.mjs:ro"]
+    networks: [market, cdek-egress]
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    cgroup_parent: platformamarket.slice
+    mem_limit: 96m
+    cpus: 0.25
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+networks:
+  cdek-egress: {}

@@ -20,6 +20,7 @@ import {
   checkoutCartSchema,
   confirmSupplierOrderSchema,
   createCartSchema,
+  createPurchaseDraftSchema,
   recoverCartSchema,
 } from "@marketplace/schemas";
 import { ApiTags } from "@nestjs/swagger";
@@ -94,6 +95,27 @@ export class CommerceController {
     );
   }
 
+  @Post("buyers/:buyerOrganizationId/purchase-drafts")
+  @ApiUuidParam("buyerOrganizationId", "Buyer organization identifier")
+  @ApiCoreBody("CreatePurchaseDraftRequest")
+  @ApiCoreResponse("CartResponse", 201)
+  @RequirePermissions("order.create")
+  createPurchaseDraft(@Param("buyerOrganizationId") buyerOrganizationId: string, @Body() body: unknown,
+    @Headers("x-user-id") actorId: string, @Headers("x-organization-id") organizationId: string) {
+    const parsed = createPurchaseDraftSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
+    return this.commerce.createPurchaseDraft(buyerOrganizationId, parsed.data, this.context(actorId, organizationId));
+  }
+
+  @Get("carts/:cartId")
+  @ApiUuidParam("cartId", "Cart identifier")
+  @ApiCoreResponse("CartResponse")
+  @RequirePermissions("order.create")
+  getCart(@Param("cartId") cartId: string,
+    @Headers("x-user-id") actorId: string, @Headers("x-organization-id") organizationId: string) {
+    return this.commerce.getCart(cartId, this.context(actorId, organizationId));
+  }
+
   @Post("carts/:cartId/recover")
   @ApiUuidParam("cartId", "Failed cart identifier; also the permanent recovery key")
   @ApiCoreBody("RecoverCartRequest")
@@ -124,6 +146,19 @@ export class CommerceController {
       parsed.data,
       this.context(actorId, organizationId),
     );
+  }
+
+  @Post("carts/:cartId/items/:itemId/postpone")
+  @ApiUuidParam("cartId", "Cart identifier")
+  @ApiUuidParam("itemId", "Cart item identifier")
+  @ApiCoreBody("CartVersionRequest")
+  @ApiCoreResponse("CartResponse", 201)
+  @RequirePermissions("order.create")
+  postponeItem(@Param("cartId") cartId:string,@Param("itemId") itemId:string,@Body() body:unknown,
+    @Headers("x-user-id") actorId:string,@Headers("x-organization-id") organizationId:string){
+    const parsed=cartVersionSchema.safeParse(body);
+    if(!parsed.success)throw new BadRequestException(parsed.error.flatten());
+    return this.commerce.postponeItem(cartId,itemId,parsed.data,this.context(actorId,organizationId));
   }
 
   @Patch("carts/:cartId/items/:itemId")

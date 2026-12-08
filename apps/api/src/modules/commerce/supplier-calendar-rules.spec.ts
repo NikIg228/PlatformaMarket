@@ -1,11 +1,38 @@
 import { describe, expect, it } from "vitest";
 import { defaultSupplierCalendar, type SupplierCalendarFields } from "@marketplace/schemas";
-import { supplierResponseDeadline } from "./supplier-calendar-rules";
+import { supplierInvoiceDeadline, supplierProcessingStart, supplierResponseDeadline, supplierReviewDeadline } from "./supplier-calendar-rules";
+
+describe("manual invoice calendar", () => {
+  it("keeps 48 elapsed hours on a working date even after closing", () => {
+    expect(supplierInvoiceDeadline(new Date("2026-12-01T16:20:30Z"), defaultSupplierCalendar()).toISOString()).toBe("2026-12-03T16:20:30.000Z");
+  });
+  it("moves Sunday to the last interval on the next working date and respects exceptions", () => {
+    const calendar = defaultSupplierCalendar();
+    const friday = new Date("2026-12-04T12:00:00Z");
+    expect(supplierInvoiceDeadline(friday, calendar).toISOString()).toBe("2026-12-07T13:00:00.000Z");
+    calendar.exceptions = [{ date: "2026-12-07", intervals: [] }, { date: "2026-12-08", intervals: [{ fromMinute: 540, toMinute: 900 }] }];
+    expect(supplierInvoiceDeadline(friday, calendar).toISOString()).toBe("2026-12-08T10:00:00.000Z");
+    expect(supplierReviewDeadline(friday, calendar).toISOString()).toBe("2026-12-08T10:00:00.000Z");
+  });
+  it("uses the next local working day after the report even when today is open", () => {
+    expect(supplierReviewDeadline(new Date("2026-12-07T12:55:00Z"), defaultSupplierCalendar()).toISOString()).toBe("2026-12-08T13:00:00.000Z");
+  });
+});
 
 function deadline(start: string, calendar = defaultSupplierCalendar(), minutes = 60) {
   return supplierResponseDeadline(new Date(start), calendar, minutes).toISOString();
 }
 describe("supplier response working calendar", () => {
+  it("defers Monday evening to Tuesday processing window and pauses at closing", () => {
+    const calendar = defaultSupplierCalendar();
+    calendar.week.forEach(day => { day.intervals = day.day <= 5 ? [{ fromMinute: 660, toMinute: 1050 }] : []; });
+    const start = supplierProcessingStart(new Date("2026-11-23T14:00:00Z"), calendar);
+    expect(start.toISOString()).toBe("2026-11-24T06:00:00.000Z");
+    expect([45,60,120].map(minutes => supplierResponseDeadline(start, calendar, minutes).toISOString())).toEqual([
+      "2026-11-24T06:45:00.000Z", "2026-11-24T07:00:00.000Z", "2026-11-24T08:00:00.000Z"]);
+    expect(deadline("2026-11-24T12:20:00Z", calendar)).toBe("2026-11-25T06:50:00.000Z");
+    expect(supplierProcessingStart(new Date("2026-11-24T06:15:30Z"), calendar).toISOString()).toBe("2026-11-24T06:15:30.000Z");
+  });
   it("uses Kazakhstan local time and preserves fractional minutes", () => {
     expect(deadline("2026-11-02T04:00:30.123Z")).toBe("2026-11-02T05:00:30.123Z");
     expect(deadline("2026-11-02T03:00:00Z")).toBe("2026-11-02T05:00:00.000Z");

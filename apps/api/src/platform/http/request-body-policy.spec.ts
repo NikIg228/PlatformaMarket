@@ -3,7 +3,7 @@ import express, { type ErrorRequestHandler, type Request } from "express";
 import { request as httpRequest, type Server } from "node:http";
 import { deflateSync, gzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
-import { AVATAR_MAX_BYTES, AVATAR_MAX_JSON_BYTES, DOCUMENT_UPLOAD_MAX_BYTES, IMPORT_UPLOAD_MAX_BYTES } from "@marketplace/schemas";
+import { AVATAR_MAX_BYTES, AVATAR_MAX_JSON_BYTES, commissionReceiptMaxBytes, commissionReceiptMaxJsonBytes, DOCUMENT_UPLOAD_MAX_BYTES, IMPORT_UPLOAD_MAX_BYTES } from "@marketplace/schemas";
 import { DEFAULT_JSON_MAX_BYTES, DOCUMENT_JSON_MAX_BYTES, IMPORT_JSON_MAX_BYTES, marketplaceBodyParser, requestBodyPolicy } from "./request-body-policy";
 import { toApiErrorResponse } from "./api-exception.filter";
 import { PILOT_CMS_MAX_BYTES, PILOT_CMS_MAX_JSON_BYTES } from "@marketplace/schemas";
@@ -60,6 +60,9 @@ describe("HTTP request body resource boundary", () => {
       expect(requestBodyPolicy("POST", path).limit).toBe(DEFAULT_JSON_MAX_BYTES);
     }
     expect(requestBodyPolicy("PATCH", "/api/documents/upload").limit).toBe(DEFAULT_JSON_MAX_BYTES);
+    const commissionPath = "/api/commission-packages/00000000-0000-4000-8000-000000000001/receipts";
+    expect(requestBodyPolicy("POST", commissionPath).limit).toBe(commissionReceiptMaxJsonBytes);
+    expect(requestBodyPolicy("POST", `${commissionPath}/extra`).limit).toBe(DEFAULT_JSON_MAX_BYTES);
   });
 
   it.each([false, true])("rejects oversized ordinary JSON with a safe 413 (chunked=%s)", async (chunked) => {
@@ -71,6 +74,7 @@ describe("HTTP request body resource boundary", () => {
 
   it.each([
     ["/api/auth/profile/avatar", AVATAR_MAX_BYTES],
+    ["/api/commission-packages/00000000-0000-4000-8000-000000000001/receipts", commissionReceiptMaxBytes],
     ["/api/suppliers/00000000-0000-4000-8000-000000000001/storefront/logo", AVATAR_MAX_BYTES],
     ["/api/documents/upload", DOCUMENT_UPLOAD_MAX_BYTES],
     ["/api/support/attachments", DOCUMENT_UPLOAD_MAX_BYTES],
@@ -119,6 +123,8 @@ describe("HTTP request body resource boundary", () => {
     expect((await send("/api/signing/sessions/cms", JSON.stringify({ contentBase64: "A".repeat(PILOT_CMS_MAX_JSON_BYTES) }), { chunked: true })).status).toBe(413);
     expect((await send("/api/signing/sessions/other", body)).status).toBe(413);
     expect(requestBodyPolicy("GET", "/api/signing/sessions/cms").limit).toBe(DEFAULT_JSON_MAX_BYTES);
+    expect((await send("/api/auth/agent-program/reconciliation/2026-11/test-signing/verify", body)).status).toBe(200);
+    expect(requestBodyPolicy("POST", "/api/auth/agent-program/reconciliation/2026-11/test-signing/prepare").limit).toBe(DEFAULT_JSON_MAX_BYTES);
   });
 
   it.each(["/api/integrations/webhooks/endpoint", "/api/payments/webhooks/provider", "/api/documents/signatures/callback"])("preserves exact signed bytes and the 1 MiB bound for %s", async (path) => {

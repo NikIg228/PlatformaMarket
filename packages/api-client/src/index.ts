@@ -1,6 +1,10 @@
+import * as orderPaymentApi from "./domains/order-payment";
+import * as cartDeliveryApi from './domains/cart-delivery';
+import type {SaveSupplierDeliveryPolicy} from '@marketplace/schemas';
+import type { CartDeliveryInput, SaveShippingPackage, YandexCartInput } from '@marketplace/schemas';
 import * as cdekSandboxApi from "./domains/cdek-sandbox";
 export { lookupJanaPostLocal } from "./domains/janapost-local";
-import type { CdekSandboxQuoteInput } from "@marketplace/schemas";
+import type { CdekSandboxQuoteInput, CdekSandboxBookingInput } from "@marketplace/schemas";
 import * as integrationsApi from "./domains/integrations";
 import * as supplierImportsApi from "./domains/supplier-imports";
 import * as workspacesApi from "./domains/workspaces";
@@ -21,12 +25,12 @@ import * as supplierApi from "./domains/supplier";
 import * as catalogApi from "./domains/catalog";
 import * as storefrontApi from "./domains/storefront";
 import type { OrderDiscrepanciesResponse, OrderDiscrepancyCommand, OrderDiscrepancyResult, OrderReviewState, CreateVerifiedReviewInput, VerifiedOrderReview } from "@marketplace/schemas";
-import type { PersonalCart, PersonalCartAdd, PersonalCartUpdate, PersonalCartVersion, PersonalCartReprice, PersonalCartValidation } from "@marketplace/schemas";
-export { createPersonalSession } from "./personal-session";
-import type { PrepareShipmentWaybillInput, ShipmentWaybillView, ShipmentWaybillsResponse } from "@marketplace/schemas";
+import type { PrepareShipmentWaybillInput, ShipmentWaybillTestCommand, ShipmentWaybillView, ShipmentWaybillsResponse } from "@marketplace/schemas";
 import type { PrepareResupplyDocumentInput, ResupplyDocumentView, ResupplyDocumentsResponse } from "@marketplace/schemas";
 import type { PrepareOrderInvoiceInput, OrderInvoiceView, OrderInvoicesResponse } from "@marketplace/schemas";
 import type { AccessPolicy, CommerceAnalyticsQuery, CommerceAnalyticsResponse, WorkspaceCorrectionOfferPage, WorkspaceInventoryPage, WorkspaceLotPage, WorkspaceReservationPage, WorkspaceOverridePage } from "@marketplace/schemas";
+import type { CommissionDocumentKind, CommissionPackageQuery, CorrectCommissionPackage, PublishCommissionPackage, ReconcileCommissionPayment, UploadCommissionReceipt } from "@marketplace/schemas";
+import * as commissionsApi from "./domains/commission-packages";
 import type { CreateInvitationInput, AcceptInvitationInput, UpdateMembershipInput, IdentityMember, IdentityRole, IdentitySession, IdentitySessionRevoked, InvitationSummary, InvitationCreated, InvitationDelivered, InvitationAccepted, InvitationDetails } from "@marketplace/schemas";
 import type { CreateOfferPromotion, ReviseOfferPromotion, OfferPromotionCommand, OfferPromotion, PromotionPage, PublicPromotionPage, PromotionListQuery } from "@marketplace/schemas";
 import type { WorkspaceOfferQuery, WorkspaceInventoryQuery, WorkspacePageQuery, WorkspaceOrderQuery, WorkspaceOrderPage, WorkspaceOffer, WorkspaceOfferPage, WorkspaceCartPage, WorkspaceSummary } from "@marketplace/schemas";
@@ -40,6 +44,7 @@ export const frontendFeatures = deploymentFeatures(frontendDeploymentProfile);
 import type {
   UpdateProductInput, UpdatedCatalogProduct,
   OrderWorkflowCommand, OrderWorkflowResponse, OrderWorkflowResult, SaveSupplierPaymentPolicy, SupplierPaymentPolicyResponse,
+  OrderProposalCommand,
   OrganizationProfileResponse, SaveOrganizationProfileInput, OrganizationOnboarding,
   OrganizationRequisitesResponse, SaveOrganizationRequisitesInput, ConfirmOrganizationRequisitesInput, OrganizationRequisitesMutation, OrganizationRequisitesHistory, OrganizationRequisitesHistoryQuery,
   AcceptSupplierTermsInput, ReviewSupplierAdmissionInput, SupplierLegalBundle, SupplierTermsState, SupplierTermsAcceptance, SupplierAdmissionList,
@@ -224,7 +229,7 @@ export class MarketplaceApiClient {
     return headers;
   }
 
-  async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  async request<T>(path: string, init: RequestInit = {}, timeoutMs = 20_000): Promise<T> {
     this.assertEnabledPath(path);
     const send = async () => fetch(`${this.baseUrl.replace(/\/$/, "")}${path}`, {
       ...init,
@@ -234,7 +239,7 @@ export class MarketplaceApiClient {
         ...init.headers,
       },
       cache: "no-store",
-      signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000),
+      signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
     });
     let response = await send();
     // Only safe reads can be replayed. Writes refresh before sending and never retry.
@@ -259,9 +264,11 @@ export class MarketplaceApiClient {
 
   async download(
     path: string,
+    options?: Pick<RequestInit, "credentials">,
   ): Promise<{ blob: Blob; fileName: string | null }> {
     this.assertEnabledPath(path);
     const response = await fetch(`${this.baseUrl.replace(/\/$/, "")}${path}`, {
+      ...options,
       headers: await this.headers(),
       cache: "no-store",
       signal: AbortSignal.timeout(20_000),
@@ -305,7 +312,23 @@ export class MarketplaceApiClient {
   authClientOptions() { return identityApi.authClientOptions(this); }
   loginEmail(input: import("@marketplace/schemas").AuthEmailLogin) { return identityApi.loginEmail(this, input); }
   verifyEmail(input: import("@marketplace/schemas").AuthEmailToken) { return identityApi.verifyEmail(this, input); }
+  orderPaymentOptions(id: string, signal?: AbortSignal) { return orderPaymentApi.orderPaymentOptions(this, id, signal); }
+  startOrderCardPayment(id: string, input: import("@marketplace/schemas").OrderCardPaymentInput) { return orderPaymentApi.startOrderCardPayment(this, id, input); }
   personalProfile(signal?: AbortSignal) { return identityApi.personalProfile(this, signal); }
+  agentAccountProgram(signal?: AbortSignal) { return identityApi.agentAccountProgram(this, signal); }
+  agentReconciliation(month: string, expectedAccountId: string) { return identityApi.agentReconciliation(this, month, expectedAccountId); }
+  agentReconciliationTestPdf(month: string, expectedAccountId: string) { return identityApi.agentReconciliationTestPdf(this, month, expectedAccountId); }
+  prepareAgentReconciliationTestSignature(month: string, expectedAccountId: string, csrf: string) { return identityApi.prepareAgentReconciliationTestSignature(this, month, expectedAccountId, csrf); }
+  verifyAgentReconciliationTestSignature(month: string, input: import("@marketplace/schemas").VerifyAgentReconciliationSignature, csrf: string) { return identityApi.verifyAgentReconciliationTestSignature(this, month, input, csrf); }
+  saveAgentReconciliation(month: string, expectedAccountId: string, csrf: string) { return identityApi.saveAgentReconciliation(this, month, expectedAccountId, csrf); }
+  openAgentReconciliationDispute(month: string, rowId: string, expectedAccountId: string, reason: string, csrf: string) {
+    return identityApi.openAgentReconciliationDispute(this, month, rowId, expectedAccountId, reason, csrf);
+  }
+  agentAgreement(signal?: AbortSignal) { return identityApi.agentAgreement(this, signal); }
+  prepareAgentAgreement(input: import("@marketplace/schemas").PrepareAgentAgreement, csrf: string) { return identityApi.prepareAgentAgreement(this, input, csrf); }
+  signAgentAgreement(input: import("@marketplace/schemas").SignAgentAgreement, csrf: string) { return identityApi.signAgentAgreement(this, input, csrf); }
+  agentAgreementOriginal(id: string) { return identityApi.agentAgreementOriginal(this, id); }
+  activateAgentProgram(expectedAccountId: string, csrfToken: string) { return identityApi.activateAgentProgram(this, expectedAccountId, csrfToken); }
   savePersonalProfile(input: import("@marketplace/schemas").UpdatePersonalProfile) { return identityApi.savePersonalProfile(this, input); }
   requestProfileEmail(input: import("@marketplace/schemas").RequestProfileEmail) { return identityApi.requestProfileEmail(this, input); }
   uploadProfileAvatar(input: import("@marketplace/schemas").UploadProfileAvatar) { return identityApi.uploadProfileAvatar(this, input); }
@@ -372,21 +395,19 @@ export class MarketplaceApiClient {
   ) { return catalogApi.comparePublicOffers(this, productId, input); }
 
   listCarts(buyerOrganizationId: string) { return cartsApi.listCarts(this, buyerOrganizationId); }
+  createPurchaseDraft(buyerOrganizationId: string, input: import('@marketplace/schemas').CreatePurchaseDraftRequest) { return cartsApi.createPurchaseDraft(this, buyerOrganizationId, input); }
+  getCart(cartId: string) { return cartsApi.getCart(this, cartId); }
 
-  personalCurrentCart(signal?: AbortSignal) { return this.get<PersonalCart | null>("/personal/carts/current", { signal }); }
-  personalCart(id: string, signal?: AbortSignal) { return this.get<PersonalCart>(`/personal/carts/${encodeURIComponent(id)}`, { signal }); }
-  personalCreateCart() { return this.post<PersonalCart>("/personal/carts", {}); }
-  personalAddItem(id: string, input: PersonalCartAdd) { return this.post<PersonalCart>(`/personal/carts/${encodeURIComponent(id)}/items`, input); }
-  personalUpdateItem(id: string, itemId: string, input: PersonalCartUpdate) { return this.patch<PersonalCart>(`/personal/carts/${encodeURIComponent(id)}/items/${encodeURIComponent(itemId)}`, input); }
-  personalRemoveItem(id: string, itemId: string, input: PersonalCartVersion) { return this.request<PersonalCart>(`/personal/carts/${encodeURIComponent(id)}/items/${encodeURIComponent(itemId)}`, { method: "DELETE", body: JSON.stringify(input) }); }
-  personalValidateCart(id: string) { return this.post<PersonalCartValidation>(`/personal/carts/${encodeURIComponent(id)}/validate`); }
-  personalRepriceCart(id: string, input: PersonalCartReprice) { return this.post<PersonalCart>(`/personal/carts/${encodeURIComponent(id)}/reprice`, input); }
 
   createCart(buyerOrganizationId: string, input: CreateCartRequest) { return cartsApi.createCart(this, buyerOrganizationId, input); }
 
   addCartItem(cartId: string, input: AddCartItemRequest) { return cartsApi.addCartItem(this, cartId, input); }
 
   updateCartItem(cartId: string, itemId: string, input: UpdateCartItemRequest) { return cartsApi.updateCartItem(this, cartId, itemId, input); }
+
+  postponeCartItem(cartId:string,itemId:string,input:import('@marketplace/schemas').CartVersionRequest){
+    return cartsApi.postponeCartItem(this,cartId,itemId,input);
+  }
 
   removeCartItem(cartId: string, itemId: string, input: CartVersionRequest) { return cartsApi.removeCartItem(this, cartId, itemId, input); }
 
@@ -419,6 +440,7 @@ export class MarketplaceApiClient {
   getResupplyDocuments(orderId: string, discrepancyId: string) { return documentsApi.getResupplyDocuments(this, orderId, discrepancyId); }
   prepareResupplyDocument(orderId: string, discrepancyId: string, input: PrepareResupplyDocumentInput) { return documentsApi.prepareResupplyDocument(this, orderId, discrepancyId, input); }
   downloadResupplyDocument(orderId: string, discrepancyId: string, documentId: string) { return documentsApi.downloadResupplyDocument(this, orderId, discrepancyId, documentId); }
+  downloadResupplyArchive(orderId: string, discrepancyId: string) { return documentsApi.downloadResupplyArchive(this, orderId, discrepancyId); }
   executeOrderDiscrepancy(orderId: string, input: OrderDiscrepancyCommand) { return documentsApi.executeOrderDiscrepancy(this, orderId, input); }
   uploadDiscrepancyAttachment(orderId: string, input: { fileName: string; contentBase64: string }) { return documentsApi.uploadDiscrepancyAttachment(this, orderId, input); }
   downloadDiscrepancyAttachment(orderId: string, discrepancyId: string, assetId: string) { return documentsApi.downloadDiscrepancyAttachment(this, orderId, discrepancyId, assetId); }
@@ -426,6 +448,7 @@ export class MarketplaceApiClient {
   getShipmentWaybills(orderId: string, shipmentId: string) { return documentsApi.getShipmentWaybills(this, orderId, shipmentId); }
 
   prepareShipmentWaybill(orderId: string, shipmentId: string, input: PrepareShipmentWaybillInput) { return documentsApi.prepareShipmentWaybill(this, orderId, shipmentId, input); }
+  executeTestShipmentWaybill(orderId: string, shipmentId: string, input: ShipmentWaybillTestCommand) { return documentsApi.executeTestShipmentWaybill(this, orderId, shipmentId, input); }
 
   getOrderInvoices(orderId: string) { return documentsApi.getOrderInvoices(this, orderId); }
 
@@ -463,6 +486,13 @@ export class MarketplaceApiClient {
   workspaceCart(cartId: string, options?: Pick<RequestInit, "signal">) { return workspacesApi.workspaceCart(this, cartId, options); }
   workspaceSummary(options?: Pick<RequestInit, "signal">) { return workspacesApi.workspaceSummary(this, options); }
   commerceAnalytics(query: CommerceAnalyticsQuery, options?: Pick<RequestInit, "signal">) { return workspacesApi.commerceAnalytics(this, query, options); }
+  listCommissionPackages(query: CommissionPackageQuery, operator = false, signal?: AbortSignal) { return commissionsApi.listCommissionPackages(this, query, operator, signal); }
+  publishCommissionPackage(input: PublishCommissionPackage) { return commissionsApi.publishCommissionPackage(this, input); }
+  correctCommissionPackage(id: string, input: CorrectCommissionPackage) { return commissionsApi.correctCommissionPackage(this, id, input); }
+  uploadCommissionReceipt(id: string, input: UploadCommissionReceipt) { return commissionsApi.uploadCommissionReceipt(this, id, input); }
+  reconcileCommissionPayment(id: string, input: ReconcileCommissionPayment) { return commissionsApi.reconcileCommissionPayment(this, id, input); }
+  downloadCommissionDocument(id: string, kind: CommissionDocumentKind, operator = false) { return commissionsApi.downloadCommissionDocument(this, id, kind, operator); }
+  downloadCommissionReceipt(id: string, receiptId: string, operator = false) { return commissionsApi.downloadCommissionReceipt(this, id, receiptId, operator); }
 
   recoverCart(cartId: string, input: RecoverCartRequest) { return cartsApi.recoverCart(this, cartId, input); }
 
@@ -472,6 +502,34 @@ export class MarketplaceApiClient {
   cdekSandboxStatus(orderId: string) { return cdekSandboxApi.cdekSandboxStatus(this, orderId); }
   cdekSandboxCities(orderId: string, city: string) { return cdekSandboxApi.cdekSandboxCities(this, orderId, city); }
   cdekSandboxQuote(orderId: string, input: CdekSandboxQuoteInput) { return cdekSandboxApi.cdekSandboxQuote(this, orderId, input); }
+  shippingPackage(id:string) {return cartDeliveryApi.shippingPackage(this,id);}
+  deliveryLocations() { return this.get<import('@marketplace/schemas').DeliveryLocation[]>('/geo/delivery-locations'); }
+  deliveryAddressSettings() { return this.get<import('@marketplace/schemas').DeliveryAddressSettingsItem[]>('/delivery/settings-locations'); }
+  saveDeliveryAddress(input: import('@marketplace/schemas').SaveDeliveryAddress) {
+    return this.put<import('@marketplace/schemas').DeliveryAddressSettingsItem[]>('/delivery/settings-locations', input);
+  }
+  saveDeliveryLocation(kind: 'ADDRESS' | 'WAREHOUSE', id: string, input: import('@marketplace/schemas').UpdateGeoPoint) {
+    return this.patch<unknown>(`/geo/${kind === 'ADDRESS' ? 'addresses' : 'warehouses'}/${encodeURIComponent(id)}`, input);
+  }
+  supplierDeliverySettings(){return cartDeliveryApi.supplierDeliverySettings(this);}
+  cartDeliveryAvailability(id:string){return cartDeliveryApi.cartDeliveryAvailability(this,id);}
+  saveSupplierDeliverySettings(input:SaveSupplierDeliveryPolicy){return cartDeliveryApi.saveSupplierDeliverySettings(this,input);}
+  supplierDeliveryReadiness(){return cartDeliveryApi.supplierDeliveryReadiness(this);}
+  saveShippingPackage(id:string,input:SaveShippingPackage) {return cartDeliveryApi.saveShippingPackage(this,id,input);}
+  shippingCities(id:string,city:string) {return cartDeliveryApi.shippingCities(this,id,city);}
+  cartDeliveryStatus(id:string) {return cartDeliveryApi.cartDeliveryStatus(this,id);}
+  cartDeliveryCities(id:string,city:string) {return cartDeliveryApi.cartDeliveryCities(this,id,city);}
+  cartDeliveryPoints(id:string,cityCode:number) {return cartDeliveryApi.cartDeliveryPoints(this,id,cityCode);}
+  cartDeliveryQuote(id:string,input:CartDeliveryInput) {return cartDeliveryApi.cartDeliveryQuote(this,id,input);}
+  yandexCartEstimate(id:string,input:YandexCartInput) {return cartDeliveryApi.yandexCartEstimate(this,id,input);}
+  yandexCartContext(id:string) {return cartDeliveryApi.yandexCartContext(this,id);}
+  cdekSandboxPoints(orderId: string, cityCode: number, purpose: "send" | "receive") { return cdekSandboxApi.cdekSandboxPoints(this, orderId, cityCode, purpose); }
+  cdekSandboxShipment(orderId: string) { return cdekSandboxApi.cdekSandboxShipment(this, orderId); }
+  cdekSandboxBook(orderId: string, input: CdekSandboxBookingInput) { return cdekSandboxApi.cdekSandboxBook(this, orderId, input); }
+  cdekSandboxRefresh(orderId: string) { return cdekSandboxApi.cdekSandboxRefresh(this, orderId); }
+  cdekSandboxCancel(orderId: string) { return cdekSandboxApi.cdekSandboxCancel(this, orderId); }
+  getOrderProposals(orderId: string) { return ordersApi.getOrderProposals(this, orderId); }
+  executeOrderProposal(orderId: string, input: OrderProposalCommand) { return ordersApi.executeOrderProposal(this, orderId, input); }
   getOrderReviewState(orderId: string) { return ordersApi.getOrderReviewState(this, orderId); }
   createOrderReview(orderId: string, input: CreateVerifiedReviewInput) { return ordersApi.createOrderReview(this, orderId, input); }
 

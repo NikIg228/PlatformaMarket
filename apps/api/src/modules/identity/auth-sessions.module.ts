@@ -7,6 +7,13 @@ import { RegistrationResumeController } from "./registration-resume.controller";
 import { RegistrationResumeService } from "./registration-resume.service";
 import { PersonalProfileController } from "./personal-profile.controller";
 import { PersonalProfileService } from "./personal-profile.service";
+import { AgentProgramController } from "./agent-program.controller";
+import { AgentProgramService } from "./agent-program.service";
+import { AgentReconciliationService } from "./agent-reconciliation.service";
+import { AgentReconciliationTestSigningService } from "./agent-reconciliation-test-signing.service";
+import { AgentAgreementController } from "./agent-agreement.controller";
+import { AgentAgreementService } from "./agent-agreement.service";
+import { IdentitySigningModule } from "../identity-signing/identity-signing.module";
 
-@Module({ imports: [OnboardingModule], controllers: [AuthSessionsController, RegistrationResumeController, PersonalProfileController], providers: [AuthSessionsService, OidcVerifierService, RegistrationResumeService, PersonalProfileService], exports: [AuthSessionsService] })
+@Module({ imports: [OnboardingModule, IdentitySigningModule], controllers: [AuthSessionsController, RegistrationResumeController, PersonalProfileController, AgentProgramController, AgentAgreementController], providers: [AuthSessionsService, OidcVerifierService, RegistrationResumeService, PersonalProfileService, AgentProgramService, AgentAgreementService, AgentReconciliationService, AgentReconciliationTestSigningService], exports: [AuthSessionsService] })
 export class AuthSessionsModule {}

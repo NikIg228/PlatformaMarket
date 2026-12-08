@@ -18,12 +18,20 @@ import { ApiTags } from "@nestjs/swagger";
 import { PermissionsGuard } from "../access-control/permissions.guard";
 import { RequirePermissions } from "../access-control/require-permissions.decorator";
 import { GeoCommerceService } from "./geo-commerce.service";
+import { ApiCoreResponse, ApiCoreBody } from '../../platform/openapi/core-openapi';
 
 @ApiTags("geo-commerce")
 @UseGuards(PermissionsGuard)
 @Controller()
 export class GeoCommerceController {
   constructor(private readonly geo: GeoCommerceService) {}
+
+  @Get('geo/delivery-locations')
+  @RequirePermissions('geo.view')
+  @ApiCoreResponse('DeliveryLocations')
+  locations(@Headers('x-user-id') actorId: string, @Headers('x-organization-id') organizationId: string) {
+    return this.geo.deliveryLocations(this.context(actorId, organizationId));
+  }
 
   private context(actorId: string, organizationId: string) {
     return { actorId, organizationId };
@@ -56,6 +64,7 @@ export class GeoCommerceController {
   }
 
   @Patch("geo/addresses/:addressId")
+  @ApiCoreBody('UpdateGeoPoint')
   @RequirePermissions("geo.manage")
   updateAddress(
     @Param("addressId") addressId: string,
@@ -86,6 +95,7 @@ export class GeoCommerceController {
   }
 
   @Patch("geo/warehouses/:warehouseId")
+  @ApiCoreBody('UpdateGeoPoint')
   @RequirePermissions("geo.manage")
   updateWarehouse(
     @Param("warehouseId") warehouseId: string,

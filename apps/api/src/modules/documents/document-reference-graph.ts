@@ -29,14 +29,14 @@ export type ReferenceIds = {
   baseAgreementDocumentId?: string | null;
 };
 type Order = { id?: string; supplierOrganizationId: string; buyerOrganizationId: string; checkoutId: string | null; paymentStatus?: string };
-type Intent = { id?: string; status?: string; buyerOrganizationId: string; checkoutId: string; allocations: Array<{ id?: string; status?: string; recipientOrganizationId: string; supplierOrderId: string }> };
+type Intent = { id?: string; status?: string; buyerOrganizationId: string; checkoutId: string | null; allocations: Array<{ id?: string; status?: string; recipientOrganizationId: string; supplierOrderId: string }> };
 export type ReferenceFacts = {
   checkout?: { id?: string; buyerOrganizationId: string } | null;
   supplierOrder?: Order | null;
   shipment?: { id?: string; supplierOrderId: string; supplierOrder: Order } | null;
   paymentIntent?: Intent | null;
   paymentTransaction?: { status?: string; type?: string; requestPayload?: unknown; paymentIntentId: string; paymentIntent: Intent; paymentAllocation: { recipientOrganizationId: string; supplierOrderId: string } | null } | null;
-  refund?: { paymentIntentId: string; supplierOrderId: string; paymentIntent: { buyerOrganizationId: string; checkoutId: string }; paymentAllocation: { recipientOrganizationId: string } } | null;
+  refund?: { paymentIntentId: string; supplierOrderId: string; paymentIntent: { buyerOrganizationId: string; checkoutId: string | null }; paymentAllocation: { recipientOrganizationId: string } } | null;
 };
 type Agreement = {
   ownerOrganizationId: string;
@@ -66,6 +66,7 @@ export function operationalReferenceError(input: ReferenceIds, facts: ReferenceF
   if (input.paymentIntentId && transaction && transaction.paymentIntentId !== input.paymentIntentId) return "Payment references belong to different payment intents";
   if (intent && refund && refund.paymentIntentId !== intent.id) return "Refund belongs to another payment intent";
   if (intent && orderId && !intent.allocations.some((allocation) => allocation.supplierOrderId === orderId)) return "Payment intent does not include this supplier order";
+  if (input.checkoutId && intent && !intent.checkoutId && !relatedOrder) return "Per-order payment requires its supplier order reference";
   const checkouts = [input.checkoutId, relatedOrder?.checkoutId, intent?.checkoutId, refund?.paymentIntent.checkoutId].filter((id): id is string => Boolean(id));
   if (new Set(checkouts).size > 1) return "Document references belong to different checkouts";
   if (relatedOrder && checkouts.length && relatedOrder.checkoutId !== checkouts[0]) return "Supplier order belongs to another checkout";

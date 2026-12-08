@@ -1,0 +1,26 @@
+.page{padding-bottom:0}
+.aside{position:sticky;top:var(--dm-space-6);min-width:0;max-height:calc(100dvh - var(--dm-space-12));overflow-y:auto;overscroll-behavior:contain}
+.summary{display:grid;gap:var(--dm-space-4);overflow-wrap:anywhere}
+.summary p{margin:0}
+.summary section{display:grid;gap:var(--dm-space-3)}
+.summary>fieldset{display:grid;gap:var(--dm-space-3)}
+.summary :global(.dm-order-payment-choices){display:grid;gap:var(--dm-space-2)}
+.summary :global(.dm-order-payment-choices button){text-align:left;white-space:normal}
+.desktopTotal{display:grid;grid-template-columns:minmax(0,1fr) minmax(8ch,1fr);gap:var(--dm-space-3);border-top:1px solid var(--dm-border);padding-top:var(--dm-space-4);font-size:var(--dm-font-size-subtitle)}
+.desktopTotal>strong:last-child{text-align:right}
+.mobileAmount{display:none}
+.mobileLine{display:none}
+.action{display:grid;gap:var(--dm-space-3)}
+.delivery{border-top:1px solid var(--dm-border);padding-top:var(--dm-space-4)}
+.status{font-weight:var(--dm-font-weight-semibold)}
+.item>*,.desktopTotal>*{min-width:0;overflow-wrap:anywhere;white-space:normal}
+@media(max-width:1050px){
+ .page{padding-bottom:calc(var(--dm-space-24) + env(safe-area-inset-bottom))}
+ .aside{position:static;max-height:none;overflow:visible}
+ .action{position:fixed;bottom:0;left:0;right:0;z-index:20;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);align-items:center;padding:var(--dm-space-3) var(--dm-space-4) calc(var(--dm-space-3) + env(safe-area-inset-bottom));background:var(--dm-surface);border-top:1px solid var(--dm-border)}
+ .mobileAmount{display:grid;gap:var(--dm-space-1);font-size:var(--dm-font-size-caption);overflow-wrap:anywhere}
+ .mobileAmount strong{font-size:var(--dm-font-size-body)}
+ .action button{white-space:normal}
+}
+@media(min-width:761px) and (max-width:1050px){.action{left:var(--workspace-sidebar-width)}}
+@media(max-width:600px){.item{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--dm-space-2);padding:var(--dm-space-2) 0}.item>strong:last-child{text-align:right}.desktopValue{display:none}.mobileLine{display:block}}

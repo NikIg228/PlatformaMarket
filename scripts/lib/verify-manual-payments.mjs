@@ -60,6 +60,10 @@ export async function verifyManualPayments({ prisma, offers, supplierId, createB
   const summary = async value => (await workflow.get(value.order.id, buyerContext)).paymentSummary;
   const balance = value => prisma.inventoryBalance.findUniqueOrThrow({ where: { id: value.balanceId } });
   const [partial, reduction, disputed, timed, rollback, racing] = cases;
+  await reject(() => report(partial, "1"), 409, "Payment before delivery agreement");
+  // These cases exercise payment accounting after a free supplier delivery was agreed.
+  await prisma.supplierOrder.updateMany({ where: { id: { in: cases.map(value => value.order.id) } },
+    data: { proposalState: "AGREED", deliveryAmountMinor: 0, deliveryRecipient: "SUPPLIER" } });
   const partialClaim = await report(partial, "9007199254740993");
   assert((await summary(partial)).confirmedAmountMinor === "0", "Receipt counted as received money");
   await execute(partial, { action: "CONFIRM_TRANSFER", claimId: partialClaim.id, receivedAmountMinor: "9007199254740993" });
@@ -124,13 +128,32 @@ export async function verifyManualPayments({ prisma, offers, supplierId, createB
   assert((await summary(rollback)).confirmedAmountMinor === "0" && (await balance(rollback)).quantityReserved.eq(2) && (await balance(rollback)).quantityOnHand.eq(10), "Failed payment partially committed");
   await execute(rollback, { action: "CONFIRM_TRANSFER", claimId: rollbackClaim.id });
 
-  const racingClaim = await report(racing, "9007199254740994");
-  const raceOrder = await prisma.supplierOrder.findUniqueOrThrow({ where: { id: racing.order.id } });
-  const command = { action: "CONFIRM_TRANSFER", claimId: racingClaim.id, expectedVersion: raceOrder.version, idempotencyKey: randomUUID() };
+  const reportPath = `/supplier-orders/${racing.order.id}/workflow`;
+  const issuingSupplier = { userId: supplierContext.actorId, organizationId: supplierContext.organizationId };
+  const beforeReport = await prisma.supplierOrder.findUniqueOrThrow({ where: { id: racing.order.id }, select: { version: true } });
+  const reportInput = {
+    action: "REPORT_TRANSFER", expectedVersion: beforeReport.version, idempotencyKey: randomUUID(), invoiceDocumentId: racing.invoiceId,
+    amountMinor: "9007199254740994", paidAt: new Date().toISOString(), comment: "Synthetic transfer without proof",
+  };
+  const submit = (body, identity = buyer) => request(reportPath, { method: "POST", identity, body });
+  assert((await submit(reportInput, backup)).status === 404, "Foreign buyer reported a transfer");
+  assert((await submit(reportInput, issuingSupplier)).status === 403, "Supplier reported on behalf of the clinic");
+  assert((await submit({ ...reportInput, invoiceDocumentId: timed.invoiceId })).status === 409, "No-proof report accepted a different invoice");
+  assert((await submit({ ...reportInput, paidAt: new Date(Date.now() + 120000).toISOString() })).status === 409, "No-proof report accepted a future payment date");
+  assert((await submit({ ...reportInput, documentId: later.documentId })).status === 409, "Report accepted proof from another order");
+  assert(await prisma.orderTransferClaim.count({ where: { supplierOrderId: racing.order.id } }) === 0, "Rejected reports left a claim");
+  const reports = await Promise.all([submit(reportInput), submit(reportInput)]);
+  assert(reports.every(result => result.status === 201 && result.body.eventId === reports[0].body.eventId && result.body.paymentStatus === "UNPAID"), "Concurrent no-proof report did not replay as unpaid");
+  assert((await submit({ ...reportInput, amountMinor: "1" })).status === 409, "No-proof idempotency key accepted a different amount");
+  const review = await request(reportPath, { identity: issuingSupplier });
+  assert(review.status === 200 && review.body.claims.length === 1 && review.body.claims[0].documentId === null && review.body.claims[0].status === "PENDING", "Supplier did not see a single no-proof claim on review");
+  assert(review.body.paymentSummary.confirmedAmountMinor === "0" && (await balance(racing)).quantityOnHand.eq(10) && (await balance(racing)).quantityReserved.eq(2), "No-proof report changed confirmed money or inventory");
+  const racingClaim = review.body.claims[0];
+  const command = { action: "CONFIRM_TRANSFER", claimId: racingClaim.id, expectedVersion: review.body.version, idempotencyKey: randomUUID() };
   const results = await Promise.all([workflow.execute(racing.order.id, command, supplierContext), workflow.execute(racing.order.id, command, supplierContext)]);
   assert(results[0].eventId === results[1].eventId && (await balance(racing)).quantityOnHand.eq(8), "Confirmation replay duplicated money or inventory");
   const foreign = await request(`/supplier-orders/${racing.order.id}/workflow`, { identity: backup });
   assert(foreign.status === 404, "Foreign tenant read another order's ledger");
-  console.log("Manual payments: policy permissions/CAS/replay, exact partial/extra amounts, bilateral reduction/history, dispute/hold, 15/30/60 dedup, rollback and concurrent confirmation PASS");
+  console.log("Manual payments: policy permissions/CAS/replay, exact partial/extra amounts, bilateral reduction/history, dispute/hold, 15/30/60 dedup, rollback, optional transfer proof and concurrent confirmation PASS");
   await verifyOrderReturns({ prisma, workflow, cases, execute, proof, buyerContext, supplierContext, reject, assert, request, buyer });
 }

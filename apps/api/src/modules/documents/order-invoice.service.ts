@@ -9,6 +9,7 @@ import type { SupplierActorContext } from "../suppliers/supplier-access.service"
 import { requisitesDate } from "../organizations/organization-requisites.rules";
 import { invoiceConflict, invoiceLifecycleIssue, invoiceLines, invoiceOrderInclude, invoiceRequisites, invoiceSnapshot, type InvoiceOrder } from "./order-invoice.rules";
 import { InvoiceRendererService } from "./invoice-renderer.service";
+import { supplierOrderPayableMinor } from "../commerce/order-proposal-payment";
 
 type Prepared = Prisma.OrderInvoicePreparationGetPayload<{ include: { document: true } }>;
 const hash = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
@@ -95,7 +96,7 @@ export class OrderInvoiceService {
         ownerOrganizationId: context.organizationId, supplierOrderId: orderId, checkoutId: order.checkoutId,
         kind: "INVOICE", category: "PAYMENT", source: "GENERATED", format: "PDF", status: "GENERATING",
         accountingStatus: "PENDING_REVIEW", title: `Счёт на оплату ${number}`, documentNumber: number, version,
-        previousVersionId: latest?.documentId, amountMinor: order.subtotalAmountMinor, currency: order.currency,
+        previousVersionId: latest?.documentId, amountMinor: supplierOrderPayableMinor(order), currency: order.currency,
         dataSnapshot: snapshot as unknown as Prisma.InputJsonValue, templateSnapshot: { code: snapshot.templateVersion },
         metadata: { purpose: "ORDER_INVOICE_PREVIEW" }, requiredSignatureCount: 0,
         participants: { create: [{ organizationId: order.supplierOrganizationId, role: "OWNER" }, { organizationId: order.buyerOrganizationId, role: "RECIPIENT" }] },

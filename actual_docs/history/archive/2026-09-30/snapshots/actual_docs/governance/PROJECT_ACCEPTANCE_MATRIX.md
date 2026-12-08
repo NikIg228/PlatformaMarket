@@ -69,7 +69,7 @@ Docs-only reconciliation не является новым runtime pass. Боле
 | [Foundation §4.2](../backend/DENTMARKET_BACKEND_FOUNDATION_V2.md#42-очередь-внутреннего-пилота--уточнение28092026) | Следующие этапы, зависимости, открытые вопросы и DoD |
 | Этот файл и связанные checkpoints | Фактическое evidence и границы PASS; не наличие галочки или модуля |
 | [ADR](../../../../../../architecture/adr) и packages/schemas/API client/OpenAPI | Принятые архитектурные решения и реализованные контракты; будущие требования не выдаются за API |
-| [Workflow](DEVELOPMENT_WORKFLOW.md), AGENTS.md и [UI standard](../ui-ux/UI_UX_IMPLEMENTATION_STANDARD.md) | Правила выполнения, проверки и свойства интерфейса |
+| [Workflow](DEVELOPMENT_WORKFLOW.md), AGENTS.md | Правила выполнения и проверки |
 
 ORGANIZATION-READY: CLOSED,7f06914f87aa465a0e09f08e2bcdb7c34c0327f0,
 [CI36035175719](https://github.com/NikIg228/dentmarket_04.08/actions/runs/36035175719)
@@ -1518,7 +1518,7 @@ gate останавливает последовательность, а не з
 
 AUD-FIX-05 pre-build preservation: первая freeze-проверка обнаружила5параллельных
 изменений в actual_docs/ui-ux/references/production-preview-2026-09-16:
-DESIGN_SYSTEM.md, README.md, REFERENCE_ANALYSIS.md, STANDARD_AMENDMENT_PROPOSAL.md,
+README.md, REFERENCE_ANALYSIS.md, STANDARD_AMENDMENT_PROPOSAL.md,
 pages.js. Это не runtime-код и не действия текущего исполнителя. Сохранены и
 отдельно fingerprinted в parallel-docs.json; не отменяют решение сохранять UI.
 Повтор freeze обоснован точной классификацией этих5путей, не ослаблением проверки

@@ -33,6 +33,9 @@ export function DmDialog({
   children,
   actions,
   mobileFullscreen = false,
+  unmountOnClose = true,
+  size = "default",
+  footer,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -42,10 +45,13 @@ export function DmDialog({
   children: ReactNode;
   actions?: ReactNode;
   mobileFullscreen?: boolean;
+  unmountOnClose?: boolean;
+  size?: "default" | "wide" | "calendar";
+  footer?: ReactNode;
 }) {
   return (
-    <Dialog open={open} onOpenChange={(_, data) => onOpenChange(data.open)} surfaceMotion={onClosed ? { onMotionFinish: (_, data) => { if (data.direction === "exit") onClosed(); } } : undefined}>
-      <DialogSurface className={joinClasses("dm-dialog-surface", mobileFullscreen ? "dm-dialog-mobile-fullscreen" : undefined)}>
+    <Dialog open={open} unmountOnClose={unmountOnClose} onOpenChange={(_, data) => onOpenChange(data.open)} surfaceMotion={onClosed ? { onMotionFinish: (_, data) => { if (data.direction === "exit") onClosed(); } } : undefined}>
+      <DialogSurface className={joinClasses("dm-dialog-surface", size === "wide" ? "dm-dialog-wide" : size === "calendar" ? "dm-dialog-calendar" : undefined, mobileFullscreen ? "dm-dialog-mobile-fullscreen" : undefined)}>
         <DialogBody>
           <ToastScope />
           <DialogTitle
@@ -66,7 +72,7 @@ export function DmDialog({
             ) : null}
             {children}
           </DialogContent>
-          {actions ? <DialogActions>{actions}</DialogActions> : null}
+          {actions || footer ? <DialogActions>{footer ? <div className="dm-dialog-footer">{footer}<div className="dm-dialog-footer-actions">{actions}</div></div> : actions}</DialogActions> : null}
         </DialogBody>
       </DialogSurface>
     </Dialog>

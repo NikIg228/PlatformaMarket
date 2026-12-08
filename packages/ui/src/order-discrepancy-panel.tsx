@@ -13,7 +13,7 @@ import { OrderResupplyPanel, discrepancyExecutionLabel } from "./order-resupply-
 import { ResupplyDocumentPanel, type ResupplyDocumentApi } from "./resupply-document-panel";
 const statusLabels: Record<OrderDiscrepancyView["status"], string> = { DRAFT: "Черновик клиники", SUBMITTED: "Ожидает ответа поставщика", RESOLUTION_PROPOSED: "Ожидает решения клиники", REJECTED: "Отклонено — расхождение не урегулировано", AGREED: "Решение согласовано — требуется исполнение" };
 const eventLabels: Record<string, string> = { CREATE: "Создан черновик", SAVE: "Сохранён черновик", SUBMIT: "Клиника отправила заявление", RESPOND: "Поставщик ответил", DECIDE: "Клиника рассмотрела предложение", DISPATCH_RESUPPLY: "Поставщик отправил допоставку", OPERATOR_REVIEW: "Рекомендация оператора для клиники и поставщика" };
-export function OrderDiscrepancyPanel({ api, orderId, orderVersion, events, onChanged }: { api: OrderDiscrepancyApi; orderId: string; orderVersion: number; events: OrderWorkflowResponse["events"]; onChanged?: () => Promise<void> }) {
+export function OrderDiscrepancyPanel({ api, orderId, orderVersion, events, onChanged, onDownloadOriginal }: { api: OrderDiscrepancyApi; orderId: string; orderVersion: number; events: OrderWorkflowResponse["events"]; onChanged?: () => Promise<void>; onDownloadOriginal?: (id: string) => Promise<void> }) {
   const resource = useOrderDiscrepancies(api, orderId, orderVersion), { data } = resource;
   const [selectedId, setSelectedId] = useState<string | null>(null), [newShipment, setNewShipment] = useState<string | null>(null);
   const [previousId, setPreviousId] = useState<string | null>(null), [editing, setEditing] = useState(false);
@@ -55,7 +55,7 @@ export function OrderDiscrepancyPanel({ api, orderId, orderVersion, events, onCh
     {data ? <DmFormSections><p>Заявление и согласование решения сохраняются отдельно от получения товара, оплаты и подписания документов.</p>
       {data.party === "BUYER" ? <div>{data.shipments.filter(row => row.eligible).map(row => <p key={row.id}><DmButton disabled={disabled} onClick={event => { trigger.current = event.currentTarget; setSelectedId(null); setNewShipment(row.id); setPreviousId(null); setEditing(true); }}>{`Сообщить о расхождении · ${row.number}`}</DmButton></p>)}</div> : null}
       {!data.discrepancies.length ? <p>Заявлений о расхождениях пока нет.</p> : data.discrepancies.map(row => <article key={row.id}><h3>{discrepancyKinds[row.statement.kind]} · {row.source.shipmentNumber}</h3><p>{discrepancyExecutionLabel(row, statusLabels[row.status])}</p><p>{row.statement.reason}</p><DmButton onClick={event => { trigger.current = event.currentTarget; setSelectedId(row.id); setNewShipment(null); setEditing(false); }}>{`Открыть заявление · ${row.source.shipmentNumber} · редакция ${row.version}`}</DmButton></article>)}
-      <DmButton disabled={resource.loading} onClick={() => void resource.reload()}>Обновить список расхождений</DmButton>
+      {resource.error && !resource.conflict && !resource.uncertain ? <DmButton disabled={resource.loading} onClick={() => void resource.reload()}>Повторить загрузку расхождений</DmButton> : null}
     </DmFormSections> : null}
     <DmDialog open={open} mobileFullscreen title={newShipment ? "Новое заявление о расхождении" : "Заявление о расхождении"}
       onOpenChange={next => { if (!next && !resource.busy && !resource.uncertain) { setSelectedId(null); setNewShipment(null); setEditing(false); } }} onClosed={() => {
@@ -65,7 +65,7 @@ export function OrderDiscrepancyPanel({ api, orderId, orderVersion, events, onCh
       <div ref={content} tabIndex={-1}><DmFormSections>{feedback}
         {shipment && data ? <>
           {selected ? <div><p>{discrepancyExecutionLabel(selected, statusLabels[selected.status])} · {selected.source.shipmentNumber} · редакция {selected.version}</p>
-            <p>{selected.source.documentId ? `Исходная накладная: версия ${selected.source.documentVersion}. Контрольная сумма: ${selected.source.documentChecksum ?? "не указана"}` : "Исходная выпущенная накладная отсутствует."}</p>
+            <p style={{ overflowWrap: "anywhere" }}>{selected.source.documentId ? `Исходная накладная ${selected.source.documentNumber ?? ""} · версия ${selected.source.documentVersion}. SHA-256: ${selected.source.documentChecksum ?? "не указан"}` : "Исходная выпущенная накладная отсутствует."}</p>
             {selected.previousDiscrepancyId ? <p>Новая редакция после отклонения. Предыдущее заявление сохранено в списке.</p> : null}
             <DiscrepancyComparison claim={selected} />
             <p>{selected.statement.reason}</p><p>Предложение клиники: {discrepancyResolutions[selected.statement.requestedResolution]}.</p>
@@ -89,7 +89,7 @@ export function OrderDiscrepancyPanel({ api, orderId, orderVersion, events, onCh
           {selected?.resupply ? <OrderResupplyPanel key={selected.id} claim={selected} supplier={data.party === "SUPPLIER"} disabled={disabled} events={events}
             onDispatch={details => command({ ...existing(), action: "DISPATCH_RESUPPLY", ...details })}
             onShipment={id => { shipmentFocus.current = id; setSelectedId(null); setNewShipment(null); }} /> : null}
-          {selected?.resupply && api.getResupplyDocuments && api.prepareResupplyDocument && api.downloadResupplyDocument ? <ResupplyDocumentPanel key={selected.id} api={api as ResupplyDocumentApi} orderId={orderId} discrepancyId={selected.id} revision={orderVersion} /> : null}
+          {selected?.resupply && api.getResupplyDocuments && api.prepareResupplyDocument && api.downloadResupplyDocument ? <ResupplyDocumentPanel key={selected.id} api={api as ResupplyDocumentApi} orderId={orderId} discrepancyId={selected.id} revision={orderVersion} onDownloadOriginal={onDownloadOriginal} /> : null}
           {selected ? <div><h3>История заявления</h3><ol>{selected.events.map(event => {
             const details = event.details && typeof event.details === "object" ? event.details as Record<string, unknown> : {};
             return <li key={event.id}><p>{formatDate(event.createdAt, true)} — {eventLabels[event.action] ?? event.action} · редакция {event.version}</p>

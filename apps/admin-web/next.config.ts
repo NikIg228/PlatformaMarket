@@ -3,6 +3,7 @@ import { frontendDeploymentEnvironment } from "@marketplace/schemas";
 import path from "node:path";
 
 const nextConfig: NextConfig = {
+  agentRules: false,
   env: frontendDeploymentEnvironment(process.env),
   outputFileTracingRoot: path.join(process.cwd(), "../.."),
   allowedDevOrigins: ["127.0.0.1", "localhost", "dentmarket.localhost", "marketplace.localhost", "buyer.localhost", "supplier.localhost", "admin.localhost"],

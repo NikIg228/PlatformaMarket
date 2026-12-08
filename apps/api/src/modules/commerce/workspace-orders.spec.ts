@@ -41,4 +41,11 @@ describe("workspace order queues", () => {
     await expect(service.orders(id, "supplier", workspaceOrderQuerySchema.parse({}))).rejects.toThrow("Organization");
     expect(db.supplierOrder.findMany).not.toHaveBeenCalled();
   });
+  it.each([['supplier','Актуализировать условия'],['buyer','Ожидаем актуализацию поставщика']] as const)("shows the next expiry action for %s",async(role,label)=>{
+    const {service,db,row}=fixture();
+    db.supplierOrder.findMany.mockResolvedValue([{...row,status:'CONFIRMED',proposalState:'REVIEW_REQUIRED',transferClaims:[]}]);
+    const result=await service.orders(id,role,workspaceOrderQuerySchema.parse({group:'attention'}));
+    expect(result.items[0].nextAction).toBe(label);
+    if(role==='supplier')expect(JSON.stringify(db.supplierOrder.findMany.mock.calls[0][0].where)).toContain('REVIEW_REQUIRED');
+  });
 });

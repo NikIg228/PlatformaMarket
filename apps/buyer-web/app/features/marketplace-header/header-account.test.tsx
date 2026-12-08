@@ -9,7 +9,6 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock("react", async original => ({ ...await original<typeof import("react")>(), useState: () => [state.slots.shift(), vi.fn()] }));
 vi.mock("../../use-buyer-session", () => ({ useBuyerSession: () => state.buyer }));
-vi.mock("../../personal-session", () => ({ usePersonalSession: () => state.personal, personalSessionStore: { retry: vi.fn() } }));
 vi.mock("../../public-links", () => ({ loginUrl: "/login" }));
 vi.mock("@marketplace/ui/loading-state", async () => {
   const { createElement } = await import("react");
@@ -32,6 +31,7 @@ beforeEach(() => {
   state.buyer = { ready: true, session: null };
   state.personal = { ready: true, error: null, session: { user: { id: "user", displayName: "Nikita Dent" } } };
 });
+afterEach(() => vi.unstubAllGlobals());
 describe("catalog header cart", () => {
   it("links the verified clinic to its cart in the catalog", () => {
     const clinic = session(["BUYER"]);
@@ -49,7 +49,6 @@ describe("catalog header cart", () => {
   });
 });
 
-afterEach(() => vi.unstubAllGlobals());
 describe("account navigation follows verified workspace, independently of cart mode", () => {
   it.each(["personal", "organization"])("opens the supplier workspace with %s purchase mode", mode => {
     vi.stubGlobal("window", { sessionStorage: { getItem: () => mode } });
@@ -69,10 +68,10 @@ describe("account navigation follows verified workspace, independently of cart m
     expect(html).toContain('href="/login?returnTo=%2Fsupplier"');
     expect(html).not.toContain("Старая клиника");
   });
-  it("opens the personal section only after confirming there is no workspace", () => {
+  it("requires workspace login instead of a personal shopping account", () => {
     const html = render(null);
-    expect(html).toContain('href="/personal/cart"');
-    expect(html).toContain("Nikita Dent · Личный кабинет");
+    expect(html).toContain("Войти");
+    expect(html).not.toContain("/personal/cart");
   });
   it("offers a choice for a dual-capability organization", () => {
     const html = render(session(["BUYER", "SUPPLIER"]));
@@ -91,16 +90,6 @@ describe("account navigation follows verified workspace, independently of cart m
     const current = session(["SUPPLIER"]); current.activeOrganizationId = "removed";
     expect(render(current)).toContain("Повторить");
     expect(render(current)).not.toContain("/personal/cart");
-  });
-  it("waits for the personal identity and exposes its errors", () => {
-    state.personal.ready = false;
-    expect(render(null)).toContain("Кабинет жүктелуде…");
-    state.personal.ready = true; state.personal.error = "offline";
-    expect(render(null)).toContain("Повторить");
-  });
-  it("keeps a verified supplier workspace available when the personal request fails", () => {
-    state.personal.error = "offline";
-    expect(render(session(["SUPPLIER"]))).toContain('href="/login?returnTo=%2Fsupplier"');
   });
   it("offers login to a signed-out visitor", () => {
     state.personal.session = null;

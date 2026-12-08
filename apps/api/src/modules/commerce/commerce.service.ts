@@ -1,7 +1,12 @@
+import {offerDeliveryAvailability} from '../logistics/delivery-availability';
 import { fullyReceived } from "../trust-commerce/order-review-eligibility";
+import { CartDeliveryService } from '../logistics/cart-delivery.service';
+import { v5 as uuidv5 } from "uuid";
+import { createPurchaseDraftSchema, orderQuantitySchema, orderLineQuantityLimit, parseFulfillmentQuantity, type CreatePurchaseDraftRequest } from "@marketplace/schemas";
 import { orderConfirmationConflict } from "./order-confirmation-conflict";
+import { revalidateOrderConfirmation } from "./order-confirmation-revalidation";
 import { supplierCalendarSnapshot } from "./supplier-calendar.service";
-import { supplierResponseDeadline } from "./supplier-calendar-rules";
+import { supplierProcessingStart, supplierResponseDeadline } from "./supplier-calendar-rules";
 import { waybillPreviewVisibility } from "../documents/shipment-waybill.rules";
 import { createActiveCart } from "./create-active-cart";
 import { metricFact, recordCheckoutMetrics } from "./commerce-metric-facts";
@@ -57,6 +62,7 @@ export class CommerceService {
     private readonly supplierAccess: SupplierAccessService,
     private readonly compliance: ComplianceService,
     private readonly agreements: MarketplaceAgreementsService,
+    private readonly cartDelivery?: CartDeliveryService,
   ) {}
 
   private async isOperator(organizationId: string) {
@@ -118,6 +124,8 @@ export class CommerceService {
       expectedCurrency,
       db,
     );
+    const availability=await offerDeliveryAvailability(db,[offerId]);
+    if(!availability[0]?.methods.length)throw new ConflictException('Для товара не настроен доступный способ получения. Выберите другое предложение.');
     if (!current.balance)
       throw new ConflictException(
         "No fresh warehouse balance can fulfill this quantity",
@@ -224,6 +232,45 @@ export class CommerceService {
     return createActiveCart(this.prisma, buyerOrganizationId, input, context);
   }
 
+  async getCart(cartId: string, context: SupplierActorContext) {
+    return this.requireCart(cartId, context);
+  }
+
+  async createPurchaseDraft(buyerOrganizationId: string, input: CreatePurchaseDraftRequest, context: SupplierActorContext) {
+    await this.assertBuyerAccess(buyerOrganizationId, context);
+    await assertOrganizationProfileComplete(this.prisma, buyerOrganizationId);
+    const id = uuidv5(`${buyerOrganizationId}:${context.actorId}:${input.requestId}`, '37e00de1-8a51-4b37-a87f-e11e21b978fd');
+    const replay = async () => {
+      const existing = await this.prisma.cart.findUnique({ where: { id } });
+      if (!existing) return null;
+      const saved = createPurchaseDraftSchema.safeParse(existing.purchaseDraftRequest);
+      if (existing.buyerOrganizationId !== buyerOrganizationId || existing.createdById !== context.actorId || !saved.success || saved.data.offerId !== input.offerId || saved.data.quantity !== input.quantity)
+        throw new ConflictException('Purchase request key was already used with different content');
+      return this.requireCart(id, context);
+    };
+    const existing = await replay();
+    if (existing) return existing;
+    const resolved = await this.resolveOffer(buyerOrganizationId, input.offerId, input.quantity, context);
+    try {
+      await this.prisma.$transaction(async tx => {
+        await tx.cart.create({ data: { id, buyerOrganizationId, createdById: context.actorId,
+          status: 'DRAFT', currency: resolved.decision.currency!, purchaseDraftRequest: input,
+          items: { create: { offerId: input.offerId, quantity: input.quantity,
+            unitPriceMinor: resolved.decision.amountMinor!, totalPriceMinor: resolved.total,
+            currency: resolved.decision.currency!, priceSource: resolved.decision.source,
+            priceRuleId: resolved.decision.ruleId, pricingSnapshot: resolved.pricingSnapshot } },
+        } });
+        await tx.auditLog.create({ data: { ...context, action: 'purchase.draft.created', entityType: 'Cart', entityId: id, after: input } });
+      });
+    } catch (error) {
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error;
+      const raced = await replay();
+      if (raced) return raced;
+      throw error;
+    }
+    return this.requireCart(id, context);
+  }
+
   private async requireCart(cartId: string, context: SupplierActorContext) {
     const owner = await this.prisma.cart.findUnique({ where: { id: cartId }, select: { buyerOrganizationId: true } });
     if (!owner) throw new NotFoundException("Cart not found");
@@ -242,16 +289,39 @@ export class CommerceService {
   }
 
   private assertCartVersion(cart: { version: number; status: string; checkout: unknown }, version = cart.version) {
-    if (cart.status !== "ACTIVE" || cart.checkout || cart.version !== version) throw this.cartConflict();
+    if (!["ACTIVE", "DRAFT"].includes(cart.status) || cart.checkout || cart.version !== version) throw this.cartConflict();
   }
 
-  private async claimCartVersion(tx: Prisma.TransactionClient, cartId: string, version: number) {
+  private async claimCartVersion(tx: Prisma.TransactionClient, cartId: string, version: number, status: "ACTIVE" | "DRAFT" | "CHECKED_OUT" | "ABANDONED" = "ACTIVE") {
     // Parent row is the serialization point for all item writes and checkout.
     const claimed = await tx.cart.updateMany({
-      where: { id: cartId, version, status: "ACTIVE", checkout: { is: null } },
+      where: { id: cartId, version, status, checkout: { is: null } },
       data: { version: { increment: 1 } },
     });
     if (claimed.count !== 1) throw this.cartConflict();
+  }
+
+  async postponeItem(cartId:string,itemId:string,input:CartVersionRequest,context:SupplierActorContext){
+    const cart=await this.requireCart(cartId,context);
+    const targetId=uuidv5(`postpone:${cart.buyerOrganizationId}:${cartId}:${itemId}:${input.expectedVersion}`,'37e00de1-8a51-4b37-a87f-e11e21b978fd');
+    const existing=await this.prisma.cart.findUnique({where:{id:targetId}});
+    if(existing)return this.requireCart(targetId,context);
+    this.assertCartVersion(cart,input.expectedVersion);
+    const item=cart.items.find(row=>row.id===itemId);
+    if(!item)throw new NotFoundException('Позиция не найдена в этой корзине');
+    try {
+      await this.prisma.$transaction(async tx=>{
+        await this.claimCartVersion(tx,cart.id,input.expectedVersion,cart.status);
+        await tx.cart.create({data:{id:targetId,buyerOrganizationId:cart.buyerOrganizationId,createdById:context.actorId,status:'DRAFT',currency:cart.currency,
+          items:{create:{offerId:item.offerId,quantity:item.quantity,unitPriceMinor:item.unitPriceMinor,totalPriceMinor:item.totalPriceMinor,currency:item.currency,priceSource:item.priceSource,priceRuleId:item.priceRuleId,pricingSnapshot:item.pricingSnapshot as Prisma.InputJsonValue}}}});
+        await tx.cartItem.delete({where:{id:itemId}});
+        await tx.auditLog.create({data:{...context,action:'cart.item.postponed',entityType:'Cart',entityId:cart.id,before:{itemId,version:cart.version},after:{targetCartId:targetId,version:cart.version+1}}});
+      });
+    } catch(error) {
+      if(await this.prisma.cart.findUnique({where:{id:targetId}}))return this.requireCart(targetId,context);
+      throw error;
+    }
+    return this.requireCart(targetId,context);
   }
 
   async changeItem(cartId: string, itemId: string, input: UpdateCartItemRequest | CartVersionRequest, context: SupplierActorContext) {
@@ -259,11 +329,13 @@ export class CommerceService {
     this.assertCartVersion(cart, input.expectedVersion);
     const item = cart.items.find(candidate => candidate.id === itemId);
     const quantity = "quantity" in input ? input.quantity : undefined;
+    if (quantity !== undefined && !orderQuantitySchema.safeParse(quantity).success)
+      throw new BadRequestException("Количество должно быть больше 0 и не более 100, до 6 знаков после запятой");
     if (!item && quantity !== undefined) throw new NotFoundException("Позиция не найдена в этой корзине");
     // Retrying an already satisfied operation at the CURRENT version is a no-op.
     if (!item || (quantity !== undefined && item.quantity.eq(quantity))) return cart;
     return this.prisma.$transaction(async tx => {
-      await this.claimCartVersion(tx, cart.id, input.expectedVersion);
+      await this.claimCartVersion(tx, cart.id, input.expectedVersion, cart.status);
       if (quantity === undefined) await tx.cartItem.delete({ where: { id: item.id } });
       else await tx.cartItem.update({ where: { id: item.id }, data: {
         quantity, totalPriceMinor: calculateLineTotal(item.unitPriceMinor.toString(), quantity),
@@ -292,7 +364,7 @@ export class CommerceService {
       cart.currency,
     );
     return this.prisma.$transaction(async (tx) => {
-      await this.claimCartVersion(tx, cartId, cart.version);
+      await this.claimCartVersion(tx, cartId, cart.version, cart.status);
       const item = await tx.cartItem.upsert({
         where: { cartId_offerId: { cartId, offerId: input.offerId } },
         update: {
@@ -331,7 +403,7 @@ export class CommerceService {
 
   async validateCart(cartId: string, context: SupplierActorContext) {
     const cart = await this.requireCart(cartId, context);
-    if (cart.status !== "ACTIVE")
+    if (!["ACTIVE", "DRAFT"].includes(cart.status))
       throw new ConflictException("Only an active cart can be validated");
     return (await this.resolveCart(cart, context)).validation;
   }
@@ -429,7 +501,7 @@ export class CommerceService {
     if (acceptedItems?.some(({ cartItemId }) => !cart.items.some(({ id }) => id === cartItemId)))
       throw new BadRequestException("Accepted item does not belong to this cart");
     await this.prisma.$transaction(async (tx) => {
-      await this.claimCartVersion(tx, cartId, cart.version);
+      await this.claimCartVersion(tx, cartId, cart.version, cart.status);
       const current = await this.resolveCart(cart, context, tx);
       const resolved = current.lines.filter(
         (line): line is typeof line & { result: NonNullable<typeof line.result> } => line.result !== null,
@@ -492,14 +564,17 @@ export class CommerceService {
         );
       return this.getCheckout(cart.checkout.id, context);
     }
-    if (cart.status !== "ACTIVE")
+    if (!["ACTIVE", "DRAFT"].includes(cart.status))
       throw new ConflictException("Cart is not active");
+    if (cart.status === "DRAFT" && !input.deliveryRequest && !input.deliveryPlan)
+      throw new BadRequestException('Укажите способ доставки перед отправкой поставщику');
     this.assertCartVersion(cart, input.expectedVersion);
     if (cart.items.length === 0) throw new BadRequestException("Cart is empty");
     let created: {
       checkoutId: string;
       supplierCount: number;
       hasPromotions: boolean;
+      orders: Array<{id: string; supplierOrganizationId: string; responseStartedAt: Date}>;
       reservations: Array<{
         supplierOrganizationId: string;
         balanceId: string;
@@ -511,7 +586,20 @@ export class CommerceService {
     try {
       created = await this.prisma.$transaction(
         async (tx) => {
-          await this.claimCartVersion(tx, cartId, cart.version);
+          await this.claimCartVersion(tx, cartId, cart.version, cart.status);
+          if(input.deliveryPlan && input.deliveryRequest) throw new BadRequestException("Выберите один план доставки.");
+          const requestedPlan=input.deliveryPlan??(input.deliveryRequest?[...new Set(cart.items.map(x=>x.offer.supplierOrganizationId))].map(supplier=>({offerIds:cart.items.filter(x=>x.offer.supplierOrganizationId===supplier).map(x=>x.offerId),request:input.deliveryRequest!})):undefined);
+          if (input.deliveryPlan && !this.cartDelivery) throw new ConflictException('Проверка плана доставки недоступна. Повторите позже.');
+          if (!requestedPlan && this.cartDelivery) await this.cartDelivery.assertPurchasable(tx,cartId,context);
+          const deliveryPlan=requestedPlan&&this.cartDelivery?await this.cartDelivery.preparePlan(tx,cartId,requestedPlan,context,cart.version+1):null;
+          let deliveryRequest = input.deliveryRequest;
+          let singleDeliveryWarehouseId: string | undefined;
+          if (input.deliveryRequest?.method === 'CDEK_SANDBOX'&&!deliveryPlan) {
+            if (!this.cartDelivery) throw new ConflictException('Расчёт доставки недоступен.');
+            const checked = await this.cartDelivery.assertSelection(tx, cartId, input.deliveryRequest, context, cart.version + 1);
+            deliveryRequest = {...input.deliveryRequest, snapshot:checked.snapshot};
+            singleDeliveryWarehouseId = checked.warehouseId;
+          }
           // All price/offer/packaging reads share this transaction's snapshot.
           // Never resolve prices again after validating the accepted cart.
           const resolved = await this.resolveCart(cart, context, tx);
@@ -532,6 +620,8 @@ export class CommerceService {
             (line): line is typeof line & { result: NonNullable<typeof line.result> } => line.result !== null,
           );
           for (const { result } of lines) {
+            const deliveryWarehouseId=deliveryPlan?.warehouses.get(result.offer.id) ?? singleDeliveryWarehouseId;
+            if (deliveryWarehouseId && (result.balance?.warehouseId !== deliveryWarehouseId || (result.promotion?.gift && result.promotion.gift.balance.warehouseId !== deliveryWarehouseId))) throw new ConflictException('Склад отгрузки изменился. Уточните транспортную упаковку у поставщика и пересчитайте доставку.');
             if (!result.balance) throw new ConflictException("No fresh warehouse balance can fulfill this quantity");
             await this.compliance.assertOfferAllowed(cart.buyerOrganizationId,
               result.offer.id, result.balance.warehouseId, result.lot?.id ?? null, context);
@@ -563,6 +653,7 @@ export class CommerceService {
             itemId: string;
           }> = [];
           let sequence = 0;
+          const orders: Array<{id: string; supplierOrganizationId: string; responseStartedAt: Date}> = [];
           for (const [supplierOrganizationId, supplierLines] of groups) {
             sequence += 1;
             const subtotal = supplierLines.reduce(
@@ -580,9 +671,14 @@ export class CommerceService {
               orderBy: { endsAt: "desc" },
             });
             const responseCalendar = await supplierCalendarSnapshot(tx, supplierOrganizationId);
-            const responseStartedAt = new Date();
+            const responseStartedAt = supplierProcessingStart(new Date(), responseCalendar.calendar);
+            const buyerMembership = cart.createdById ? await tx.organizationMembership.findUnique({
+              where: { userId_organizationId: { userId: cart.createdById, organizationId: cart.buyerOrganizationId } }, select: { branchId: true },
+            }) : null;
             const order = await tx.supplierOrder.create({
               data: {
+                deliveryRequest: deliveryPlan?.requests.get(supplierOrganizationId) ?? deliveryRequest ?? Prisma.DbNull,
+                buyerBranchId: buyerMembership?.branchId ?? null,
                 responseCalendar: responseCalendar as unknown as Prisma.InputJsonValue,
                 responseStartedAt,
                 responseDeadlineAt: supplierResponseDeadline(responseStartedAt, responseCalendar.calendar),
@@ -596,6 +692,7 @@ export class CommerceService {
                 currency: cart.currency,
               },
             });
+            orders.push({id: order.id, supplierOrganizationId, responseStartedAt});
             for (const { item, result } of supplierLines) {
               if (!result.balance) throw new ConflictException("No fresh warehouse balance can fulfill this quantity");
               const orderItem = await tx.supplierOrderItem.create({
@@ -663,7 +760,7 @@ export class CommerceService {
               },
             },
           });
-          return { checkoutId: checkout.id, supplierCount: groups.size, reservations, hasPromotions: lines.some(line => Boolean(line.result.promotion)) };
+          return { checkoutId: checkout.id, supplierCount: groups.size, reservations, orders, hasPromotions: lines.some(line => Boolean(line.result.promotion)) };
         },
         { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
       );
@@ -755,6 +852,13 @@ export class CommerceService {
         data: { status: "COMPLETED" },
       });
       await recordCheckoutMetrics(tx, created.checkoutId);
+      for (const order of created.orders) {
+        await tx.outboxEvent.create({data: {
+          aggregateType: 'SupplierOrder', aggregateId: order.id, eventType: 'SupplierOrderCreated',
+          availableAt: order.responseStartedAt,
+          payload: {supplierOrganizationId: order.supplierOrganizationId, supplierOrderId: order.id, notificationAt: order.responseStartedAt.toISOString()},
+        }});
+      }
       await tx.cart.update({
         where: { id: cartId },
         data: { status: "CHECKED_OUT", version: { increment: 1 } },
@@ -917,6 +1021,7 @@ export class CommerceService {
       },
     });
     if (!order) throw new NotFoundException("Supplier order not found");
+    if ((order.proposalState ?? "NONE") !== "NONE") throw new ConflictException("Для этого заказа используйте актуальное предложение изменений");
     await this.supplierAccess.assertCanManage(
       order.supplierOrganizationId,
       context,
@@ -934,6 +1039,8 @@ export class CommerceService {
       );
     const normalized = order.items.map((item) => {
       const decision = decisions.get(item.id)!;
+      if (parseFulfillmentQuantity(String(decision.acceptedQuantity), orderLineQuantityLimit(item.quantity.toString(), item.giftForItemId)) === null)
+        throw new BadRequestException("Количество покупаемой позиции не может превышать 100 и заказанное; подарок ограничен условиями акции");
       return {
         item,
         acceptedQuantity: decision.acceptedQuantity,
@@ -952,6 +1059,7 @@ export class CommerceService {
         reason,
       })),
     );
+    if (status === "PARTIALLY_CONFIRMED") throw new ConflictException("Опубликуйте полное предложение изменений с окончательной стоимостью доставки");
     if (order.status !== "AWAITING_CONFIRMATION") {
       if (
         order.status === status &&
@@ -1055,9 +1163,13 @@ export class CommerceService {
           throw new ConflictException(
             "Supplier order quantity cannot change after payment processing starts",
           );
-        if (!current.checkout.paymentIntent && currentNormalized.some(({ item, acceptedQuantity }) => acceptedQuantity > 0 &&
-          (!item.reservation || item.reservation.status !== "ACTIVE" || (!item.reservation.externalReservation && item.reservation.expiresAt <= new Date()))))
-          throw new ConflictException("Срок локального резерва истёк или резерв освобождён. Обновите заказ перед подтверждением.");
+        if ((current.proposalState ?? "NONE") !== "NONE") throw new ConflictException("Для этого заказа используйте актуальное предложение изменений");
+        if (status === "CONFIRMED" && !current.checkout.paymentIntent) {
+          await revalidateOrderConfirmation(tx, current, this.inventory, context,
+            (offerId, quantity, itemId) => resolveCartOffer(tx, this.agreements, current.buyerOrganizationId, offerId, quantity, current.currency,
+              { orderId: current.id, checkoutId: current.checkoutId, itemId }),
+            (offerId, warehouseId, lotId) => this.compliance.assertOfferAllowed(current.buyerOrganizationId, offerId, warehouseId, lotId, context));
+        }
         for (const { item, acceptedQuantity } of currentNormalized) {
           const releaseQuantity = new Prisma.Decimal(item.quantity).minus(
             acceptedQuantity,

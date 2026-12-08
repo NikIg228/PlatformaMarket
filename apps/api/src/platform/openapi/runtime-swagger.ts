@@ -10,6 +10,7 @@ export function configureRuntimeSwagger(app: INestApplication, nodeEnvironment: 
     .setDescription("Industry-independent procurement core")
     .setVersion("0.1.0")
     .addBearerAuth({ type: "http", scheme: "bearer", bearerFormat: "JWT" }, "access-token")
+    .addCookieAuth("mp_refresh", { type: "apiKey", in: "cookie" }, "mp_refresh")
     .build();
   const document = registerCoreOpenApiSchemas(SwaggerModule.createDocument(app, config));
   SwaggerModule.setup("docs", app, document);

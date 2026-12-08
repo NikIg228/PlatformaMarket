@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ReactElement, ReactNode } from "react";
 import type { OrderWorkflowResponse } from "@marketplace/schemas";
 
-const harness = vi.hoisted(() => ({ slots: [] as unknown[], cursor: 0, effects: [] as (() => (() => void))[], allowed: true }));
+const harness = vi.hoisted(() => ({ slots: [] as unknown[], cursor: 0, effects: [] as (() => (() => void))[], allowed: true, canUpload: true }));
 vi.mock("react", async original => ({
   ...await original<typeof import("react")>(),
   useState: (initial: unknown) => {
@@ -19,7 +19,7 @@ vi.mock("react", async original => ({
   useCallback: (callback: unknown) => callback,
   useEffect: (callback: () => (() => void)) => { harness.effects.push(callback); },
 }));
-vi.mock("./permissions", () => ({ usePermissions: () => () => harness.allowed }));
+vi.mock("./permissions", () => ({ usePermissions: () => (...required: string[]) => harness.allowed && (harness.canUpload || !required.includes("document.upload")) }));
 vi.mock("@fluentui/react-components", () => ({ Tab: "tab" }));
 vi.mock("./actions", () => ({ DmButton: "button", DmDisclosureSummary: "summary" }));
 vi.mock("./primitives", () => ({ DmFeedback: "feedback", LoadingState: "loading", Section: "section" }));
@@ -50,9 +50,9 @@ function find(node: ReactNode, type: unknown): Element | undefined {
 }
 let snapshot: OrderWorkflowResponse;
 const api = { getOrderWorkflow: vi.fn(), executeOrderWorkflow: vi.fn(), uploadDocument: vi.fn() };
-function render() {
+function render(paymentOnly = false) {
   harness.cursor = 0;
-  const wrapper = OrderWorkflowWorkspace({ orderId: "order", organizationId: "buyer", api, onDownload: vi.fn() });
+  const wrapper = OrderWorkflowWorkspace({ orderId: "order", organizationId: "buyer", api, onDownload: vi.fn(), paymentOnly });
   return (wrapper.type as (props: typeof wrapper.props) => ReactElement)(wrapper.props);
 }
 const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
@@ -60,7 +60,7 @@ const feedback = () => find(render(), OrderWorkflowFeedback)!.props;
 let cleanup: (() => void) | undefined;
 beforeEach(async () => {
   vi.useFakeTimers();
-  harness.slots = []; harness.effects = []; harness.allowed = true;
+  harness.slots = []; harness.effects = []; harness.allowed = true; harness.canUpload = true;
   vi.stubGlobal("navigator", { onLine: true });
   vi.stubGlobal("document", { hidden: false });
   vi.stubGlobal("window", { addEventListener: vi.fn(), removeEventListener: vi.fn() });
@@ -70,6 +70,41 @@ beforeEach(async () => {
   render(); cleanup = harness.effects[0](); await flush();
 });
 afterEach(() => { cleanup?.(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+it("payment-only surface retains transfer commands and unknown-result recovery without unrelated tabs", async () => {
+  snapshot={...snapshot,status:'AWAITING_PAYMENT',invoiceDocumentId:'invoice'};
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(find(render(true),'tabs')).toBeUndefined();
+  expect(find(render(true),'upload')).toBeDefined();
+  api.executeOrderWorkflow.mockRejectedValueOnce(new TypeError('response lost'));
+  await (find(render(true),TransferReviewPanel)!.props.perform as (action:object)=>Promise<void>)({action:'OPEN_PAYMENT_DISPUTE',claimId:'claim',reason:'Поступление не подтверждено'});
+  const original=api.executeOrderWorkflow.mock.calls[0][1];
+  const recovery=find(render(true),OrderWorkflowFeedback)!.props;
+  expect(recovery.recovery).toBe(true);
+  api.executeOrderWorkflow.mockResolvedValueOnce({orderId:'order',version:4});
+  (recovery.retry as ()=>void)();await flush();
+  expect(api.executeOrderWorkflow.mock.calls[1][1]).toEqual(original);
+});
+
+it("reports a transfer without requiring document upload and resets the date only after recovery succeeds", async () => {
+  harness.canUpload = false;
+  snapshot = { ...snapshot, status: "AWAITING_PAYMENT", invoiceDocumentId: "invoice" };
+  await vi.advanceTimersByTimeAsync(5000);
+  const upload = () => find(render(true), "upload")!.props;
+  (upload().setPaidAt as (value: string) => void)("2026-10-01T09:00");
+  api.executeOrderWorkflow.mockRejectedValueOnce(new TypeError("response lost"));
+  await (upload().submit as () => Promise<void>)();
+  const original = api.executeOrderWorkflow.mock.calls[0][1];
+  expect(original).toMatchObject({ action: "REPORT_TRANSFER", invoiceDocumentId: "invoice", amountMinor: "100" });
+  expect(original).not.toHaveProperty("documentId");
+  expect(api.uploadDocument).not.toHaveBeenCalled();
+  expect(upload().paidAt).toBe("2026-10-01T09:00");
+  api.executeOrderWorkflow.mockResolvedValueOnce({ orderId: "order", version: 4 });
+  (feedback().retry as () => void)();
+  await flush();
+  expect(api.executeOrderWorkflow.mock.calls[1][1]).toBe(original);
+  expect(upload().paidAt).toBe("");
+});
 
 it("opens an unfinished return without overriding the user's subsequent tab choice", async () => {
   snapshot = { ...snapshot, status: "DELIVERED", returns: [{ status: "REQUESTED" }] } as OrderWorkflowResponse;

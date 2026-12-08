@@ -13,7 +13,7 @@ Select by behavior and blast radius. Docs/rules need links, examples, consistenc
 
 Backend changes need focused isolated tests after each coherent service/API/state transition before dependent work; completion adds affected/dependent suites, API types/build and applicable Prisma validate/migration/upgrade checks. Include happy/invalid, role/tenant, exact money/stock, rollback, concurrency, idempotency and recovery where affected.
 
-UI changes need affected build/types and actual reachable behavior. Capture and visually inspect screenshots/computed styles, exercise controls and applicable states/locales/keyboard/viewports under the personal UI rules and project design system. Shared changes require representative consumers; browser absence remains unverified.
+Shared changes require representative consumers.
 
 Keep mandatory purchase-contract, PostgreSQL, runtime-split, production-config and composition gates from Workflow when their risk applies. Full E2E/release is for the explicit candidate/cross-cutting boundary, not routine completion or a large file count. Do not pass unsupported filtering flags or bypass alias prerequisites.
 

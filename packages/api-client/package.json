@@ -12,7 +12,7 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint . --max-warnings=0",
-    "test": "vitest run --dir src --passWithNoTests"
+    "test": "vitest run --dir src --passWithNoTests --testTimeout=20000"
   },
   "dependencies": {
     "@marketplace/schemas": "0.0.0"

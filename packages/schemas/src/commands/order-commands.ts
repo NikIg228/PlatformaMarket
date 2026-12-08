@@ -1,10 +1,13 @@
 import { z } from "zod";
+import { ORDER_QUANTITY_STEP } from "../order-quantity.js";
+
+export const orderDecisionReasonCodeSchema = z.enum(["PRICE", "STOCK", "OTHER"]);
 
 export const confirmSupplierOrderSchema = z.object({
   decisions: z.array(z.object({
     itemId: z.uuid(),
-    acceptedQuantity: z.number().nonnegative().max(1_000_000),
-    reasonCode: z.enum(["PRICE", "STOCK", "OTHER"]).optional(),
+    acceptedQuantity: z.number().nonnegative().max(1_000_000).multipleOf(ORDER_QUANTITY_STEP),
+    reasonCode: orderDecisionReasonCodeSchema.optional(),
     reason: z.string().trim().min(3).max(500).optional(),
   })).min(1).max(500),
 }).superRefine(({ decisions }, context) => {

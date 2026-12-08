@@ -132,6 +132,9 @@ test("A12 production list measurement with 1000 owned records", async ({ page, r
     const boundary = await db.supplierOrder.findUniqueOrThrow({ where: { id: boundaryId } });
     await db.supplierOrder.delete({ where: { id: boundaryId } });
     const inserted = await db.supplierOrder.create({ data: { ...boundary, responseCalendar: boundary.responseCalendar ?? Prisma.DbNull,
+      manualInvoiceCalendar: boundary.manualInvoiceCalendar ?? Prisma.DbNull,
+      agreedProposalSnapshot: boundary.agreedProposalSnapshot ?? Prisma.DbNull,
+      deliveryRequest: boundary.deliveryRequest ?? Prisma.DbNull,
       id: randomUUID(), orderNumber: `NEW-${key}`, createdAt: new Date() } });
     const next = await get(routes[1].url + "?limit=100&cursor=" + encodeURIComponent(first.nextCursor));
     expect(next.items).toHaveLength(100);

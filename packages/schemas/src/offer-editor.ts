@@ -15,7 +15,10 @@ export const offerOptionSchema = z.object({
   })),
 });
 export const offerOptionsResponseSchema = z.object({ items: z.array(offerOptionSchema), nextCursor: z.uuid().nullable() });
-export const supplierWarehouseListSchema = z.array(z.object({ id: z.uuid(), name: z.string(), status: z.string() }));
+export const supplierWarehouseListSchema = z.array(z.object({
+  id: z.uuid(), name: z.string(), status: z.string(),
+  code: z.string().optional(), cityId: z.uuid().nullish(), addressLine: z.string().nullish(),
+}));
 export const supplierOfferCreatedSchema = z.object({ id: z.uuid(), version: z.number().int().positive() });
 export const productCandidateSubmittedSchema = z.object({
   candidate: z.object({ id: z.uuid(), status: z.string() }),

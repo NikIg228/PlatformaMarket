@@ -12,7 +12,7 @@ import { ApiCoreBody, ApiCoreErrors, ApiCoreProtected, ApiCoreResponse } from ".
 @Controller("identity/mfa")
 export class MfaController {
   constructor(private readonly mfa: MfaService, private readonly sessions: AuthSessionsService) {}
-  private context(actorId: string, organizationId: string) { return { actorId, organizationId }; }
+  private context(actorId: string, organizationId?: string) { return { actorId, organizationId }; }
 
   @Get()
   @ApiCoreResponse("MfaStatus")

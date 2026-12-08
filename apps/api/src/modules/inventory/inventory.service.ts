@@ -207,9 +207,9 @@ export class InventoryService {
     if (!current)
       throw new NotFoundException("Inventory reservation not found");
     if (current.status !== "ACTIVE") return current;
-    const currentQuantity = Number(current.quantity);
-    const releaseQuantity = quantity ?? currentQuantity;
-    if (releaseQuantity <= 0 || releaseQuantity > currentQuantity)
+    const currentQuantity = current.quantity;
+    const releaseQuantity = quantity === undefined ? currentQuantity : new Prisma.Decimal(quantity);
+    if (!releaseQuantity.isFinite() || releaseQuantity.lte(0) || releaseQuantity.gt(currentQuantity))
       throw new BadRequestException(
         "Release quantity must be positive and cannot exceed the active reservation",
       );
@@ -218,15 +218,13 @@ export class InventoryService {
     const balance = await tx.inventoryBalance.findUniqueOrThrow({
       where: { id: current.inventoryBalanceId },
     });
-    const nextAvailable =
-      Number(balance.quantityAvailable) +
-      (shouldRestoreAvailability ? releaseQuantity : 0);
+    const nextAvailable = balance.quantityAvailable.plus(shouldRestoreAvailability ? releaseQuantity : 0);
     await tx.inventoryBalance.update({
       where: { id: balance.id },
       data: {
         quantityReserved: { decrement: releaseQuantity },
         quantityAvailable: nextAvailable,
-        availabilityStatus: availability(nextAvailable),
+        availabilityStatus: availability(nextAvailable.toNumber()),
         version: { increment: 1 },
       },
     });
@@ -242,17 +240,17 @@ export class InventoryService {
         },
       });
     }
-    const remaining = currentQuantity - releaseQuantity;
+    const remaining = currentQuantity.minus(releaseQuantity);
     const released = await tx.inventoryReservation.update({
       where: { id: reservationId },
       data:
-        remaining === 0 ? { status: "RELEASED" } : { quantity: remaining },
+        remaining.isZero() ? { status: "RELEASED" } : { quantity: remaining },
     });
     await tx.auditLog.create({
       data: {
         ...context,
         action:
-          remaining === 0
+          remaining.isZero()
             ? "inventory.reservation.released"
             : "inventory.reservation.reduced",
         entityType: "InventoryReservation",
@@ -266,14 +264,14 @@ export class InventoryService {
         aggregateType: "InventoryReservation",
         aggregateId: reservationId,
         eventType:
-          remaining === 0
+          remaining.isZero()
             ? "InventoryReservationReleased"
             : "InventoryReservationReduced",
         payload: {
           supplierOrganizationId: current.supplierOrganizationId,
           reservationId,
-          releasedQuantity: releaseQuantity,
-          remainingQuantity: remaining,
+          releasedQuantity: releaseQuantity.toNumber(),
+          remainingQuantity: remaining.toNumber(),
         },
       },
     });

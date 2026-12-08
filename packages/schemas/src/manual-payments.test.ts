@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { orderWorkflowCommandSchema } from "./order-workflow";
+import { orderTransferClaimSchema, orderWorkflowCommandSchema } from "./order-workflow";
 import { supplierPaymentPolicyFieldsSchema } from "./manual-payments";
 
 const id = "10000000-0000-4000-8000-000000000001";
@@ -10,6 +10,15 @@ describe("manual payment write contracts", () => {
       const result = orderWorkflowCommandSchema.parse({ ...base, action: "REPORT_TRANSFER", invoiceDocumentId: id, documentId: id, amountMinor, paidAt: "2026-10-01T00:00:00Z" });
       expect(result).toMatchObject({ amountMinor });
     }
+  });
+  it("accepts a report without proof and keeps document IDs typed on requests and responses", () => {
+    const paidAt = "2026-10-01T00:00:00Z";
+    const report = { ...base, action: "REPORT_TRANSFER", invoiceDocumentId: id, amountMinor: "1", paidAt };
+    expect(orderWorkflowCommandSchema.parse(report)).not.toHaveProperty("documentId");
+    expect(orderWorkflowCommandSchema.safeParse({ ...report, documentId: "invalid" }).success).toBe(false);
+    const claim = { id, invoiceDocumentId: id, amountMinor: "1", currency: "KZT", paidAt, comment: "", status: "PENDING", createdAt: paidAt, confirmedAt: null, confirmedById: null };
+    expect(orderTransferClaimSchema.parse({ ...claim, documentId: null }).documentId).toBeNull();
+    expect(orderTransferClaimSchema.parse({ ...claim, documentId: id }).documentId).toBe(id);
   });
   it("rejects zero, fractions, exponent notation and numeric money", () => {
     for (const receivedAmountMinor of ["0", "0.01", "1e2", "100000000000000000000", 100])

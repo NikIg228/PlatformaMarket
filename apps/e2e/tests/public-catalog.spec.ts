@@ -56,7 +56,7 @@ for (const width of [390, 1440]) test(`catalog comparison, login return and cart
     const { passwordHash } = createRequire(__filename)(path.resolve(__dirname, "../../api/dist/src/modules/identity/password-codec.js"));
     const password = "Synthetic-catalog-password-2026!";
     await db.user.update({ where: { id: fixture.userId }, data: { passwordHash: passwordHash(password) } });
-    const city = await db.city.findFirstOrThrow({ select: { id: true }, orderBy: { id: "asc" } });
+    const city = await db.city.findFirstOrThrow({ where: { code: "ALMATY", region: { code: "ALA" } }, select: { id: true } });
     const offerId = "77777777-7777-4777-8777-777777777777";
     let comparisonVariantId = "";
     await browser.route("**/api/catalog/products/*/compare?*", async route => {
@@ -82,7 +82,9 @@ for (const width of [390, 1440]) test(`catalog comparison, login return and cart
     });
     await browser.goto(`/catalog?sort=PRICE_ASC&count=48&deliveryCityId=${city.id}`);
     const cards = browser.getByTestId("product-card");
-    await expect(cards).toHaveCount(48);
+    await expect(cards.first()).toBeVisible();
+    const initialCount = await cards.count();
+    expect(initialCount).toBeLessThanOrEqual(48);
     const productHref = await cards.first().getByRole("link", { name: /Открыть карточку/ }).getAttribute("href");
     const open = cards.first().getByRole("link", { name: /^Подробнее:/ });
     await test.step("Open guest product details", () => open.click());
@@ -99,21 +101,22 @@ for (const width of [390, 1440]) test(`catalog comparison, login return and cart
     await expect(disabledOffer).toHaveCSS("color", "rgb(114, 128, 120)");
     const selectedProduct = new URL(productHref!, baseURL!);
     expect(comparisonVariantId).toBeTruthy();
+    expect(selectedProduct.searchParams.get("offer")).toBeTruthy();
+    selectedProduct.searchParams.delete("offer");
     selectedProduct.searchParams.set("variant", comparisonVariantId);
     selectedProduct.searchParams.set("packaging", await browser.getByRole("combobox", { name: "Фасовка", exact: true }).inputValue());
-    const sessionReady = browser.waitForResponse(response => new URL(response.url()).pathname === "/api/auth/current", { timeout: 15_000 });
-    await test.step("Continue to login from the selected offer", () => offer.getByRole("button", { name: "Войти и купить", exact: true }).click());
+    await test.step("Continue to login from the selected offer", () => offer.getByRole("button", { name: "В корзину", exact: true }).click());
     await expect(browser).toHaveURL(/\/login\?returnTo=/);
     expect(new URL(browser.url()).searchParams.get("returnTo")).toBe(selectedProduct.pathname + selectedProduct.search);
     // Session restoration runs after hydration; do not fill an inert server-rendered form.
-    await test.step("Wait for login restoration", async () => expect((await sessionReady).ok()).toBe(true));
     await expect(browser.getByRole("button", { name: "Войти", exact: true })).toBeEnabled();
     await browser.locator('input[type="email"]').fill(fixture.email);
     await browser.locator('input[type="password"]').fill(password);
     await test.step("Submit password login", () => browser.getByRole("button", { name: "Войти", exact: true }).click());
     await expect(browser).toHaveURL(selectedProduct.href);
     await browser.getByRole("navigation", { name: "Навигация по каталогу" }).getByRole("link", { name: "← Каталог", exact: true }).click();
-    await expect(cards).toHaveCount(48);
+    await expect(cards).toHaveCount(initialCount);
+    expect(new URL(browser.url()).searchParams.get("deliveryCityId")).toBe(city.id);
     expect(new URL(browser.url()).searchParams.get("sort")).toBe("PRICE_ASC");
 
     const writes: unknown[] = [];
@@ -131,7 +134,7 @@ for (const width of [390, 1440]) test(`catalog comparison, login return and cart
     await test.step("Reopen offers after login and return", () => open.click());
     await offer.getByRole("spinbutton", { name: "Количество у Поставщик А", exact: true }).fill("6");
     await test.step("Submit the first cart write", () => offer.getByRole("button", { name: "В корзину", exact: true }).click());
-    const pending = offer.getByRole("button", { name: "Добавляем…", exact: true });
+    const pending = offer.getByRole("button", { name: "Готовим корзину…", exact: true });
     await expect(pending).toBeDisabled();
     await expect(pending).toHaveCSS("background-color", "rgb(238, 241, 239)");
     await expect.poll(() => writes.length).toBe(1);

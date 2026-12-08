@@ -73,12 +73,6 @@ export default function Products() {
   const open = (item: WorkspaceOffer, target: HTMLElement) => { trigger.current = target; setOffer(item); };
   return <div className={styles.page}>
     <ProductActions />
-    {canTax ? <div className={styles.taxActions}>
-      <DmButton disabled={selectingTax || resource.loading} onClick={() => void selectAllTax()}>{selectingTax ? "Выбираем товары…" : "Выбрать найденные для НДС"}</DmButton>
-      <OfferVatBulk offerIds={taxIds} onChanged={async () => { setTaxIds([]); await resource.refreshAfterWrite(); }} />
-      {taxIds.length ? <DmButton appearance="subtle" onClick={() => setTaxIds([])}>Снять выбор</DmButton> : null}
-      {taxError ? <ErrorState description={taxError} /> : null}
-    </div> : null}
     {selectedOfferId && selected.error ? <ErrorState description={selected.error} action={<DmButton onClick={() => void selected.refresh()}>Повторить загрузку предложения</DmButton>} /> : null}
     <section className={styles.listPanel} aria-label="Список товаров">
       <div className={styles.filters}>
@@ -86,6 +80,12 @@ export default function Products() {
         <div className={styles.statusFilter} data-open={filterOpen}><DmDropdown aria-label="Публикация" value={status} onChange={(_, data) => { navigation.reset(); setStatus(data.value as typeof status); }}><option value="">Все статусы</option><option value="published">В каталоге</option><option value="hidden">Не опубликованы</option></DmDropdown></div>
       </div>
       <div className={styles.listHeader}><DmTabList selectedValue={attentionOnly ? "attention" : "all"} onTabSelect={(_, data) => { navigation.reset(); setAttentionOnly(data.value === "attention"); }} aria-label="Актуальность товаров"><Tab value="all">Все товары</Tab><Tab value="attention">Требуют внимания</Tab></DmTabList><DmButton className={styles.statusToggle} icon={<Filter20Regular />} appearance={status ? "primary" : "secondary"} aria-label="Фильтр публикации" aria-expanded={filterOpen} onClick={() => setFilterOpen(value => !value)} /><ResourceStatus resource={resource} /></div>
+      {canTax && (visible.some(eligible) || taxIds.length > 0) ? <div className={styles.taxActions}>
+        <DmButton disabled={selectingTax || resource.loading} onClick={() => void selectAllTax()}>{selectingTax ? "Выбираем товары…" : "Выбрать найденные для НДС"}</DmButton>
+        <OfferVatBulk offerIds={taxIds} onChanged={async () => { setTaxIds([]); await resource.refreshAfterWrite(); }} />
+        {taxIds.length > 0 ? <DmButton appearance="subtle" onClick={() => setTaxIds([])}>Снять выбор</DmButton> : null}
+        {taxError ? <ErrorState description={taxError} /> : null}
+      </div> : null}
       {resource.error && resource.data ? <ErrorState description={resource.error} action={<DmButton onClick={() => void resource.refresh()}>Повторить обновление</DmButton>} /> : null}
       {resource.error && !resource.data ? <ErrorState presentation="page" description={resource.error} action={<DmButton onClick={() => void resource.refresh()}>Повторить</DmButton>} /> : resource.initialLoading ? <LoadingState label="Загружаем товары" /> : !visible.length ? <EmptyState title={appliedQuery || navigation.cursor || attentionOnly || status ? "Товары не найдены" : "Добавьте первое предложение"} description={appliedQuery || attentionOnly || status ? "Измените поиск или фильтры." : "Создайте предложение вручную или загрузите товары из файла."} /> :
       <table className={styles.offerTable}>

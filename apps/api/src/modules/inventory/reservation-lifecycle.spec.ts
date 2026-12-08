@@ -28,4 +28,17 @@ describe("local reservation deadlines", () => {
     expect(orderReservationState(value, deadline).status).toBe("EXPIRED");
     expect(orderCanExpire(value, deadline)).toBe(false);
   });
+  it("keeps a versioned invoice through the review deadline, then releases only once", () => {
+    const reviewUntil = new Date(+deadline + 86_400_000);
+    const invoice = { ...order(), manualInvoiceDocumentId: "invoice", manualInvoiceDueAt: deadline,
+      manualReviewUntil: reviewUntil, transferClaims: [{ status: "NEEDS_INFORMATION" }] };
+    expect(orderCanExpire(invoice, new Date(+reviewUntil - 1))).toBe(false);
+    expect(orderReservationState(invoice, deadline)).toEqual({ status: "HELD_TRANSFER", expiresAt: reviewUntil.toISOString() });
+    expect(orderCanExpire(invoice, reviewUntil)).toBe(true);
+    expect(orderCanExpire({ ...invoice, manualReserveReleasedAt: reviewUntil }, reviewUntil)).toBe(false);
+  });
+  it("does not give an issued legacy invoice the new cutoff", () => {
+    const legacy = { ...order(), manualInvoiceDocumentId: "legacy", manualInvoiceDueAt: null, transferClaims: [{ status: "PENDING" }] };
+    expect(orderCanExpire(legacy, new Date(+deadline + 2 * 86_400_000))).toBe(false);
+  });
 });

@@ -1,3 +1,1933 @@
+## RELEASE-SYNC · 08.12.2026
+
+Владелец поручил опубликовать все локальные изменения продукта в `main` и
+выложить ту же версию на ограниченный серверный стенд Market. Предыдущая версия
+подтверждена на стенде по образам API и web. Проверка текущего дерева нашла 15
+ожидающих миграций и ошибки lint/типов. Минимальные правки затрагивают поля
+комплекта комиссии и тестовые данные. Проверки релиза, CI точного SHA, резервная
+копия, репетиция миграций и серверная приёмка предшествуют завершению. Ставку,
+режимы подписи и внешних провайдеров релиз не активирует. Локальные артефакты
+проверок и приватная конфигурация в публикацию не входят.
+
+На тестовой PostgreSQL `dentmarket_audit_20260914` подтверждены 84 миграции,
+Prisma validate и совпадение SQL-схемы. Все 69 миграций стенда имеют те же
+контрольные суммы с учётом формата переводов строк. В комплекте комиссии и в
+корзине используются общие поля и управление фокусом. Проверка UI-контракта
+прошла. Обновлены `cross-spawn` до 7.1.1 и `unzipper` до 0.12.4, аудит на
+уровне `high` прошёл, осталось пять `moderate` по дереву `glob`. 20 целевых
+тестов Excel/CSV и сверки агента прошли. Последовательная проверка типов
+прошла во всех 13 задачах. Unit-прогон с ограничением числа воркеров прошёл
+для UI и остальных пакетов. В API 1660 тестов прошли, 27 пропущены условиями
+прогона, упавший тест проекции контактов повторно прошёл после исправления его
+тестовых данных для частичной оплаты. PASS сборки API, web и 1C, бюджет web,
+конфигурация, разделение процессов, pilot/go_live, core-контракт (89 операций),
+PostgreSQL, два сценария П34/П35 в браузере и Compose. Логи находятся в
+`.tmp/release-sync-20261208/`. Дальше публикация кандидата, CI и выкладка.
+
+## CLINIC-CART-UI / CART-03 · 07.12.2026
+
+Предыдущая проверка подтвердила корзину в публичном каталоге для клиники и
+действующие проверки корзины. Новый запрос меняет компоновку корзины по
+референсу и сохраняет вход из каталога только для клиники. Минимальный объём —
+общая корзина, её элементы управления и встраивание в кабинет. Риск — потерять
+подтверждение покупателя, версионность, подтверждение изменений и восстановление.
+Проверки: типы и сборки web и buyer-web, целевые тесты и браузер на изолированных
+данных для десктопа и телефона, перехода в оформление и видимости ссылки по ролям.
+
+Проверено на изолированной PostgreSQL и основном web production build.
+Браузер 1536 и 390 px: две группы поставщиков, ручная проверка и повтор после
+ошибки, сохранение количества и сброс подтверждения при новой версии, принятие
+новой цены, НДС, удаление и пустая корзина, переход в оформление. Кнопка в
+публичном каталоге доступна клинике, у гостя и поставщика скрыта. 38 целевых
+тестов и lint прошли. Legacy buyer-web скомпилирован, но существующий бюджет
+его начального JS превышен (1 851 676 / 1 500 000 байт, 509 729 / 450 000 gzip).
+Публикация и деплой не выполнялись. Доказательства в локальной `.tmp/clinic-cart-ui`.
+
+Продолжение: устранить превышение бюджета buyer-web и выложить только корзину
+на тестовый стенд с финальной проверкой в Chrome. Webpack подтвердил, что
+навигация каталога подтягивала Zod через локальный агентский маршрут. Константа
+пути отделена от схем, разделы legacy-кабинета загружаются при открытии.
+Сборка buyer-web прошла без изменения лимитов: 22 файла, 1 322 349 байт,
+395 964 gzip против 1 851 676 / 509 729. 60 тестов навигации, 41 тест покупателя,
+lint и браузерный сценарий legacy на изолированной БД прошли. Рабочее дерево
+с агентской программой не входит в выкладку. Для стенда собран отдельный
+кандидат из активного архива с пятью файлами корзины, без миграций.
+
+Выложен web `2ebbfdfcc171`, перед переключением проверена резервная копия.
+Состав 69 миграций, API, worker и прочие сервисы сохранены. Экземпляр того же
+образа прошёл полный сценарий корзины на изолированной PostgreSQL. В Chrome
+на стенде под клиникой ссылка в шапке каталога открыла `/clinic/cart`, ручная
+проверка вернула актуальные цены и остатки, оформление отключено без чекбокса.
+Git `1d5fd987` опубликован в main. Оптимизация зависимости локального
+агентского маршрута остаётся с незавершённой агентской работой.
+
+## PRODUCTION-COMMERCE: 03.12.2026
+
+08.12 · R6.2 / AT-31, серверная приёмка пробной ЭЦП. Предыдущая проверка
+подтвердила CMS на исходном PDF; следующий шаг — тестовая квитанция проверки,
+привязанная к аккаунту, сессии и неизменяемому месяцу. Риск — чужая или изменённая
+сверка, дубль при повторе, изменение истории. Целевые проверки API и браузера,
+Prisma и PostgreSQL; без ставки, выплат, рабочего документа и деплоя.
+
+08.12 · R6.2 / AT-31, серверная пробная ЭЦП сверки 8 + 2 принята на
+изолированной PostgreSQL. CMS публичного SDK НУЦ проверена сервером на
+исходных байтах. Изменённые байты и чужая подготовка отклонены. Повторы
+вернули одну запись, повторный вход показал сохранённый результат. Факты
+сверки остались исходными. Рабочую подпись и расчёт вознаграждения не меняли.
+[Проверка](../evidence/commerce-baseline-20261203.md#agent-server-test-signature-20261208).
+
+07.12 · AT-31 / R6.2, живой NCALayer принят. Установленный NCALayer 1.4
+подписал PDF через настоящий WSS. Цепочка публичного SDK НУЦ передана
+только в тестовом запросе. CMS прошла проверку на исходном PDF, кабинет
+показал успех, снимок 8 + 2 совпал в API и PostgreSQL.
+[Проверка](../evidence/commerce-baseline-20261203.md#agent-live-ncalayer-20261207).
+
+07.12 · AT-31 / R6.2, промежуточная попытка живого NCALayer. Исправление служебного сообщения
+прошло 12 тестов клиента, lint, типизацию и сборку web. Повтор на
+изолированной PostgreSQL открыл окно выбора сертификата и ожидал
+подпись, но вложенный диалог Windows не принял ввод через автоматизацию.
+На этой попытке запрос завершился по тайм-ауту и CMS не получена.
+[Проверка](../evidence/commerce-baseline-20261203.md#agent-live-ncalayer-20261207).
+
+07.12 · AT-31 / R6.2, реальный NCALayer для сверки 8 + 2. Пробная CMS
+с подменой соединения уже проверена. На изолированной PostgreSQL проверяем
+реальный локальный WebSocket NCALayer, тестовый сертификат НУЦ, совпадение
+подписанных байтов с PDF, успех в кабинете и неизменность снимка через API
+и PostgreSQL. Целевой Playwright, проверка CMS тестовым SDK, типизация и
+diff. Без ставки, выплат и деплоя.
+
+07.12 · Первый живой запрос открыл диалог, но кабинет завершил запрос
+до выбора ключа. Прямое наблюдение штатного WSS NCALayer 1.4 подтвердило
+начальное сообщение `{"result":{"version":"1.4"}}`. Клиент принимал его
+за ответ подписи. Исправление в общем клиенте ограничено этим сообщением;
+регрессии успеха и отмены, типизация, сборка web и новый живой прогон.
+
+07.12 · AT-31 / R6.2, пробная ЭЦП сверки 8 + 2 прошла. Одна отделённая CMS
+принята на исходном PDF и отклонена после изменения файла. Кабинет показал
+успех, снимок и исходный PDF совпали после прогона. Целевой Playwright,
+компиляция тестового Java-помощника и типизация прошли.
+[Проверка](../evidence/commerce-baseline-20261203.md#agent-reconciliation-trial-cms-20261207).
+
+07.12 · AT-31 / R6.2, успешная пробная ЭЦП сверки 8 + 2. Отмена уже
+проверена; добавляем успешный ответ на границе NCALayer и проверку реальной
+отделённой CMS тестовым SDK НУЦ на исходном и изменённом PDF. Риск —
+подписать другие байты или изменить сохранённую сверку. Изолированная
+PostgreSQL, Playwright с тестовым SDK, типизация, diff и сравнение снимка.
+Без ставки, выплат и деплоя.
+
+07.12 · AT-31 / R6.2, исправление после подтверждённого возврата прошло.
+В API и кабинете возврат перешёл на проверку, корректировка осталась
+отдельной и единственной, окно сдвинулось с 10 на 12 ноября. Снимок
+8 + 2 совпал в API и PostgreSQL. Типизация и четыре браузерных теста
+прошли. [Проверка](../evidence/commerce-baseline-20261203.md#agent-correction-after-return-20261207).
+
+07.12 · AT-31 / R6.2, исправление приёмки после подтверждённого возврата.
+Возврат и исправление по отдельности приняты; проверяем их для одного
+заказа. На изолированной PostgreSQL подтвердить через API и кабинет:
+снимок 8 + 2 сохранён, возврат одной единицы требует проверки, отдельная
+корректировка одна при повторе, окно сдвигается на вторую приёмку. Риск —
+потеря связи с возвратом, дубль или изменение истории. Ворота: целевой
+Playwright с регрессиями исправления и окон, типизация и diff. Без ставки
+и деплоя.
+
+07.12 · AT-31 / R6.2, спор по единственной бесспорной приёмке подтверждён.
+После открытия спора и перезагрузки две сохранённые строки видны,
+бесспорных строк ноль, тестовый срок отсутствует. История совпала в API
+и PostgreSQL. Типизация и четыре целевых браузерных сценария прошли.
+[Проверка](../evidence/commerce-baseline-20261203.md#agent-last-undisputed-dispute-20261207).
+
+07.12 · AT-31 / R6.2, спор по последней бесспорной строке. Продолжаем
+проверенный сценарий двух поставщиков: после открытия спора по приёмке
+проверяем ноль бесспорных строк и отсутствие тестового срока. Риск —
+назначить срок при отсутствии бесспорной части или переписать снимок.
+Изолированная PostgreSQL, целевой Playwright, типизация и diff.
+Без ставки, выплат, деплоя и вмешательства в рабочий dev.
+
+06.12 · AT-31 / R6.2, сохранённая сверка двух поставщиков прошла. После
+завершения сессии и нового входа сохранились две строки, из них одна
+бесспорная, с тестовым сроком 15.12.2026. Тот же снимок подтверждён в API
+и PostgreSQL. Типизация и четыре целевых браузерных сценария прошли.
+[Проверка](../evidence/commerce-baseline-20261203.md#agent-saved-return-review-20261206).
+
+06.12 · AT-31 / R6.2, сохранённый месяц с возвратом на проверке. Предыдущий
+прогон подтвердил возврат в предпросмотре. На изолированной PostgreSQL
+проверяем новый сохранённый месяц с приёмкой второго поставщика и возвратом
+первого; после завершения сессии и нового входа сверяем снимок, два вида
+строк, одну бесспорную строку и технический срок. Риск — потеря строки
+или ошибочное включение возврата в бесспорную часть. Ворота: типизация,
+целевой Playwright с регрессиями сверки, diff. Ставка и деплой исключены.
+
+06.12 · AT-31 / R6.2, смешанная приёмка прошла. В ноябре сохранилась
+строка на 8, приёмка 2 на границе подтверждена клиникой. Возврат 1 после
+двух параллельных подтверждений оставил один факт и одну декабрьскую
+строку «Возврат на сверке». Снимок и границы прежние. Типизация и три
+целевых браузерных теста прошли.
+[Проверка](../evidence/commerce-baseline-20261203.md#agent-mixed-receipts-return-20261206).
+
+06.12 · AT-31 / R6.2, одна позиция по обе стороны границы. После прогона
+трёх отдельных заказов проверяем один заказ с приёмками 8 до окончания и
+2 точно на границе и подтверждённым возвратом 1 в следующем месяце.
+Риск — автоматически связать неоднозначный возврат с приёмкой, создать
+дубль или изменить историю. Целевой Playwright и типизация: изолированная
+PostgreSQL, штатные команды API с историческими датами в тестовых фактах,
+одна строка «Возврат на сверке» при повторе, прежний снимок и границы.
+Без ставки и деплоя.
+
+06.12 · AGENT-03/06 / R6.2, три заказа приняты через API. Проверка окна
+включила только строку за секунду до окончания, сохранила границы и
+августовский черновик. Типизация и три браузерных сценария прошли.
+[Проверка](../evidence/commerce-baseline-20261203.md#agent-window-boundary-20261206).
+
+06.12 · AGENT-03/06 / R6.2, точная граница окна. После приёмки сценария
+сброса и открытия окна проверяем состав сверки на трёх отдельных заказах
+одного поставщика: −1 с, в конце окна и +1 с. Риск — ошибочное включение
+граничных приёмок или изменение истории. На изолированной PostgreSQL
+приёмка через API, исторические даты в тестовых фактах, сверка API и
+кабинета, сравнение снимка и дат. Проверки: типизация, целевой Playwright
+с двумя регрессиями исправления, diff. Без ставки и деплоя.
+
+05.12 · V04 / R6.2, сценарий единственной приёмки прошёл. Кабинет и API
+показали статус ожидания без дат, сохранённый ноябрьский снимок и одну
+декабрьскую корректировку при параллельном повторе. Новая приёмка через API
+открыла окно на 90 суток. Типизация и оба целевых браузерных сценария прошли.
+[Проверка](../evidence/commerce-baseline-20261203.md#agent-only-receipt-correction-20261205).
+
+05.12 · V04 / R6.2, проверка исправления единственной приёмки. Предыдущий
+прогон подтвердил перенос окна на оставшуюся действительную приёмку. Код
+также сбрасывает начало окна при её отсутствии. Добавляем целевой прогон
+API и кабинета агента на изолированной PostgreSQL: сброс дат, прежний
+ноябрьский снимок, одна декабрьская корректировка при параллельном повторе
+и окно в 90 суток от нового получения. Ворота: типизация E2E, оба браузерных
+сценария исправления и проверка diff. Без ставки и деплоя.
+
+05.12 · V04 / R6.2, исправление приёмки прошло в браузере на тестовой
+PostgreSQL. После согласия клиники и поставщика по ошибочной приёмке 10.11
+окно пересчиталось от 12.11. Ноябрьский снимок 8 + 2 сохранён, в декабре
+одна корректировка после повтора. Последние даты подтверждены на экране
+после открытия сверки. [Проверка](../evidence/commerce-baseline-20261203.md#agent-receipt-correction-20261205).
+
+05.12 · V04 / R6.2, исправление ошибочного получения. Двустороннее
+расхождение уже согласовывается, агентское окно пока не пересчитывается.
+При согласованном полном исправлении выделяем исходное событие, сохраняем
+отдельную корректировку и пересчитываем первое действительное получение.
+Проверки: согласование, доступ сторон, повтор и неизменность снимка, окно
+12.11, одна строка декабря. Изолированная БД, без ставки и деплоя.
+
+05.12 · AGENT-06 / R6.2, приёмка на 87-е сутки и возврат на 92-е прошли
+в браузере на изолированной PostgreSQL. Сохранённый ноябрь 8 + 2 и даты
+закрытого окна совпали до и после. В декабре одна строка возврата на одну
+единицу, повтор подтверждения не изменил результат. Изменён сценарий теста,
+использованы прежние сборки. [Проверка](../evidence/commerce-baseline-20261203.md#agent-return-after-window-20261205).
+
+05.12 · AGENT-06 / R6.2, приёмка на 87-е сутки и возврат на 92-е. Обычный
+возврат следующего месяца принят. Добавляем проверку границы окна поверх
+того же браузерного сценария на тестовой PostgreSQL. Риски: потеря исходного
+снимка, повторный возврат и сдвиг начала окна. Проверки: фактические переходы
+приёмки и возврата, чтение кабинета и БД, точные даты и сравнение снимка.
+Ставка, выплаты и деплой вне прогона.
+
+05.12 · R6.2, отмена на неподписанной сверке проверена в браузере на тестовой
+PostgreSQL. Клиент NCALayer передал неизменный PDF, тестовый WebSocket
+вернул отмену. Выход отозвал сессию. После нового входа сохранились статус
+«Ожидает подписи», спор по 8 и срок 13.11 по бесспорным 2.
+[Результат](../evidence/commerce-baseline-20261203.md#agent-reconciliation-unsigned-20261205).
+
+05.12 · R6.2, неподписанная сверка после отмены. Снимок, спор по строке и
+технический срок приняты, но у сверки нет сценария подписи. Проверяем запуск
+NCALayer на PDF сохранённого снимка, отмену и новый вход с тем же статусом,
+спором и сроком на изолированной PostgreSQL. Риски: доступ к чужому PDF,
+ложная подпись и изменение истории. Проверки: детерминированный PDF, API,
+браузер с отменой на границе NCALayer и регрессия. Без ставки и деплоя.
+
+05.12 · R6.2, спор строки и перенос срока проверены в кабинете на тестовой
+PostgreSQL. Из двух строк 8 + 2 спор затронул только 8. По строке на 2
+сохранилась бесспорная дата 13.11 вместо воскресенья 15.11. Повторы вернули
+тот же спор, соседний агент получил отказ. [Проверка](../evidence/commerce-baseline-20261203.md#agent-reconciliation-dispute-20261205).
+
+05.12 · R6.2, спор по строке и срок бесспорной части. Сохранённый черновик
+8 + 2 принят, но спор и дата отсутствовали. Добавляем запись спора только
+для строки своего сохранённого месяца. Проверяем неизменность снимка,
+изоляцию, повторы и конкуренцию, перенос 15-го назад и независимость срока
+остальных строк. Календарь синтетический для тестовой БД. Ворота: целевые API,
+Prisma upgrade/validate, PostgreSQL, контракт, сборка и браузер. Без ставки,
+выплат и деплоя.
+
+05.12 · Черновик R6.2 принят в браузере на изолированной PostgreSQL. Ноябрьские
+приёмки 8 + 2 сохранены одним снимком, возврат 1 в декабре образует отдельную
+строку. Повторы не изменили снимок и не создали второй возврат. Изоляция
+личных аккаунтов подтверждена. [Проверка](../evidence/commerce-baseline-20261203.md#agent-reconciliation-draft-20261205).
+
+05.12 · R6.2, черновик месячной сверки. После локальной приёмки договора отдельной
+сверки ещё нет. Используем факты получения и возврата своих поставщиков за
+90-суточное окно. Ноябрьские 8 + 2 и декабрьский возврат 1 проверяем с сохранённым
+ноябрьским снимком. Ставка и расчёт выплаты отсутствуют. Риски: потеря снимка,
+подмена аккаунта, дубли, неоднозначная привязка возврата. Ворота: целевые API,
+Prisma upgrade/validate, PostgreSQL, сборка и браузер на тестовой БД. Без деплоя.
+
+04.12 · R6.2, подпись агента локально принята. До задачи в кабинете не было
+договора. В тестовом браузере агент открыл действующий PDF, подписал две
+последовательные редакции, увидел статус после обновления страницы. Добавлены
+версионирование, привязанный к сессии оригинал и серверная проверка CMS.
+[Результат](../evidence/commerce-baseline-20261203.md#agent-agreement-signing-20261204).
+
+04.12 · R6.2, договор агента. После локальной приёмки R6.1 у агента есть
+личный кабинет, код и поставщики. В текущем срезе добавляем просмотр
+действующей редакции, подготовку оригинала с привязкой к личной сессии,
+серверную проверку CMS и сохранение статуса по версии. Риски — подпись чужой
+или устаревшей редакции, повтор, отмена и сбой проверки. Ворота — Prisma
+upgrade/validate, контракт API, PostgreSQL, сборки и браузер с двумя учебными
+редакциями и тестовым сертификатом. V23, V53, расчёты и выплаты открыты.
+
+04.12 · П36/R6.1 и AT-30 локально приняты в объёме новых поставщиков. До задачи
+у аккаунта не было агентского раздела и привязки при регистрации. Сквозной
+прогон `p36-05ff9b53-cda` подтвердил кабинет, регистрацию с кодом и без него,
+защиту от повторов, самопривлечения и чужого просмотра. Добавлены личный раздел,
+атомарная привязка и отсчёт от фактической приёмки. [Результат](../evidence/commerce-baseline-20261203.md#supplier-agent-attribution-20261204).
+
+04.12 · П36/R6.1, обновлённый сценарий. Новый личный раздел на существующем
+аккаунте, код и ссылка, привязка в транзакции завершения регистрации
+поставщика, окно по фактической приёмке товара покупателем. Риски — чужой
+профиль, самопривлечение, повтор/гонка, изменение кода повтором заявки,
+ложный старт по статусу перевозчика. Проверки — Prisma upgrade, целевая
+PostgreSQL и API, типы/сборка, браузер кабинета и формы. Ставка, выплаты,
+исправления спорной привязки и V55 остаются открытыми. Только тестовая БД.
+
+04.12 · П35/R4.3.3 и R7.1.5, AT-22/42. П34 подтвердил банковские записи
+6 000 + 4 000 ₸ и неизменяемый комплект. Исходный список показывал сумму
+платежей без расшифровки поступлений и отдельного остатка после возврата.
+Минимальный результат — сверка на фактах банка и П33 с источником корректировки
+в обоих кабинетах. Риски — двойной зачёт, чужой доступ, потеря исторических
+сумм и неустановленная привязка возврата. Проверки — целевые правила,
+типизация/сборка, API и браузер на изолированной PostgreSQL. Зачёт, банковский
+возврат, форматы экспорта и прочие условия V19 не входят в этот прогон.
+
+04.12 · Локально принят сценарий П35 по `P35-5f4e46ef-ace`. В обоих кабинетах
+на тестовой PostgreSQL подтверждены долг 4 000 ₸ после первого платежа, полная
+оплата, нулевое скорректированное начисление и кредитовый остаток 10 000 ₸ после
+полного позднего возврата. Суммы банка и исходный PDF сохранились.
+[Результат](../evidence/commerce-baseline-20261203.md#commission-settlement-20261204).
+
+04.12 · П34/R4.3.2, реализация после решения по составу. Предыдущая
+проверка нашла рабочую отправку без комплекта и срока. Минимальный результат
+на изолированной БД — выпуск трёх неизменяемых форм на фактах П33, срок от
+двух событий, квитанция, сверка, частичная оплата и история исправлений в
+кабинетах. Риски — чужой доступ, неверный период/сумма, повтор выпуска и
+банковской записи, срок при сбое отправки. Проверки — целевые тесты,
+Prisma upgrade и PostgreSQL, API-контракт, типы/сборка и браузер.
+V14/V19, юридический канал, ЭСФ и рабочие данные вне локальной приёмки.
+
+04.12 · LOCAL PASS сквозного П34 в кабинетах поставщика и оператора. Комплект
+на 10 000 ₸, срок после отправки до 11.12 в 18:00 UTC+5, сверка 6 000 + 4 000 ₸,
+корректировка −2 000 ₸ в другом месяце и исходный PDF после исправления.
+Формы, календарь и канал стенда тестовые. Деплоя не было.
+[Результаты](../evidence/commerce-baseline-20261203.md#commission-package-implementation-20261204).
+
+04.12 · П34/R4.3.2, AT-21. П33 уже подтвердил начисление за месяц и
+неизменность отчёта после позднего возврата. Проверка текущего комплекта
+выявила отсутствие выпуска, отправки и срока на уровне функции. На
+изолированной PostgreSQL проверены общая отправка/повтор/прочтение и
+пример расчёта от двух событий на синтетическом календаре. П34 открыт до
+реализации и приёмки на утверждённых входах V19 и V14.
+[Результат](../evidence/commerce-baseline-20261203.md#commission-package-20261204).
+
+04.12 · П33/R4.3.1, AT-20 и возврат между периодами. Ранее CORE07 доказал
+10% на фактах, П31/П32 — приёмку 8 и довоза 2. Новая проверка — отчёт
+поставщика после оплаты, каждого получения и позднего возврата двух единиц.
+Оплата сейчас отдельно удерживает 2% при создании двух видов intent. Убрать
+удержание из новых allocations, сохранить расчёты по ранее сохранённым суммам.
+Проверить PostgreSQL и браузер на изолированных данных, включая повтор,
+закрытый интервал, отсутствие проводки второго сбора и точное нетто. Контракты
+платежей, бухгалтерская приёмка и внешний эквайринг без деплоя и рабочей БД.
+
+04.12 · LOCAL PASS расчёта П33 на `SO-6CBE26392DBD-01`. В кабинете поставщика
+8 000 ₸ за первые 8 и 2 000 ₸ за довоз 2. Возврат 2 в следующем периоде дал
+отдельные −2 000 ₸, первый отчёт не изменился, итог за оба периода 8 000 ₸.
+На PostgreSQL проверены нулевое удержание в обоих входах нового карточного
+платежа и полное нетто при тестовом захвате без дублирования.
+[Результат](../evidence/commerce-baseline-20261203.md#receipt-commission-20261204).
+
+04.12 · П32/R7.6.7, комплект одного довоза 10/8/2. П30 и П31 уже приняли
+раздельные оригинал, тестовую подпись поставщика и оба черновика. Добавить
+выгрузку ZIP с этими файлами, manifest и SHA-256 в карточке расхождения для
+клиники и поставщика. Проверить историю/связи, обе роли, запрет чужого заказа,
+отсутствующий/повреждённый файл, повторное скачивание и извлечение байтов.
+Проверки: API/потребители, contract, PostgreSQL и Playwright обоих кабинетов.
+Изолированная БД и локальное хранилище, без деплоя. Политика хранения V47,
+реальная ЭЦП и инфраструктурное восстановление остаются открытыми.
+
+04.12 · LOCAL PASS П32 на `SO-565114916247-01`. Оба кабинета скачали и
+распаковали одинаковый ZIP из накладной, тестовой подписи поставщика и
+двух черновиков. Проверены manifest, SHA-256, чужой доступ и битый PDF.
+[Результат и файл](../evidence/commerce-baseline-20261203.md#resupply-archive-20261204).
+
+04.12 · П31/R7.6.5, AT-26. Операционный сценарий 10/8/2 и подготовка двух
+черновиков уже проходят. На заказе самовывоза проверить связь с выпущенной
+накладной П30. Перенести номер, версию и SHA-256 в оба PDF, дать обеим сторонам
+скачать связанный оригинал и сохранить прежние черновики. Проверить ошибочную
+ссылку, права, повторы, готовность итогового документа только после получения
+довоза и сохранность исходных 8 единиц, платежа и остатков. Целевые проверки
+API/потребителей, PostgreSQL, API contract и два кабинета. Только тестовая БД,
+без деплоя; формы и ЭЦП черновиков остаются открытыми.
+
+04.12 · LOCAL PASS П31 на `SO-310D0B22FC88-01`. Клиника приняла 8 и отдельно 2,
+оба черновика связаны с исходной R1, обе стороны скачивают те же байты.
+Оплата 100 000 ₸ и два события получения сохранены. Юридическое закрытие
+комплекта открыто. [Результат](../evidence/commerce-baseline-20261203.md#resupply-original-waybill-20261204).
+
+04.12 · П30/R7.6.4.2–3. Предпросмотр партии уже принят. На изолированной
+PostgreSQL выпустить тестовый PDF фактической партии 6 из 10, проверить подписи
+поставщика и клиники на одной неизменяемой версии в обоих кабинетах. Сверить
+SHA-256 байтов, доступ сторон, подпись только после приёмки клиникой, повторы,
+устаревший предпросмотр и отсутствие изменений получения/остатка/денег.
+Сценарий остаётся тестовым, без рабочей БД/деплоя/вызовов провайдера.
+Проверки: целевые схемы, API и потребители, сборки, core contract, PostgreSQL
+и Playwright обоих кабинетов. Историческую приёмку предпросмотра сохранить.
+
+04.12 · LOCAL PASS П30 в кабинетах на `SO-FF472566BCD2-01`. Поставщик и
+клиника подписали один неизменяемый тестовый PDF R1 на первые 6 из 10.
+Приёмка и оплаты раздельны, 4 единицы и 40 000 ₸ остались к исполнению
+и оплате. [Результат](../evidence/commerce-baseline-20261203.md#waybill-two-parties-20261204).
+
+04.12 · П29/R5.2, восстановление тестовой заявки. После пройденной приёмки
+6 единиц и возврата второй доставки проверить потерянный ответ, отсутствие
+заявки и отказ второй партии. Сверка по стабильному ключу, одна заявка и одно
+обращение на партию, сохранение денег/приёмки, раздельные состояния кабинетов.
+Риски: двойная заявка, преждевременная отмена, чужая роль, потеря финансового
+факта. Границы: изолированная PostgreSQL, тестовый перевозчик, без деплоя.
+Проверки: schema/API/потребители, Prisma/upgrade, PostgreSQL, core contract и
+оба кабинета; восстановление и возврат повторить с ключом повтора.
+
+04.12 · LOCAL PASS в обоих кабинетах. Потерянный ответ, временная недоступность
+и окончательный отказ проверены на трёх заказах 6 + 4. Сверка по одному ключу,
+одно обращение, приёмка первых 6 единиц и возврат только 5 000 ₸ за вторую
+доставку. Миграция применена только к тестовой PostgreSQL. Живые провайдеры
+остаются в V13. [Результат](../evidence/commerce-baseline-20261203.md#platforma-carrier-recovery-20261204).
+
+04.12 · П29/R5.2. Две оплаты и заявки Platforma уже подтверждены локально.
+Довести тестовую заявку №1 до передачи, вручения и отдельной приёмки 6
+единиц, отменить оплаченную доставку №2 до передачи и вернуть только её
+стоимость. Товарные оплаты и приёмка первой партии сохраняются. Риски:
+повтор/порядок статусов, чужая сторона, отмена против передачи и дубль
+возврата. Проверки: временная PostgreSQL, история миграции, API/schema/core,
+браузер обоих кабинетов. Боевые провайдеры, рабочая БД и деплой вне scope.
+
+04.12 · LOCAL PASS в обоих кабинетах на `SO-7D64232C4E06-01`. Приёмка первой
+партии 6 единиц после вручения, отмена второй до передачи и один тестовый
+возврат 5 000 ₸ за её доставку. Товар оплачен, принятые 6 единиц и склад
+сохранены. [Результат](../evidence/commerce-baseline-20261203.md#platforma-carrier-execution-20261204).
+
+04.12 · П28–29, доставка Platforma, 6 + 4. Собственная доставка уже проверена.
+Добавить привязанный к заказу гарантированный тестовый расчёт, два денежных
+обязательства доставки и отправление по каждой оплаченной и готовой партии.
+Проверить защиту от повторов, неверной суммы/версии, чужой организации,
+истёкшей гарантии, гонок и преждевременной заявки. Prisma/upgrade, PostgreSQL,
+core contract и сценарий из кабинетов. Боевой транспорт и оплаты выключены.
+
+04.12 · LOCAL PASS, браузер и изолированная PostgreSQL: `SO-F557BFA91F95-01`,
+товар 60 000 ₸ + 40 000 ₸, две оплаты доставки по 5 000 ₸ и две заявки
+тестового Яндекса. Второй платёж доставки пришёл первым; заявки дождались
+оплаты товара и готовности своих партий. [Результат](../evidence/commerce-baseline-20261203.md#platforma-carrier-trips-20261204).
+
+04.12 · Исполнение П06/П28–29. Самовывоз локально подтверждён; собственной
+доставке нужны версия плана с одним или двумя выездами, распределение цены
+по выездам, доступность после подтверждения денег и фактическая отгрузка
+в обоих кабинетах. Использовать согласование П04, счёт П07 и склад П06.
+Риски: чужие организации, повтор плана/платежа/выезда, просрочка и отмена,
+сумма доставки и связанный состав. Целевые тесты и сборки, Prisma/upgrade,
+изолированная PostgreSQL/Core contract, два браузерных сценария. Без деплоя.
+
+LOCAL PASS 04.12 · собственная доставка, планы согласованы до оплаты.
+`SO-EB04045F3864-01` 10 одним выездом за 105 000 ₸;
+`SO-C34D11A07543-01` 6 и 4 двумя выездами за 65 000 ₸ и 45 000 ₸.
+Действия двух тестовых кабинетов, неизвестный тариф, сохранение
+прежнего плана, блокировки и дедупликация. 73 целевых теста, PostgreSQL,
+Core contract, сборки, Prisma validate/upgrade, браузер PASS. Первая сборка
+web нашла несовместимые BigInt-литералы; после исправления PASS.
+Артефакты `.tmp/p28-supplier-trips-20261204/`. Отдельное изменение уже
+оплаченной доставки и отдельный платёж Platforma не приняты. Без деплоя,
+рабочих миграций, commit и push.
+
+04.12 · П06/П28–29, ТЗ доставки. После подтверждённого самовывоза 6 из 10
+уточнены условия платной доставки в R5.1.1 и AT-23. Описаны один выезд за 105 000 ₸,
+два за 110 000 ₸ и явное согласие клиники. Проверки этой правки: суммы, ссылки
+и diff. Реализация и приёмка платной доставки остаются в П28–29.
+
+П06 / AT-17: прежний перевод сохраняет недоплату, логистика требует PAID
+для всего заказа. Добавить отдельную согласованную часть без изменения
+исходного состава и счёта. Риск: повторное распределение подтверждённых денег,
+склад после срока П07, гонка с отгрузкой и возвратом, точность дробных количеств.
+Проверки: целевые API/UI, Prisma и upgrade, изолированная PostgreSQL, OpenAPI,
+оба кабинета на одном тестовом заказе, без деплоя и рабочей БД.
+
+П06 LOCAL PASS на `main` / `ea67c015` с неопубликованными изменениями.
+`SO-115500C13093-01`: клиника согласовала и приняла 6 из 10, поставщик выдал
+ровно 6. Попытки до согласия и сверх покрытия отклонены, остаток 40 000 ₸ и
+4 ед. сохранён. PostgreSQL подтвердил откат, параллельные действия,
+сверку комиссии, доплату, истечение и обязательство возврата при stockout.
+42 целевых API-теста, 13 UI-тестов, валидная схема, обе миграции и populated
+upgrade, API/client/web builds, core contract (425 операций) и runtime split.
+Артефакты `.tmp/p06-paid-part-20261203/`.
+Первый полный PG упал на двойном fixture grant, целевой выявил legacy CHECK
+нового вида возврата. Исправлено, повторный полный PG прошёл. Две миграции
+остаются на тестовой БД. Деплоя, коммита и push не было.
+
+Updated P07 / R4.1.4 confirmed in this chat. Prior optional proof and manual
+refund passed. Add versioned deadlines to newly issued manual invoices, check
+and lock stock under the order transaction, release due holds with a single
+operator case, persist verified bank money separately when stock is released,
+and reuse supplier proposal and clinic acceptance before paid fulfillment.
+Run calendar and service tests first, then populated migration, disposable
+PostgreSQL races, core contract and both payment cabinets. No live deployment
+or working database changes. Use the repository's per-gate time defaults.
+
+Updated P07 LOCAL PASS. `SO-DEE126FE7989-01` was reported without a PDF and
+confirmed in both cabinets after the original invoice cutoff, with the saved
+review hold still active. `SO-DEE126FE7989-02` had its reserve released without a
+report, its late bank credit was recorded independently by the supplier, and
+the clinic explicitly accepted the supplier's API proposal before allocation.
+`SO-3F07399719F4-01`: PDF report, expiry and review, bank confirmation, separate
+supplier refund dispatch and clinic receipt. Branch/version remains `main`
+`ea67c015` plus integrated unpublished changes. Migration applied only to
+isolated test PostgreSQL. No deployment or working DB mutations. Artifacts
+`.tmp/p07-invoice-reservation-20261203/`, browser results `results-r2`. First
+full PG attempt found a duplicate fixture grant for resupply; its rerun passed.
+First browser startup used an ESM expression in the CJS test harness; fixing
+the harness restored the targeted scenario without changing product behavior.
+PASS 48 targeted API unit tests, 11 UI unit tests, Prisma validate, full
+isolated PostgreSQL, core contract, runtime split and API/client/web builds.
+
+P1 continuation (П07/PAY-02/AT-16): from the verified manual transfer and
+pickup flow, close the independent optional-proof requirement. Existing HTTP
+requires a PDF; let an authorized clinic report the invoice, exact amount and
+transfer date without a document. The new claim starts on review and leaves
+confirmed money, stock and authorization unchanged. Preserve the validation
+and deduplication of supplied PDFs and preserve historic rows. Use one nullable
+column migration, existing order lock/version/key and typed workflow contract.
+Show pending state in both cabinets and a downloadable document only when
+attached. Gates: schema/workflow/UI unit, Prisma validate and populated upgrade,
+isolated PostgreSQL/core contract, API/client/web and two-role browser check.
+The 7-day reservation policy and paid-part allocation remain separate.
+
+P1 optional-proof LOCAL PASS: `SO-171C331EE5BB-01` was reported without a PDF
+from the 390 px clinic payment dialog without document upload permission. Its
+claim remained PENDING and stock 100 until the supplier confirmed 1,000,000
+minor KZT. Then stock reached 90 and amount due was zero. `SO-171C331EE5BB-02`
+preserved the PDF upload and download action. The first browser harness used
+the post-payment tabs at the payment stage. The rerun used the actual dialogs.
+PASS 36 targeted unit tests, Prisma validation, exact SQL upgrade preserving
+historic evidence, PostgreSQL/core contract, and API/client/web builds. The
+new migration was applied only to the isolated DB. Logs and browser artifacts:
+`.tmp/production-optional-transfer-proof-20261203/`, run `results-r2`.
+The tested revision combines unpublished proposal, pickup and payment code.
+No commit, push, CI or deployment for this continuation.
+
+Paid pickup cancellation continuation (П08/П11, AGR-10): the limited stand
+passed receipt, resupply and goods refund. Existing PostgreSQL evidence expects
+handoff to remain possible after a paid cancellation request, which conflicts
+with T09. Verify on disposable PostgreSQL from the existing return fixture,
+then enforce the hold under the order lock and show the reason in the supplier
+workspace. Check both request/handoff outcomes, rejection, exact stock,
+refund stages, and replay. Use focused logistics/workflow tests, the PostgreSQL
+and core contract gates, and a targeted two-role pickup browser scenario.
+Scope: full cancellation after a manually confirmed transfer, before handoff.
+The old build reproduced a successful handoff after the request. The first
+fixed run blocked that handoff and exposed a raw serialization failure when
+the actions raced. Map the existing PostgreSQL conflict codes to 409 and
+keep the transaction isolation level. An earlier parallel run was interrupted
+when the disposable PostgreSQL connection dropped during web compilation.
+Run the database and browser acceptance sequentially on the recovered service.
+
+Paid pickup cancellation LOCAL PASS: `SO-FAB09A564E02-02`, one cancellation
+and refund of 1,000,000 minor KZT, stock 100 → 90 → 100, reservation RELEASED,
+no handoff or accrual. `SO-FAB09A564E02-01` remained independently fulfillable.
+Playwright verified the clinic request, disabled supplier handoff, approval,
+PDF submission and clinic confirmation at 390 px. PostgreSQL verified both
+decision paths, a concurrent request and handoff with one outcome and loser
+409, refund stages, exact balance and replay. PASS 21 targeted unit tests,
+PostgreSQL, core contract and API/web builds. Logs and screenshots:
+`.tmp/production-paid-cancellation-20261203/results-final/`. Integrated pickup
+and proposal code still includes unpublished changes. No commit, push, CI
+or deployment for this continuation.
+
+Multi-supplier stand continuation: reuse the accepted local scenario on the
+limited Market stand. Read-only preflight confirmed all four organizations are
+TEST, one supplier is published, and external payments are disabled. Add a
+distinct synthetic supplier identity and one pickup offer on this test-only
+database. The fixture commercial admission is clearly marked as synthetic.
+Use normal password/MFA and role-scoped API requests for the purchase. Check
+per-supplier agreement, transfer, 10/8/2, the independent goods refund, replay,
+foreign supplier denial and money/stock read-back. Preserve existing accounts
+and product data. Only the synthetic eligibility fixture is provisioned directly.
+
+Multi-supplier STAND API PASS on `d4be13f697de`: published one additional
+pickup offer under a separate TEST account with normal password and MFA.
+Fixture admission and generated paperwork are marked synthetic and carry no
+signature. Both offers appear in the same public product comparison.
+One checkout produced `SO-CF7AF250D5B1-01` and `SO-CF7AF250D5B1-02`.
+Independent transfers, first order 10/8/2 and stock 65 → 53, second order
+3 received / 1 returned, 150,000 minor KZT confirmed refund, stock 100 → 97.
+Both DELIVERED, 0 due, exact commission 1,788,163 / 30,000 minor KZT.
+Verified idempotent replays and persisted counts, extra consumed reservation,
+preserved original receipt, one invoice and no cross-supplier access. Read-back
+passed after all five temporary role grants were removed. New fixture and
+synthetic orders remain on the limited stand. Browser proof is the prior local
+run. Artifacts: `.tmp/stand-multi-supplier-20261203/`.
+
+Multi-supplier continuation: single synthetic cart, separate orders with scoped
+access and independent bank transfers, pickup 10 → 8 → 2 on the first order,
+physical and monetary return of one received unit on the second. Retain original
+receipts, reconcile exact stock and confirmed amounts by supplier, verify replay,
+and inspect buyer/supplier actions on isolated PostgreSQL with production-built
+web. Existing resupply and manual return component tests are prior evidence.
+Only correct behavior where the combined scenario demonstrates a gap.
+
+Multi-supplier LOCAL PASS: one checkout produced `SO-017D29874159-02`
+and `SO-017D29874159-01`. Supplier A: received 8 of 10, collected 2 more,
+stock 100 → 88, net commission 100,000 minor KZT. Supplier B: received 3,
+returned 1, confirmed 150,000 minor KZT refund, stock 100 → 97, net commission
+30,000 minor KZT. Both orders paid independently, exact zero due, no duplicate
+receipt, refund or resupply after replay, foreign supplier cannot see or mutate
+another supplier's order. Browser performed the original partial receipt,
+resupply dispatch and clinic's refund acknowledgement. PASS 36 focused API
+unit tests and the combined Playwright scenario on isolated PostgreSQL.
+The server catalogue still has one published test supplier, verified read-only.
+Evidence and screenshots: `.tmp/production-multi-supplier-20261203/results-r4/`
+and [audit](../evidence/commerce-baseline-20261203.md#заказ-у-двух-поставщиков).
+
+Stand continuation PASS: one limited-stand candidate `d4be13f697de` with the
+catalog, proposals, refusal analytics and pickup fixes is active. API and worker
+`f842c6871bab`, web `2b1ba79d7cc7`. Restored a dedicated copy of Market DB and
+executed all nine candidate migration scripts under the application's DB role.
+Live Prisma upgrade reached 69 applied migrations. The checkout replay confirmed
+cart-level PICKUP, versioned acceptance, 1,788,163 minor KZT manual transfer and
+DELIVERED in both roles for `SO-FEC3D468576B-01`. Exact balance zero, one receipt
+event after replay, stock 66 → 65, reserve CONSUMED, carrier and tracking empty.
+Temporary test permissions were removed. The first proposal attempt was rejected
+on a malformed test idempotency key. Continued the same order with a UUID.
+
+PASS production image builds, production config, nine receipt tests, six
+focused browser scenarios locally across current order/analytics, catalog,
+supplier sources and profile. Stand internal catalog/API/web smoke passed and
+public HTTPS returned the stand access challenge as expected. Server order
+verification used authenticated API and DB read-back. No Git publication:
+candidate was assembled from the reviewed runtime snapshot and outstanding
+proposal dependencies. See [evidence](../evidence/commerce-baseline-20261203.md#приёмка-обновлённого-тестового-стенда).
+Next roadmap case: more than one supplier with partial receipt and resupply.
+
+Stand delivery options: 20 active synthetic offers verified against the one
+addressed supplier warehouse and its stock records. Through the supplier API,
+added free pickup to the 19 remaining offers and read back coverage of 20/20.
+
+Pickup continuation: prior CORE07 covers checkout through payment choice;
+the shipment form always submits CARRIER even with an agreed PICKUP, and the
+shipment transaction accepts it. Preserve the agreed pickup snapshot through
+shipment creation, readiness and handoff, with legacy orders unchanged. Scope:
+supplier action and clinic receipt, no shipment on mismatch, no carrier fields
+for pickup. Verify exact agreement/amount, PostgreSQL, API contract and the two
+role flows from checkout to receipt on disposable data before stand acceptance.
+
+Pickup continuation LOCAL PASS: `SO-EA1D2C6CDE7A-01`, `PICKUP` preserved from
+draft through confirmed transfer (100000 minor KZT), actual supplier handoff
+and clinic receipt at 390 px. Verified wrong carrier request 409 with no write,
+definitive delivery in both roles, receipt replay and stock 100 → 99. Final UI
+shows pickup wording in card and toast. PASS 63 selected tests, core contract
+87, integrated PostgreSQL and API/web builds. Browser proof and isolated runner:
+`.tmp/production-pickup-current-20261203/results-final-r2/`. No source publication
+or deploy: the change shares unpublished P04 schemas and workflow components.
+Fresh SSH read showed the same previous stand images as below.
+
+Owner asks to record the current audit and stand order, update the production
+scope/sequence and continue implementation. Prior result: legacy stand pickup
+PASS. Current candidate: clinic accepts reduced quantity, moves to payment, but
+the stock-refusal metric is missing. Minimal delta: retain the selected reason on
+the proposal line and record one order/category fact only on acceptance, in the
+existing order transaction. Historical snapshots remain readable. No stock,
+payment or permission rule changes. DoD includes unchanged publication, one fact
+on accept, replay/rollback, and actual analytics display. Gates: schemas and API
+focused tests, isolated PostgreSQL, core contract, unified web build and CORE07
+browser scenario. Scope and criteria: the 03.12 section of the main roadmap.
+
+LOCAL PASS: 14 schema and 38 API tests, proposal PostgreSQL (repeat, rollback,
+no fact on publication/discussion, duplicate category across accepted versions),
+full backend PostgreSQL, core contract 87, API/web builds and API/E2E types.
+CORE07 in Playwright PASS: checkout saves PICKUP, supplier reduces 3 → 2, clinic
+accepts and sees payment, operator sees one stock-refusal fact; clinic/supplier
+business reports exclude TEST. Prior attempts documented stale report locators
+and an outdated native-select assumption. Product dataset policy preserved.
+Audit, requirements, current B2C scope and stand evidence linked from roadmap
+and `../evidence/commerce-baseline-20261203.md`. Pending: coherent release with
+unpublished P04 dependencies, updated stand and repeat payment-to-receipt there.
+No scoped commit or deploy because the patch depends on unpublished proposal
+service, schemas and web draft composition.
+
+## STAND-CLINIC-PICKUP: 03.12.2026 — LEGACY FLOW PASS, CURRENT REVISION OPEN
+
+Scope: one synthetic clinic order on `platformamarket-stand` via manual bank
+transfer and pickup, through authenticated API and independent persisted read-back.
+DoD: exact amount, buyer/supplier views, one receipt after replay, consumed stock,
+no real transfer. Retain history and restore test-only permissions after the run.
+SSH recovered. Observed API `fddd3598dfdb`, web `c8e5bc734c7a`, worker
+`0f13639d3a79`. This API predates versioned proposals, purchase drafts and saved
+checkout delivery selection. The supplier sets pickup on the actual shipment.
+
+An old empty synthetic cart was ACTIVE with a PROCESSING checkout and one empty
+unpaid order. Verified no items, money, documents or shipments. Archived the test
+cart, failed its empty checkout and cancelled its empty order in one audited
+transaction without deleting rows. Completed the synthetic clinic profile through
+the API. Applied the previously authorized `delivery.manage` grant to the test
+supplier role and enabled pickup for the single offer exercised here. Temporary
+clinic and supplier permissions were revoked and independently checked.
+
+Real stand HTTP/API PASS: separate new cart, revalidation, checkout and replay,
+supplier confirmation, test invoice and payment proof, supplier confirmation of
+1,788,163 minor KZT, pickup shipment DRAFT → PLANNED → PACKING → READY → DISPATCHED,
+clinic receipt and replay. `SO-707D5E10BE5D-01` is DELIVERED for both roles. One
+unit received, one receipt event, no balance due, reservation CONSUMED, 67 → 66
+units on hand. No application deploy, migration or product code change. The
+browser interaction and the new revision saving PICKUP from checkout through
+proposal acceptance remain unverified on this stand. The earlier release sync
+also retains its separate failed analytics check. Local replay helper and
+non-secret identifiers: `.tmp/clinic-pickup-stand-20261203/`.
+
+## CATALOG-ORDER-UI: 03.12.2026
+
+Audit found availability from a different city, links opening the first variant,
+and a 30 px overflow in the clinic order at 390 px. Align the search and compare
+stock rules, carry the price offer into the product link, and reflow order detail.
+Check the public and supplier cards, city-scoped stock, and all order tabs with
+a long order number. Use focused test suites, the isolated audit PostgreSQL and
+the unified web build. The working demo database has a pending Yandex migration.
+PASS on isolated PostgreSQL: catalog/compare agree for Pavlodar (0/10) and
+Almaty (8/10) with and without the city filter. Production web browser check
+opened the quoted variant and price in both cities. Clinic order: five tabs at
+320, 390 and 1440 px, zero overflow, ArrowRight and Enter work. PASS production
+web build, core API contract and 44 focused API/web tests. The changes overlap
+unpublished delivery/catalog work in the affected files, so no scoped push.
+
+## RELEASE-SYNC: 02.12.2026, IN PROGRESS
+
+02.12 full-sync follow-up: owner approved all local Market runtime changes
+(catalog/product detail, supplier calendar, order pipeline), focused checks only,
+and granting delivery.manage to the synthetic supplier to add pickup to 20 offers.
+Read-only live query found 20 offers, one addressed warehouse, stock mapped 20/20,
+pickup 0/20. Original app returned 403 with the existing role. After approval
+SSH port 22 timed out on three attempts. The grant and pickup were not applied.
+No working data, service, or Git change made by the full-sync deployment attempt.
+Built linux/amd64 web 2b14e152d2da and API 69e7f150d591 from e5cc2af9f7dd.
+PASS 59 focused API, 3 isolated PostgreSQL, production config, 2 supplier UI.
+Order proposal accepted and payment options shown. Analytics still lacks
+REFUSED_STOCK after accepted reduction. No full suite per owner request.
+Resume from .tmp/full-stand-sync-20261202/manifest.json, build logs, pickup scripts,
+and switch.py; independently verify exact candidate, rollout checks and publication.
+
+02.12 follow-up: owner approved deploying the catalogue slice with focused checks.
+Previous stand web 43a7fbbda8e9 -> checked source overlay 5f68de26 + ea67c015
+-> live web c8e5bc734c7a. API/worker/DB/CRM preserved, no migrations.
+Passed 16 focused tests, web production build/types, HTTPS catalogue/card/guide
+on desktop and 390px, and login with product return URL. Direct cart add on
+the stand did not produce confirmation. Full suite skipped by owner request.
+Details: ../evidence/pilot-readiness-20261202.md. Broader order sync stays pending.
+
+Owner requests a saved pilot report and synchronization of the current local Market
+source with the limited server stand. Baseline `main`/`origin/main` `ea67c015`; keep
+the canonical checkout, unrelated WIP and private credentials. Prior audit → actual
+stand image/migration and catalogue checks → release preparation and targeted fixes.
+Report and verification evidence: ../evidence/pilot-readiness-20261202.md. Logs in
+`.tmp/release-sync-20261202/`. Applied market-run-verification and scoped frontend
+review/Anti Slop: existing controls and actions, keyboard/focus, reachable recovery.
+
+PASS: audit after dependency updates, isolated fresh/upgrade migrations, full
+PostgreSQL, core contract with repaired disposable fixture, runtime split, pilot
+composition and frontend/production profiles, API and web builds. Relevant package
+tests rerun separately. Full browser gate stopped after 35 scenarios with six
+failures; critical rechecks recorded separately. No commit, push, deployment,
+server database or service change. Stand has 20 published active offers from one
+supplier, 0 with a compatible configured fulfilment method; an addressed active
+warehouse exists. Owner asked to choose the method. Do not infer a shipping promise
+or switch the stand before configured coverage and required gates pass. After the
+decision, use the existing authorized supplier option route where available, validate
+read-back and backup, then migrate and switch matched API/worker/web revision.
+
+## EDS-PRODUCTION: 24.11.2026, IN PROGRESS
+
+Owner requests completion of EDS production stage. Kompra excluded from pilot by
+owner; this does not remove signer identity/authority checks. Prior SDK prototype
+and identity verifier -> current document registry silently falls back to mock,
+document completion/runtime trust still unaccepted -> preserve crypto foundation
+and complete verified document boundaries without enabling unverified live signing.
+Skill market-review-access: authenticated actor/tenant, immutable document binding,
+authority at completion, safe retry and no test success on a real signature path.
+Risk high (signatures/permissions/immutable evidence). First gates: focused registry,
+adapter/verifier/callback suites, API types/build; transaction changes require isolated
+PostgreSQL, changed HTTP contracts core-contract, runtime production checks. UI changes
+require project UI skills/browser acceptance. No real signatures or working DB writes.
+External inputs requested: authorized supplier/clinic signers and mobile provider
+access. Production trust, approved document forms and native signing must be verified;
+neither existing test CMS nor historical PASS closes production acceptance.
+Baseline main32c0ac97; unrelated dirty documents invoice/reference graph preserved.
+
+24.11 result: removed implicit EDS mock fallback; production mocks denied; session
+response cannot assert SIGNED; verifier HTTP/invalid evidence reports unavailable.
+Document completion now transactionally commits signature/status/audit/outbox,
+checks membership/permission and stale version, exact verified replay has one effect.
+172 focused tests PASS; isolated PostgreSQL rollback/race/replay/revoked/stale PASS;
+11 real SDK crypto checks PASS; API types/Nest build/runtime split/full PostgreSQL
+script PASS. Default prebuild Prisma generate blocked by working Windows DLL EPERM;
+used existing client, no schema change, direct built verification script passed.
+Owner: no native signers yet. Form acceptance question pending. Full document
+runtime/two-party release/archive and production trust/mobile remain unfinished;
+preview signing stays disabled. Evidence: ../evidence/eds-production-20261124.md.
+No working DB mutation, real signature, API restart or deploy. This is a hardened
+existing signing slice, not completion of the requested production stage.
+Published scoped commit eda9058c to origin/main; remote SHA readback matches.
+CI45268457456 and Security45268457353 in_progress at first inspection, not PASS.
+GitHub CLI unavailable; push-run status read through authenticated GitHub REST
+without exposing credentials (connector helper filters only PR-triggered runs).
+
+## DELIVERY-SETTINGS: 23.11.2026, IN PROGRESS
+
+Follow-up approved23.11: old standalone delivery policy block contradicts accepted
+right-column reference; Add warehouse currently replaces selected draft. Minimal
+delta: reuse policy in right sidebar with real carrier configuration/readiness;
+separate creation dialog preserving underlying draft and focus. Existing global
+supplier policy remains global (explicit label), no fictitious per-warehouse policy.
+Skills market-review-frontend + antislop during/ui/layoutmobile/human/copywriting:
+shared controls, responsive sidebar, keyboard dialog/focus, retained draft/error.
+Gates: focused frontend regression, scoped lint/types/build, desktop/mobile actions
+and inspected screenshots on disposable fixture. No CI, backend/schema changes.
+
+Follow-up result23.11: carrier settings reused in a right sidebar; old standalone
+«Доставка и самовывоз» removed. Real CDEK/Yandex/pickup/supplier policy controls,
+conditional terms and expandable carrier readiness remain connected to existing API.
+Explicit global-supplier scope; no fake warehouse-specific switch or dispatch promise.
+Add warehouse uses shared DmDialog with independent editor. Underlying selected
+warehouse and unsaved draft survive both successful creation and cancel. Busy close
+blocked, dirty discard asks confirmation, trigger regains focus. Existing address
+Cancel now restores its saved values instead of removing the form.
+Regression: six editor tests PASS (required fields, recovery/readonly, draft
+preservation across create/cancel, busy/discard guards). Test useRef mock corrected
+to retain refs across renders after the new guard test exposed the mock reset.
+Scoped lint and first typecheck PASS; final web build status recorded below.
+Browser on isolated3101: changed current house to25, opened/closed creation without
+losing25; created a separate warehouse and retained25; restored10 without saving;
+carrier checkbox save+reload PASS. Desktop1440x1000/mobile390x844 no horizontal
+overflow. Inspected `output/delivery-settings-20261123/carriers-desktop.jpg` and
+`carriers-mobile.jpg`. No working account/data mutation by these UI checks.
+Incomplete browser subcheck: closing a dirty creation dialog on mobile caused Chrome
+tool timeout, then runtime reset; reselected same extension under refreshed id3,
+but tab inventory timed out again. No native/alternate-channel bypass. Dirty-discard
+guard has unit evidence, mobile dialog screenshot/final viewport reset unverified.
+No CI/push; mixed unrelated WIP preserved. Backend contracts/migrations unchanged.
+Final web build (including TypeScript/static generation) PASS, exit0; final lint
+PASS, 6 tests PASS. Dev restored using start-cart-delivery-web.mjs, working API4012
+unchanged. Logs `.tmp/local-runtime/delivery-sidebar-*`. Browser mobile dirty-close
+subcheck remains incomplete as above; do not equate this with full visual acceptance.
+
+Local activation23.11 after explicit owner approval: working loopback database
+`marketplace` backed up to `.tmp/local-runtime/marketplace-before-delivery-settings-20261123.dump`.
+Applied SQL and registered exact migrations `20261123150000_supplier_delivery_settings`
+(required carrier-policy table) and `20261123220000_delivery_address_details`.
+Unrelated `20261123210000_yandex_delivery_attempts` deliberately remains unapplied.
+No reseed/account/address edits. Both named owner accounts still exist; actual login
+through frontend3000 returned201 and GET settings-locations returned200 for each.
+Legacy locations correctly have fields=null until owner completes structured fields;
+old address strings are preserved and displayed for reference, not guessed/split.
+Readiness through3000 returned200. This supersedes the pending local approval below.
+
+Working API4012 restored via `.tmp/local-runtime/start-delivery-settings-local.mjs`
+session74859 (API17452, mail relay6756), PROCESS_ROLE=api; existing private mail relay
+settings/CDEK sandbox/calculation token loaded without printing or changing secrets.
+No mail or carrier calls made for acceptance. Frontend3000 now uses4012 via existing
+start-cart-delivery-web.mjs, session23899. Prior test-backed frontend processes stopped
+by verified IDs only. Separate fixture APIs4112/4118 and proxies3101/3102 untouched.
+No product code changes, CI, commit or push in this activation. Prior visual/build
+evidence retained; activation checks were authenticated HTTP and DB migration readback.
+
+Owner accepted address references: implement clinic delivery addresses/contacts and
+supplier warehouse addresses/contacts/handover settings; remove manual coordinate
+UI, preserve carrier requirements. Prior coordinate editor -> structured addresses
+missing -> add a typed settings contract and additive storage, reuse supplier
+delivery policy. Preserve legal addresses and existing WIP. No CI/live courier.
+Skills: market-review-frontend, market-change-commerce-domain, market-run-verification,
+antislop + ui/layoutmobile/human/copywriting. Calm workspace dials 1/1/1;
+shared 44px controls, 14/18px type, 24/16px padding, responsive form, right Save.
+Risk: tenant access, stale quotes, legal-address mutation, concurrent saves.
+Gates: schema/service regressions, isolated PostgreSQL migration/tenant/version/
+rollback checks, API/web types/build, desktop/mobile actions + inspected screenshots.
+No working DB migration or unrelated process restart. Completion requires actual
+save/reload, address-change geo invalidation and unchanged-address preservation.
+
+Implementation/evidence23.11: structured `delivery-address-settings` schema,
+GET/PUT `/delivery/settings-locations`, typed client/OpenAPI, additive nullable
+Address/Warehouse.deliveryDetails migration; tenant lookup, legal-address exclusion,
+version CAS, transactional audit and create replay. New warehouse codes retain the
+existing 2–32 uppercase-character contract. Clinic default-address edits increment
+Organization.version. Geo state is reset only when the address changes.
+Clinic address editor and supplier warehouse table/forms use shared controls;
+coordinates are absent from this write contract/UI. Warehouse inventory tab remains
+available under its existing permissions; carrier policy access remains separate.
+Yandex snapshot retains mandatory coordinates and uses location contacts/instructions.
+
+PASS: schemas build; API/web typecheck; API and web production builds; scoped ESLint;
+44 focused backend tests (including geo/Yandex consumers), 3 frontend interaction
+tests; final 10-service-test rerun and 1 PostgreSQL migration/tenant/CAS/replay/audit
+rollback test after warehouse-code correction; full isolated PostgreSQL integration
+gate and runtime-split smoke. Logs: `.tmp/local-runtime/delivery-settings-*`.
+Prisma validate PASS. Standard Prisma generate encountered an existing locked
+Windows query-engine DLL (EPERM); generated client types and existing engine were
+validated by API build and actual PostgreSQL runs. Do not report generation PASS.
+
+Chrome acceptance: 1440x900 and 390x844; saved/reloaded clinic contact/instructions,
+supplier contact/hours; added second clinic address and warehouse through mobile UI;
+required house and E164 phone errors, keyboard city menu, retained errors/retry in
+component tests. Fixed mobile contact-cell wrapping. No horizontal page overflow.
+Screenshots inspected in `output/delivery-settings-20261123/` (clinic-desktop.jpg,
+clinic-mobile.jpg, supplier-desktop-final.jpg, supplier-mobile.jpg).
+Full-page capture timed out; viewport captures succeeded. After final capture Chrome
+reported detached debugger during viewport reset; final reset is unverified. Both
+tabs marked deliverable. No remaining product screenshot failure claimed as PASS.
+
+Review stand: http://127.0.0.1:3101, API4118, isolated
+dentmarket_audit_20260914 only; fixture launcher `.tmp/local-runtime/delivery-settings-fixture.mjs`
+session21541. Frontend3000 restored with `.tmp/local-runtime/start-yandex-delivery-web.mjs`
+session59729 after successful build. API4112/old3102 remain untouched.
+Working DB migration NOT APPLIED; owner approval requested in chat before applying
+it and restarting its API. No CI/commit/push. Existing mixed WIP preserved.
+Remaining integration limitation: no automatic geocoder; new/moved addresses cannot
+calculate Yandex until trusted coordinates exist. CDEK package origin city remains a
+separate existing configuration and must be reconciled when relocating a warehouse;
+this settings acceptance is not carrier end-to-end or production acceptance.
+
+## YANDEX-DELIVERY: integration started, 23.11.2026, IN PROGRESS
+
+Current authorized continuation: complete all five proposed items (protocol,
+trusted order snapshots, bounded background recovery, both-role UI, isolated full
+purchase journey). Prior lifecycle/store PASS -> missing runtime connections ->
+preserve the core and add tested boundaries; no production dispatch, CI or real
+payments. Risks: duplicate dispatch, stale conditions, paid cancellation and false
+price guarantee. Per-increment isolated tests; final API types/build, PostgreSQL,
+runtime-split/core-contract as affected, and desktop/mobile UI interactions and
+screenshots. Simulation must remain distinguishable from provider acceptance;
+V13 price policy and real provider acceptance remain external blockers.
+
+Continuation implementation23.11: added yandex-claim-protocol(.spec),
+yandex-order-snapshot(.spec), yandex-claim-recovery(.spec); store.recoverable and
+PostgreSQL regression cover cooldown, PREPARED/terminal exclusion. Protocol maps
+documented provider bodies through injected transport, never calculation token.
+Snapshot reads owned order/warehouse/buyer address/contacts/accepted lines incl
+gifts/packaging/tariff and hashes conditions. Recovery tick bounded25, UNKNOWN5min,
+SYNCED30sec, durable CAS reused. These classes are NOT runtime-registered.
+94 focused tests PASS; PG store1 PASS; API types/build PASS. Logs:
+.tmp/local-runtime/yandex-continuation-{focused,types,build,postgres}.log.
+Full PostgreSQL gate PASS (exit0, final status passed) on disposable DB;
+tenant/rollback/idempotency/stock and dependent purchase/payment checks passed.
+Unfinished: runtime orchestration from trusted snapshot into prepared attempt,
+approval policy, transport binding/scheduler, both-role UI and full isolated
+Buy-to-delivery/return browser path. Current checkout rejects payable Yandex;
+do not silently replace it with PICKUP or inject a production price guarantee.
+The earlier five-item goal is NOT completed. No UI edits/screenshots, CI,
+commit/push or working DB writes in this continuation. Preserve main32c0ac9/WIP.
+
+Latest continuation evidence 23.11 (supersedes earlier NOT_IMPLEMENTED core below):
+Implemented isolated YandexClaimLifecycle + PostgreSQL attempt store, migration
+20261123210000. Immutable request_id/body, one attempt per order/warehouse,
+tenant checks, CAS/60s lease, UNKNOWN recovery, stale response protection,
+free-only cancel and trusted approval prerequisite for accept. Disabled provider
+has no network path. NOT registered in runtime, no HTTP claim adapter, controller,
+worker or supplier UI yet; no claim created and no price guarantee fabricated.
+Real order/payment approval reader remains a required integration boundary.
+Focused Yandex suites 61 PASS (21 lifecycle +40 existing), including delivery and
+return journeys without creating a second claim; PostgreSQL lifecycle
+1 comprehensive PASS including additive upgrade, tenant/replay/concurrency,
+lease recovery and prepare/claim/finish audit rollback. Prisma validate PASS,
+migration deploy only dentmarket_audit_20260914 PASS, API types/build PASS.
+Final API typecheck after the last test edits PASS (yandex-lifecycle-types-final.log).
+Reviewed all new lifecycle/store/test/migration files and scoped tracked diff;
+git diff --check and no-index checks for new files have no whitespace errors.
+Full PostgreSQL gate PASS on v3: v1 found manual-payment fixture with no delivery
+agreement; v2 found invoice fixture with same missing precondition. Corrected
+synthetic ready-order setup and added explicit 409-before-agreement assertions;
+runtime business guards unchanged. Calendar fixed date -> today+7 days, retained
+overlap test and added year1222 rejection. Logs yandex-lifecycle-{focused,store,
+types,build,postgres,postgres-v2,postgres-v3}.log in .tmp/local-runtime.
+Browser: actual Buy -> new draft8a37e742-1a18-548e-aac7-40bb3cc088f3 -> Yandex
+estimate1148.40 KZT; send remains disabled. Desktop1536x960 and mobile390x844
+screenshots yandex-buythrough-desktop/mobile.jpg inspected; mobile scrollWidth375,
+anchor to delivery works, viewport reset. Initial native click timeout recovered
+using documented semantic locator; not a product failure. Synthetic warehouse
+missing city fixed to Almaty and fixture freshness renewed only in disposable DB.
+Existing public header showed Login despite working clinic Buy; recorded separate
+auth-display inconsistency, no unrelated auth changes. No supplier claims UI
+acceptance claimed. No frontend source edits or new frontend build this increment.
+No CI/commit/push, working DB unchanged. Branch main, HEAD32c0ac9, mixed WIP kept.
+Remaining authorized work: wire provider transport/worker and trusted order/payment
+snapshot source, both-role delivery states/actions and full simulated/live E2E.
+External price policy/test environment still unavailable; do not enable dispatch.
+
+Continuation 23.11: owner authorized the proposed independent five items.
+Prior calculation-only PASS -> missing durable claim recovery and stale calendar
+fixture -> add isolated lifecycle, persisted operation identity/lease/CAS and
+provider response validation; retain hard-disabled real dispatch and payable guard.
+Risk: duplicate courier, ambiguous mutation, stale conditions, paid cancellation.
+Checks: focused lifecycle/provider tests per increment, PostgreSQL concurrency,
+audit rollback and additive migration upgrade; API types/build and dependent
+Yandex suites. Calendar fixture uses a valid relative date without weakening
+invalid-date/overlap checks. Later order UI/E2E remains in scope, not claimed done.
+No CI, no real claims, no working DB migration, no other WIP cleanup.
+
+Six-stage continuation evidence23.11: stage1 coordinates UI implemented for both
+roles using geo.view/manage; invalid1222 latitude rejected, decimal comma accepted,
+save/readback/Cancel/keyboard and390px no-overflow checked. Supplier warehouse save
+also verified. Stage2 preliminary readiness and catalog filter implemented (not
+payable DeliveryChoice); foreign/missing warehouse/packing guarded, no CDEK city
+dependency. Catalog desktop/mobile filter/empty/recovery checked; demo offer stock
+unavailable in catalog, so Buy-through not certified. Stage3 agreed delivery and
+stage5 durable claims remain NOT_IMPLEMENTED pending stage4 price mechanism.
+Owner answered no guarantee/test token. Official FAQ offer~10min is insufficient
+for accepted V13 two-payment guarantee. No live claims/courier/payment attempted.
+Stage6 partial:72 focused API tests and2 purchase UI tests PASS; schemas/API types,
+API compile, web build51routes PASS. Core-contract422operations/87required PASS
+using npm db:test after explicit build; default prebuild hits existing Prisma DLL
+EPERM. PostgreSQL gate FAIL at unrelated calendar fixture2026-11-03 rejected by
+today..2years rule; preserve failure, no scope expansion. Source unchanged calendar.
+Logs .tmp/local-runtime/yandex-stages-{dependent,ui-tests,api-types,api-build,
+contract-v3,postgres,web-build,runtime-v2}.log. Screenshots yandex-locations-
+desktop/mobile.jpg and yandex-catalog-desktop/mobile.jpg inspected. FullPage mobile
+capture timed out; viewport capture worked. Viewport reset; no shared style changes.
+Owned demo API4112/proxy3102 session35948, web3000 session44938 now uses isolated
+API4112 for SSR too (previous4012 caused catalog load failure). Launcher
+.tmp/local-runtime/start-yandex-delivery-web.mjs. Working DB untouched, no migration.
+Runtime split smoke PASS (API/worker roles and entrypoint/production guards).
+Final cart browser readback: preliminary Yandex estimate 1183.20 KZT shown;
+UI explicitly states price is not fixed and another method is required to send.
+Screenshot yandex-cart-final.jpg captured and inspected. git diff --check PASS.
+No CI/commit/push; overall request remains IN_PROGRESS with external dependency.
+Next: obtain Yandex contractual price/test environment, then implement agreed
+checkout and durable lifecycle and complete full E2E. Do not call stages3–6 done.
+
+Owner authorized all six remaining stages 23.11: coordinates UI; catalog/cart
+availability; agreed order delivery; final-price assurance; durable claim lifecycle;
+end-to-end acceptance. Preserve calculation increment and mixed WIP. No CI or paid
+courier call. Current external blocker: documented Yandex offer lasts about10min,
+final_price follows completion; no guarantee covering both payments supplied.
+Asked for guarantee/test credentials; independent implementation proceeds.
+Risk high: tenant/versioned coordinates, price and dispatch. Stage gates: focused
+API/state tests after coherent changes, schemas/client/OpenAPI, isolated Postgres,
+runtime-split, web build and desktop/mobile interaction. Use existing Fluent
+controls and shell, inline validation/recovery, explicit preliminary vs payable.
+Do not count mocked lifecycle as live acceptance; preserve unpaid delivery guard.
+
+23.11 cart calculation increment: prior adapter-only result -> trusted cart/API/UI
+gap -> added context/estimate contracts, supplier opt-in, saved address/tariffs and
+automatic invalidation. Owner approved synthetic Almaty points for calculation only.
+Focused API 68 tests PASS; API compile, core-contract421/86, runtime-split PASS.
+Live disposable DB API4112/proxy3102 PASS: owned cart/address, strict input,
+version conflicts, real tariffs/price with payable=false. Chrome desktop1536/mobile390
+PASS for tariff/quantity changes, disabled supplier and recovery. No geocoder,
+courier, payment, working DB changes or CI. Final web build v3 PASS (51 routes,
+TypeScript included), .tmp/local-runtime/yandex-web-build-v3.log; dev restored.
+Evidence .tmp/local-runtime/yandex-cart-live.log, yandex-core-contract-v2.log,
+yandex-mobile.jpg and yandex-desktop-viewport.jpg. Summary background computed
+rgb(255,255,255): no token fix necessary. Preserved existing sticky layout.
+Remaining: coordinate editing forms, catalog/common carrier Yandex availability,
+accepted checkout/supplier revalidation, V13 guaranteed-price decision and dispatch.
+Current feature intentionally calculation-only; send order disabled for Yandex.
+Main API4012 not upgraded; demonstrator uses isolated database and synthetic users.
+Owned fixture session19285; web session14307 restored after final build. Original
+fixture proxy ended on HMR socket ECONNRESET during dev restart; local helper now
+handles socket errors. Restart live smoke PASS, yandex-cart-live-v2.log; no courier.
+No commit/push:
+mixed unaccepted commerce WIP remains, CI explicitly excluded; do not publish it.
+
+Owner decision 23.11: proceed WITHOUT geocoder, using stored warehouse/clinic
+addresses and coordinates. License research no longer blocks this implementation.
+Reuse existing geo/address model and permissions; do not read/call Geocoder key.
+DoD: trusted cart estimates, supplier readiness, saved destination selection,
+tariff choice/invalidation, desktop/mobile evidence. No CI, courier or payment.
+Skills integration-reliability, commerce-domain and verification. Gates: focused
+tenant/packing/gift/staleness tests before UI, contracts/client/types/build,
+runtime/core-contract and targeted browser; no schema migration planned.
+UI skills frontend + Anti Slop during (owner preference), ui/human/layout/copy:
+reuse shared dropdown/checkbox/feedback/loading, preserve approved wide sticky
+panel and shell, invalidate estimates on inputs/version, show preliminary money
+separately from payable checkout. No added styling or invented delivery guarantees.
+
+Geocoder follow-up 23.11: owner authorized obtaining key and continuing license
+review. Prior active free key -> verified cabinet tariff and published storage
+restrictions -> document exact options and unsent support request in
+actual_docs/integrations/yandex-delivery.md. Skill integration-reliability;
+docs/research scope, gates source consistency and scoped diff hygiene. No UI/code
+changes, API activation, paid tariff, support submission or CI. Cabinet monthly
+standard106400KZT, annual standard1064000KZT, annual extended1276800KZT for1000/day;
+extended unavailable in monthly UI. Free tariff remains active. Closed-cabinet
+use, delivery API transfer and storage rights require provider clarification;
+free key is not commercial trial permission. API key value never enters docs.
+Next external step: owner-authorized support request with contact name/phone,
+or owner-provided license confirmation; independent cart integration remains open.
+
+Owner supplied local token file and authorized integration; no CI. Existing carrier
+plan and V13 final-price/payment rules remain. Prior provider absence -> authorized
+live tariffs HTTP200 (courier/express/cargo) -> add bounded calculation-only adapter.
+Skills integration-reliability, commerce-domain, verification. No UI changes in
+this foundational step: estimate is not an accepted payable delivery choice.
+Scope: typed provider inputs/results, exact KZT money, outbound gateway, disabled
+production/limited stand, operator-only live calculation with synthetic coordinates.
+No shipment creation, courier dispatch, DB writes/migrations or main runtime restart.
+Credentials read only into process memory from owner file, never copied to source.
+Risk/gates: focused provider validation/error/auth/precision tests before registration;
+API types/build and runtime-split, actual tariffs/check-price through built adapter,
+scoped diff review. No public HTTP contract or checkout mutation in this step.
+25 Yandex tests and 22 existing CDEK tests PASS (47 total). API typecheck and
+explicit Nest compile v3 PASS; runtime-split PASS. First compile command used
+wrong root CLI path (MODULE_NOT_FOUND); corrected to apps/api local dependency.
+Standard npm prebuild not run: existing APIs hold Prisma DLL; no Prisma changes.
+Live built-adapter check PASS: tariffs courier/express/cargo; check-price returned
+KZT1658.80 on synthetic Алматы route, 1kg20x15x10cm. Earlier probe KZT1554.40;
+prices are estimates, not a stable promise. First live adapter run rejected provider
+six-decimal price despite docs four; contract now accepts six places only when
+sub-tiyin digits are zero. Regression and live rerun PASS. Source token stays in
+owner file and process memory; no copied credentials, source mutation or dispatch.
+Logs: .tmp/local-runtime/yandex-{dependent-tests,api-types,api-build-v3,
+runtime-split,live-calculation-v2}.log. Diff hygiene and new-file review PASS.
+No main runtime restart/enablement. HTTP/API-client/browser/PostgreSQL gates not
+run: no public route, UI, database or checkout changes in this adapter boundary. Full checkout
+integration remains open: trusted cart packing/coordinates, supplier policy/catalog
+availability, UI, contract/client and estimate revalidation; V13 price guarantee and
+multi-supplier agreement remain external inputs. No automatic acceptance/paid calls.
+main32c0ac97, 482 pre-existing dirty paths preserved. No CI/commit/push.
+
+## DELIVERY-COMMON-CARRIER: implementation, 23.11.2026, IN PROGRESS
+
+Owner authorized implementing recorded steps0..6. Start main32c0ac97 with mixed
+WIP; preserve prior delivery UI and all foreign changes. Skills commerce-domain,
+frontend and verification; shared controls/tokens, explicit invalidation and
+recovery, keyboard/mobile layouts. Scope: supplier settings/readiness -> catalog
+-> multi-supplier cart delivery -> confirmations. Risk: tenant isolation, versioned
+settings, shipment quotes, checkout rollback/idempotency, exact money. Gates:
+focused schema/API tests before consumers; API/client types, migration validate
+and isolated upgrade, core-contract/PostgreSQL/runtime gates where changed,
+web build and actual desktop/mobile browser evidence. No CI/push. No working
+catalog reseed or production provider enablement. Finish only after all steps
+have evidence, otherwise retain exact outstanding parts here.
+
+Implementation checkpoint 23.11: shared supplier policy/readiness and shipment plan,
+supplier settings/onboarding hint/import readiness, catalog availability/carrier
+filter and preference, multi-supplier review/quotes, supplier-specific checkout
+snapshots, explicit mixed mode and atomic postpone-to-draft are implemented locally.
+Prior single-supplier flow -> accepted multi-supplier requirement -> reuse packing,
+quote expiry, proposal and payment guards; no new carrier or real payment enabled.
+Core OpenAPI contract v8 PASS (419 operations, 84 checked), runtime split v5 PASS,
+API compile v8 PASS. 44 unique focused API tests and 7 frontend tests PASS,
+including 90/100 readiness, scope partition, gifts, tenant denial and postpone replay.
+Prisma validate/migration upgrade PASS on disposable dentmarket_audit_20260914 only.
+Standard API prebuild could not replace locked Windows Prisma DLL (EPERM);
+explicit Nest compile passed. Working migration
+20261123150000_supplier_delivery_settings is NOT applied; main API is not updated.
+Live sandbox v8 PASS: legacy quote flow, expiry/packing rollback, multi-supplier
+scoped quotes and snapshots, duplicate plan rejection, replay, atomic postpone,
+foreign tenant403. PostgreSQL v6 passes updated delivery/purchase fixtures and
+stock checks but FAILS at unrelated supplier-calendar fixture: exception date is
+outside allowed current two-year interval (expected201, actual400). This is not
+claimed as a passed PostgreSQL gate. No unrelated calendar change made.
+
+Chrome recovered without user action. Desktop1440x900: shared destination and
+separate tariff choices, exact sum, invalidation and disabled submission verified.
+Long quote panel exposed hidden total; minimal CSS fix keeps summary sticky at
+24px (observed scrollY409) with no nested scrolling/horizontal overflow.
+Mobile390x844: PVZ selection, quantity update retains city/PVZ and invalidates old
+quotes, explicit mixed pickup/CDEK and actual submission produced two supplier
+orders. Document375px <= viewport390px. Supplier settings desktop/mobile: methods
+and pickup hours save successfully on isolated DB; readiness table inspected.
+Mobile table missing labels fixed with shared data-label contract and visually
+rechecked. Final supplier order navigation then lost browser tab control; no
+request for user reconnect repeated. Supplier order/modal, catalog filter/import
+UI acceptance and conflict recovery remain incomplete. Browser viewport reset
+could not be verified after connection/kernel loss.
+
+Frontend completion build v9 PASS including TypeScript and final sticky/copy/table
+fixes. Owned dev restored as launcher21876 via
+.tmp/local-runtime/start-cart-delivery-web.mjs; Ready3000 verified. Isolated fixture launcher19948
+(API4112/proxy3102) remains. Main API4012 mail launcher13704 untouched.
+V13 still blocks guaranteed final carrier price and real CDEK confirmation/payment.
+Own delivery territory remains existing offer configuration plus supplier agreement.
+Readiness/filter candidate scan is not performance-certified; import readiness
+covers entire assortment, not a per-import report. No CI, commit or push.
+Outstanding: remaining browser acceptance, full scoped diff
+review, PostgreSQL calendar fixture blocker, working-DB migration authorization
+before rollout. Primary scope stays IN PROGRESS; preserve unrelated WIP.
+
+## DELIVERY-COMMON-CARRIER: docs-only, 23.11.2026
+
+Owner requested reconciliation and documentation only, no application edits.
+Existing single-supplier delivery -> accepted common-carrier/multiple-shipment
+scenario -> minimal documentation delta in roadmap, README and V13. Skill:
+market-analyze-product; distinguish requirement/code/evidence, retain existing
+components and payment guards. Inputs: current source main b6c3376a + mixed WIP,
+P28/P29, DELIVERY-GUARANTEE/V11, V13, existing cart-delivery evidence.
+DoD: accepted rules, source-backed gaps, ordered settings/catalog/cart/confirmation
+plan with acceptance and external dependencies. Gates: docs diff/link/consistency
+only; no build/tests/DB/browser/CI/process changes. Plan is in roadmap anchor
+delivery-common-carrier; no implementation of the new plan is authorized here.
+Previous desktop/mobile acceptance remains unfinished, not overwritten by this audit.
+Docs result: accepted rules and six implementation/acceptance steps plus contract
+step0 recorded under existing P28/P29. README and V13 aligned; existing price
+guarantee/booking/payment rules retained. Diff whitespace and new anchor links
+checked. No application edits, runtime tests, CI or process changes in this task.
+No commit/push: target docs contain prior mixed WIP and no-CI constraint retained.
+
+## CART-CDEK-SANDBOX — 23.11.2026, IN PROGRESS
+
+23.11 wide-delivery revision, owner approved concept v2: prior sandbox API PASS
+-> late missing-package error and cramped native selects -> minimal early
+eligibility API, shared dropdown/autocomplete, 480px right panel, no nested scroll
+or sandbox copy. Keep server payable=false and checkout revalidation. Preserve
+mixed WIP/main078ae5b3. Skills frontend/integration/verification + Anti Slop
+during UI/layout/human/copy: shared controls, single city identity, retained input,
+fit-aware sticky and mobile clearance. Gates: focused eligibility/interaction
+tests before dependent UI, API types/build, core-contract, web build, Chrome
+desktop/mobile actions/screenshots/geometry; no CI/push or working-data seeding.
+
+Wide-delivery verification 23.11: 40 focused API tests PASS (eligibility,
+packing, CDEK adapter), 7 frontend tests PASS (city search, delivery, submit),
+schemas build/API types/API compile PASS. Core-contract initially failed its
+old CdekSandboxStatus assertion; updated to CartDeliveryStatus, rerun PASS.
+Live isolated sandbox fixture PASS: cities, trusted parcels, tariffs, expired
+quote rollback, packing-change rejection, checkout/replay. Desktop 1440x900:
+480px right column, table wider, no horizontal/nested overflow; custom menus,
+keyboard city selection and tariff total checked. Latest screenshot capture
+then Chrome page access timed out; user reconnect requested. Final screenshots,
+mobile, PVZ UI and quantity-change UI recheck remain UNVERIFIED. No CI/push.
+Main API restarted with explicit owner approval using unchanged mail launcher
+(.tmp/auth-mail-resend-20261123/start-local-mail.mjs); mail settings retained.
+Web completion production build PASS (including TypeScript); dev restored with
+own launcher PID5136, cart-delivery-wide-web-dev.log. Mixed WIP retained;
+HEAD concurrently advanced to382c9593, no branch operation by this task.
+
+Owner approved delivery references: implement supplier packing data, cart tariff
+selection/recalculation; desktop/mobile; no CI. Existing order-scoped adapter ->
+no trusted cart packing/quote -> reuse adapter with supplier-owned packing and
+versioned, expiring cart quote. Sandbox stays payable=false; no real shipments.
+Preserve all mixed WIP on main 555d153e and unfinished RESERVATION-REVIEW below.
+Risk: tenant isolation, stale totals, packaging concurrency, checkout snapshot.
+Skills commerce/integration/frontend/verification; Anti Slop during UI/layout/
+human/copy. Reuse shared controls, 352px sticky summary, two panels, explicit
+retry/changed-price acceptance, mobile total clearance. Reference passport:
+output/delivery-references-20261123/manifest.md; shell/tokens unchanged.
+Checks: focused contract/packing/quote tests before UI; API/web types and build,
+migration upgrade on disposable DB, core-contract/PostgreSQL/runtime applicable
+gates; Chrome desktop/mobile screenshots, computed geometry and changed actions.
+No working catalog reseed, production calls, CI or push. Completion requires
+reachable packing -> quote -> changed inputs -> selection -> order snapshot.
+
+Progress: supplier shipping package editor + authenticated versioned storage;
+cart city/PVZ/tariff UI, automatic recalculation, explicit selection, expiring
+trusted quote and checkout snapshot implemented. Schema migration validated and
+applied first to isolated dentmarket_audit_20260914, then exact sole pending
+migration to local working DB; no working catalog writes. Sandbox credentials
+remain local/unlogged. API/runtime/checkout guards retain payable=false.
+Tests: 33 initial API tests PASS, then 8 service tests PASS after fixing JSONB
+input-key-order fingerprint regression (live sandbox exposed false409). 13 web
+interaction/regression tests PASS; 3 client tests PASS. API types PASS; web build
+PASS (.tmp/local-runtime/cart-delivery-web-build.log). Nest exec rebuild returned
+0 but omitted JS artifacts; explicit tsc -p apps/api/tsconfig.build.json
+--incremental false restored verified entrypoint/service files. Runtime split PASS.
+Full local PostgreSQL gate FAIL in existing verify-supplier-calendar.mjs: old
+exception fixture rejected by new today..+2year validation. Cart, tenant,
+concurrency/stock and purchase draft checks before it PASS. Calendar not changed.
+Chrome: tab inventory/screenshots work, Page.navigate and focus attachment time
+out; requested user to open local login. Desktop/mobile acceptance not yet done.
+No CI/push/commit. Live sandbox fixture first run FAILED at checkout JSONB hash;
+fix covered, second live run PASS: real cities/tariffs, expired quote rollback,
+packing-change rejection, fresh checkout and durable replay; no shipment/payment.
+Receipt: .tmp/local-runtime/cart-delivery-acceptance-v2.log; fixture launcher14124
+on isolated DB/API4112/proxy3102. Supplier packing now supports up to ten box
+capacities and an enabled switch, matching approved reference. Latest packing
+tests 6 PASS, broader delivery API 35 PASS before final added validation test;
+web interaction tests 13 PASS; client tests 3 PASS. Final API typecheck and
+explicit API tsc build PASS; final web production build PASS
+(.tmp/local-runtime/cart-delivery-web-build-final.log). Final core contract PASS
+(.tmp/local-runtime/cart-delivery-contract-final.log). Prisma validate initially
+failed without DATABASE_URL; rerun via isolated db:test wrapper PASS. Scoped
+diff hygiene PASS. No claim of desktop/mobile visual acceptance: after restart,
+Chrome original navigation/rebind reports debugger unattached; user recovery
+request remains pending. Next step: restore Chrome access, verify supplier
+packing and clinic tariff/quantity/retry flow at 1440x900 and 390x844, capture and
+inspect screenshots/computed geometry. Do not repeat backend work without change.
+Owned current API launcher9700 (child in
+cart-delivery-api-final.log), web launcher18532 (cart-delivery-web-final.log).
+API19988/web9640 stopped after verifying ownership for final builds/restart.
+Fixture16976 cleaned/stopped via
+/__fixture/cleanup; test data retained, sessions revoked. Old launcher17164 had
+API12512/web13404 stopped for builds. Do not stop unrelated processes.
+
+## RESERVATION-REVIEW — 22.11.2026, IN PROGRESS
+
+Owner: automatic supplier work item after reserve expiry, explicit clinic/supplier
+states/actions, unknown delivery must not appear free; desktop/mobile; no CI.
+Delivery is selected on initial clinic review; supplier confirms terms with goods,
+clinic accepts any previously unagreed price/terms before payment. Keep approved
+two-panel layout and existing proposals/recovery; no automatic cancellation.
+Prior payment UI PASS -> observed expiry dead end / NONE delivery allowed -> reuse
+proposal review and work queue, enforce agreed delivery in shared payment guards.
+Risk: stock/concurrency, duplicate notifications, stale invoice/payment, tenant.
+Skills commerce/frontend/verification + existing Anti Slop during: concise warning,
+one actionable primary control, shared controls, fixed mobile total without overlap.
+Checks: focused expiry/proposal/payment/work-queue tests before dependent UI,
+affected suites/types/build, PostgreSQL lifecycle and contract/runtime gates where
+applicable, real API Chrome desktop/mobile on disposable DB. Preserve mixed WIP.
+
+Progress 22.11, NOT ACCEPTED: expiry marks confirmed unpaid orders REVIEW_REQUIRED,
+supplier attention queue/nextAction and inbox include expiry; unchanged confirmation
+revalidates and renews holds with durable replay. NONE delivery blocks payment.
+UI reuses proposal/confirmation dialogs, persistent warning and reminder request;
+unknown delivery is not zero, last agreed total remains visible during review.
+Carrier clarification: clinic must see carrier quote at initial review; no repeated
+acceptance if verified terms remain unchanged. Quote/packing implementation is NOT
+done here: packaging dimensions/weights are nullable; CDEK adapter is sandbox,
+payable=false; PLATFORMA accepted-proposal guard remains closed. Do not remove it.
+
+Evidence: 40 focused API tests PASS (review-final-api-tests.log), 13 web model tests
+PASS (review-final-web-tests.log), 26 confirmation tests PASS; web types PASS
+(review-final-types-2.log). Nest compile PASS; npm API build prebuild was blocked
+by loaded Prisma DLL (no schema change; used existing generated client).
+PostgreSQL disposable dentmarket_audit_20260914: real authenticated proposal/accept,
+concurrent expiry single winner, no cancellation, role denial, no-stock rollback,
+unchanged renewal/replay and exact stock PASS (.tmp/local-runtime/review-fixture-v2.log).
+This is scoped verification, NOT a full verify:postgres/CI pass.
+Chrome: supplier modal renewal -> Waiting payment observed; clinic/supplier expiry
+states observed. Clinic desktop/mobile visually inspected; complete mobile dialog,
+reminder result, queue/inbox end-to-end and computed-style acceptance remain.
+Fixture proxy initially failed dev hydration; forwarding WebSocket upgrades fixed it.
+Then CUA timed out and Chrome disappeared from browser inventory (only IAB/MCP Apps).
+Do not claim full visual PASS. Temporary viewport overrides could not be cleared
+after disconnect; reset on reconnect. Saved supplier images in output/playwright/
+reservation-review-20261122 are diagnostic, not final acceptance (mobile filenames
+include captures with viewport/paint mismatch). Working demo order was not mutated.
+Latest observed main bdd018d3 (advanced by other work); mixed WIP preserved.
+No CI, commit or push. Main API4012 still runs its earlier process; new backend was
+verified on fixture API4112, not yet restarted into working stand.
+Next: recover Chrome; complete reminder/proposal/queue/mobile checks, finish affected
+gates and diff review, then load verified backend on working stand without reseeding.
+
+## PAYMENT-SCREENS — 22.11.2026, UNIFIED BUILD PASS / LEGACY BUNDLE FAIL
+
+Owner approved payment reference v2 and requires «Оплата картой» in user copy.
+Existing choice/API/retry and transfer/invoice workflow -> missing unified purchase
+screen -> compose two panels and reuse existing payment actions, no new money API.
+main cb2cba1b, mixed WIP preserved. No CI/push or working-order mutation.
+Skills frontend/commerce/verification; Anti Slop UI/layout/human/copy: shared44px
+controls, two content-sized panels, mobile fixed total with clearance, explicit
+unavailable/retry states and readonly agreed quantities. Existing shell unchanged.
+Risk: stale totals, duplicate payment, lost transfer actions. Checks: targeted choice
+and payment-model tests, types/lint/UI contract/build, Chrome desktop/mobile and
+keyboard on disposable fixtures; live bank transactions not authorized or required.
+
+Implemented: unified clinic payment choice and supplier waiting screen, two panels,
+readonly confirmed items, 352px desktop sticky summary, mobile fixed amount/action.
+Three existing methods retained, visible card copy «Оплата картой». Existing invoice,
+transfer verification and recovery workflow reused in a focused modal. The modal
+stays mounted after first opening to retain input and pending command keys; the
+new optional DmDialog unmountOnClose flag preserves true for all existing callers.
+Download errors inside the modal propagate to its existing feedback.
+
+Current checks: 11 shared choice/recovery tests + 4 exact-money/stage model tests
+PASS; web/UI typecheck, scoped ESLint and verify:ui-contract PASS. Chrome real API
+on disposable dentmarket_audit_20260914: desktop1440x900, mobile390x844, short
+desktop1440x600; all three selectors, unavailable card reason, bank modal,
+supplier readonly waiting/invoice prerequisites, Escape/focus return, retained
+disclosure after reopening, long-money wrapping and sticky geometry PASS.
+Reproduced desktop bottom-padding displacement fixed: aside top32/bottom568 in
+600px viewport, width352. No horizontal overflow in inspected desktop/mobile.
+Screenshots: output/playwright/payment-20261122/. Actual capture/confirmation of a
+bank payment NOT_RUN: fixture merchant is not connected; no real charges attempted.
+Invoice generation correctly blocked by missing fixture requisites, not bypassed.
+Owned fixture/proxy/API stopped after calendar restore and test-session revocation;
+working web3000/API4012 and working data untouched.
+
+Build limits: legacy supplier/buyer compile and type stages PASS, full commands
+FAIL existing bundle budgets (supplier raw1939531/gzip521474, allowed1250000/380000;
+buyer raw2094172/gzip556372, allowed1500000/450000). Logs under
+.tmp/local-runtime/payment-*.log. Owner authorized brief web restart on 22.11.2026:
+stopped verified web PID19388 only; `npm run build --workspace=@marketplace/web`
+PASS (exit0, compilation, TypeScript, page generation) on current main91a15189
+with existing mixed WIP. Log: .tmp/local-runtime/payment-build-web.log.
+Restored canonical local dev launcher (PID8892), same API4012/profile; API PID17840
+and database untouched. Web PID13968 listens on3000; `/login` HTTP200 verified.
+No CI/commit/push. Legacy bundle-budget remediation
+remains separate scope; this successful unified build does not clear those failures.
+
+## CONFIRMATION-PROPOSAL-FIX — 22.11.2026, FLOW PASS / LEGACY BUNDLE FAIL
+
+Owner approved fixing the reproduced partial confirmation, stale validation copy
+and long money overflow; then real catalog Buy -> review -> submit -> supplier
+confirmation and clinic response, including outside processing hours.
+Prior full/expiry PASS and partial FAIL -> existing proposal API lacks unified UI
+-> connect partial modal to PUBLISH and clinic ACCEPT/DISCUSS, preserve backend
+consent/stock/money guards. No automatic carrier guarantee or fabricated delivery.
+Skills frontend/commerce/verification and Anti Slop during UI/layout/human/copy:
+shared44px controls, fixed totals, explicit consent/diff, retained retry inputs.
+Risk: publishing wrong quantities/conditions, duplicate retries, stale versions.
+Checks: pure payload regression, affected tests/types/build/UI contract; actual
+Chrome desktop/mobile plus isolated DB readback and outside-hours notifications.
+Canonical root main84c8ebfa, mixed WIP retained; no CI/push/working-data mutation.
+
+Implemented locally: partial confirmation uses existing PUBLISH with full delivery
+terms; clinic can inspect quantities/prices/delivery/exact total and ACCEPT or
+DISCUSS. Discussion comment persists from workflow events; repeated supplier reply
+requires another proposal even when original quantities are retained. Accepted
+delivery is rendered from agreed snapshot instead of the initial clinic request.
+Missing-reason error clears on edit; modal money cells wrap; totals/actions remain
+outside scrolling content. Existing Market calendar and HH:MM input select delivery
+dates; no carrier guarantee is invented. Removed gift lines retain source IDs;
+zero-quantity gifts omit inactive parent linkage, active promotional gifts >100 kept.
+No backend/schema/API business guards changed. React review: existing resource hook,
+stable idempotency key per command, submit lock, explicit union types, focus return.
+
+Chrome actual API/DB flow PASS (no mocked business responses): public product Buy
+4 units -> purchase review -> supplier submit -> partial 2 units + free supplier
+delivery -> clinic ACCEPT on390px -> CONFIRMED/AGREED,25002minor, correct reservation.
+Outside-hours order start2026-11-23T06:00Z (11:00Almaty), deadline07:00Z; creation
+outbox availableAt=start. Both parties see processing starts tomorrow11:00; order
+not cancelled. Supplier may reply before processing opens. Background delivery
+worker disabled in fixture: actual email/social/phone dispatch is NOT verified.
+Full confirmation exact36028797018963972minor PASS; one confirmation audit.
+Mobile PICKUP proposal -> clinic DISCUSS with required comment -> supplier sees
+comment -> republish unchanged4units with Nov25pickup -> clinic ACCEPT PASS.
+Readback asserts two versions DISCUSSED/ACCEPTED and no duplicate proposal effects.
+Keyboard Escape/focus return and input retention PASS. Modal desktop1038px and
+mobile374px internal width == scrollWidth; large-money desktop descendants have no
+horizontal overflow. Final agreed delivery desktop width302 == scrollWidth.
+Screenshots captured and visually inspected in output/playwright/proposal-20261122;
+readback.json and .tmp/local-runtime/proposal-readback.log contain scoped evidence.
+Final mobile margin check also PASS on fresh isolated fixture via3101 proxy to
+the existing web3000 source: supplier-proposal-mobile-final.png visually inspected;
+dialog374 == scrollWidth374, controls44px, heading margin0; calendar selection,
+1200->12:00, fixed totals and Escape/focus return verified. No second submission
+needed for this CSS-only rerun; synthetic sessions/calendar cleaned afterwards.
+
+Local checks PASS: web model8 + supplier confirmation26 + API scheduling/inbox28
+tests (62); web/supplier types; scoped ESLint; final verify:ui-contract; unified web
+production build exit0. Logs .tmp/local-runtime/proposal-{model-tests,confirmation-tests,
+scheduling-tests,types-web-final,types-supplier,lint-completion,ui-contract-final,
+build-web}.log. Test API expected-error timer log belongs to passing failure-path test.
+Supplier Next compile/types/static generation PASS, but enclosing build exit1:
+verify-supplier-bundle initial19JS/raw1939458 >1250000/gzip521431 >380000.
+Initial /page manifest and assets contain no confirmation-panel reference or new
+flow markers (.tmp/local-runtime/proposal-bundle-scope.log). No comparable pre-task
+build captured: do not claim a measured before/after or waive this required gate.
+Budget/script unchanged. Next concrete step: diagnose legacy supplier initial JS
+composition, reduce it without raising budgets, then repeat supplier build.
+Overall acceptance remains incomplete because of this gate.
+
+Isolation: test DB dentmarket_audit_20260914 only, synthetic buyer076de471 and owned
+orders; fixture supplier calendar restored and synthetic sessions revoked. Owned
+3110/3101/3102/4112 processes stopped. Existing web3000/API4012 remain healthy200;
+working API rejects synthetic product (404), confirming no test DB substitution.
+No working orders were edited. Concurrent auth commit64071145 advanced main from
+84c8ebfa, inspected seven auth-only paths; no conflict with this scope. Not our commit.
+Generated next-env restored; no commit/push/CI for this task. Unrelated mixed WIP
+preserved. Existing public header displayed Sign in despite valid workspace session;
+Buy itself succeeded; auth changes are separate, not silently rewritten here.
+
+## CONFIRMATION-ACCEPTANCE — 22.11.2026, PARTIAL FLOW FAIL
+
+Owner requested verification of full/partial/expired-reservation confirmation.
+Prior modal-only preview and PostgreSQL expiry PASS -> current unified route
+browser evidence missing -> test existing implementation without product edits.
+Scope: real supplier/clinic order routes, desktop/mobile, persisted money/stock
+and effects. Commerce/verification skills; preserve mixed main84c8ebfa WIP.
+Disposable dentmarket_audit_20260914 only, synthetic users/orders; actual Nest
+API4112 and current Next3000 source via localhost3101/3102 test proxy (no mocked
+business responses). Normal API checkout/auth/confirmation; direct expiry service
+invocation after shortening only the owned synthetic reservation deadline.
+Initial proxy omitted dev websocket forwarding; fixed test harness, no app change.
+
+PASS: full confirmation via desktop UI -> supplier and clinic CONFIRMED; exact
+36028797018963972 minor units (large-number fixture), reserved4/available6,
+one audit and one confirmation outbox event. Expiry preserves awaiting order,
+UI shows revalidation note, stock10/own0; mobile confirmation succeeds, clinic
+sees CONFIRMED/50004 minor, reserved4/available6, one confirmation effect.
+PASS: missing reason rejected, input retained across Escape/reopen, controls
+disabled while saving, fixed mobile totals/actions, no mobile document overflow.
+
+FAIL: partial UI 4->2 with valid reason calls confirmSupplierOrder; server
+commerce.service.ts:1021 explicitly rejects PARTIALLY_CONFIRMED and requires a
+complete proposal with final delivery cost. purchase-order.tsx:53 wires only
+the old confirm endpoint, no proposal editor/action here. Reproduced on390px
+and desktop. Clinic remains awaiting/4/50004; audit/outbox0, stock unchanged.
+Next concrete change: connect this form to existing proposal publication and
+clinic acceptance flow with delivery terms; preserve server consent guard.
+Additional findings: missing-reason error remains after valid text until retry;
+extreme money value overflows the desktop fixed-width table into horizontal scroll.
+Role-restricted message controls in synthetic role are not classified as app bug.
+
+Focused tests: confirmation revalidation5 and UI model/stock26 PASS; reservation
+lifecycle/expiry suite PASS (log below). No source changes/build/CI/commit/push.
+Evidence: output/playwright/confirmation-20261122/readback.json,
+partial-blocked.png, recovered-clinic.png; .tmp/local-runtime/
+confirmation-acceptance-{api,ui,expiry}-tests.log. Not a full pipeline acceptance:
+partial scenario blocked; no new45/60/120 escalation or payment certification.
+Owned test sessions revoked, temporary API/proxies stopped, viewport reset;
+working web3000/API4012 remain running and healthy. Working orders untouched.
+
+## PROCESSING-EXCEPTIONS — 22.11.2026, LOCAL PASS
+
+Owner: heading help, automatic HH:MM input, exception table only when nonempty,
+manual holiday date/time selection (explicitly accepted); remove holiday list.
+Owner steering: reject new dates outside today..+2 years in supplier timezone;
+preserve unchanged historical exceptions. Merge duplicated actions into one
+«Добавить исключение». Generated calendar-reference.png then owner approved
+implementation: shared Market calendar, modal760px, one date and working mode,
+mobile stack, save aligned right. No native date field remains in this editor.
+New scope includes transactional API date validation and shared calendar/button
+opt-in variant. Tests include timezone/leap/boundaries/history/idempotent replay.
+Prior compact weekly table PASS -> owner input1200 rejected and oversized date
+editor -> preserve weekly layout, use DmHeading help, normalize four-digit time,
+reuse compact rows for dates and a shared Market calendar in a dialog.
+Backend already ignores holiday labels: supplier-calendar-rules.ts and regression
+test prove no automatic closures. No new holiday source or yearly assumptions.
+Risk: accidental override/duplicate dates, invalid times, loss of input. Tests:
+time normalization/exception validation, existing calendar rules, scoped ESLint,
+UI contract, web build/types and browser desktop/mobile help/date/edit/errors.
+Skills frontend/commerce/verification, Anti Slop during with UI/layout/human/copy:
+shared controls, keyboard/touch help, retained values, compact responsive rows.
+No CI/push, no working calendar writes. Keep unrelated WIP on main84c8ebfa.
+
+Result: approved reference implemented; one exception action, shared calendar,
+manual date/hours, date bounds checked in UI and API; save aligned right.
+Desktop/mobile screenshots captured and inspected: output/processing-table-20261122/
+calendar-desktop.png, calendar-mobile.png, save-right.png. Keyboard selection,
+focus return, add/edit/remove, time formatting and empty-table state checked.
+Working calendar was not saved; original unsaved user tab preserved.
+PASS: schema10, API calendar service/rules17, web draft10, shared UI6 tests;
+scoped ESLint, UI contract, UI types, API build, web production build, diff check.
+API build reused schema-equivalent generated Prisma client after Windows DLL
+lock prevented regeneration; no schema/migration changes in this scope.
+Local web3000/API4012 restored and HTTP200 verified. Web session19950;
+API session22748. Logs: .tmp/local-runtime/calendar-*.log.
+No CI, commit or push. Live persisted-save/network-error checks not repeated;
+transactional save validation and replay covered by focused API tests.
+
+## PROCESSING-TABLE — 22.11.2026, LOCAL PASS
+
+Owner requested generated reference first, then compact schedule table. Existing
+calendar/editor and saved rules remain; change composition only, no API/DB/CI.
+Passport: current desktop1536x695, sidebar198px/header60px, emerald brand, existing
+Fluent tokens; one compact seven-row table, day/periods/actions,44px controls,
+single interval row about60px, split periods wrap only as needed. Mobile390:
+day above intervals, no horizontal scroll. Exceptions remain expandable/editable.
+Skills imagegen, frontend, Anti Slop during ui/layoutmobile/human/copy; preserve
+labels, focus, validation and8-interval/366-exception limits. Checks targeted
+calendar interactions, types/build, UI contract, desktop/mobile visual evidence.
+main84c8ebfa; existing calendar-copy WIP retained; no commit/push/CI.
+
+Result: generated reference before editing, then replaced weekday cards with
+shared DmTable, compact time pairs, accessible remove buttons and per-day add.
+Timezone moved beside heading; date exceptions collapsed, expand on validation
+errors. Existing holiday information and interval/exception controls retained.
+Files: settings-calendar.tsx, calendar-intervals.tsx, calendar.module.css.
+Local checks: calendar-draft 8/8 PASS; scoped ESLint PASS; UI contract PASS
+(479 files); web production build including TypeScript PASS; diff hygiene PASS.
+Browser: real authenticated supplier settings, desktop1536×960/mobile390×844
+and700×900 inspected. Split intervals, removal, overlapping times, empty date,
+retained inputs, keyboard focus and no document overflow verified. No DB writes.
+Evidence: output/processing-table-20261122/{reference,desktop,mobile}.png and
+README.md; .tmp/local-runtime/table-{tests,contract,build,server}.log.
+Original user tab contained unsaved edits and was preserved; separate check tab
+left open. Saved calendar, API and timer business logic unchanged. No new
+valid-save/network-error test (unchanged handlers); CI not run by request.
+
+## ORDER-PROCESSING-TIME — 22.11.2026, LOCAL PASS
+
+Owner approved processing schedule and45/60/120 without timeout cancellation.
+Prior modal/calendar/response timers -> independent30min reserve cancels orders ->
+retain calendar storage/editor, defer initial notification, preserve expired order,
+atomically revalidate conditions/stock and recover local reservation on confirmation.
+Root PlatformaMarket, main84c8ebfa; preserve unrelated mixed WIP. No CI/push.
+High risk: concurrent stock, unchanged agreed money, expiry/confirmation race,
+tenant denial, retry and paid/external hold protection. No working-order mutation.
+Checks: focused calendar/response/expiry/recovery tests before dependent changes;
+API types/build, core-contract/postgres/runtime-split, web types/build and targeted
+browser desktop/mobile settings/order states. Disposable DB only for write tests.
+UI: reuse existing calendar and tokens, clear processing label, exact start/deadline,
+retained inputs and recoverable validation. Skills commerce/verification/frontend;
+Anti Slop during, no adjacent redesign. Stop after local acceptance/evidence.
+
+Implemented: existing independently stored supplier calendar is presented as
+«Время обработки заказов»; no schema migration or loss of saved calendars.
+Checkout snapshots next processing start; new-order outbox availability and
+notification scheduledAt defer alerts, inbox/count/read-all exclude future alerts.
+Existing45/60/120 working-minute timers retained. Expiry releases local holds and
+increments order version with audit/outbox, never auto-cancels order/items or
+records a cancellation metric. Paid/transfer/external guards remain unchanged.
+Confirmation under order lock/Serializable revalidates accepted price/commercial
+terms, source availability, freshness, usable stock/lot and compliance. Local
+holds are recreated atomically; failure rolls back all releases/links/writes.
+Changes require proposal consent, never silently rewrite money. Existing promotion
+redemption is counted once (own claim is not a new quota consumption); gifts >100
+remain derived. External holds are not recreated locally. Old cancelled working
+orders are not revived. No working data fixtures or calendar saves were performed.
+
+Final evidence in .tmp/local-runtime/processing-*:
+- focused API77 PASS, final notifications17 PASS, recovery/promotion/offer22 PASS
+  (overlapping suites, not an additive total); calendar/response frontend11 PASS;
+- API types/build PASS; verify:runtime-split PASS; verify:postgres PASS, repeated
+  after promotion delta with current API build via db:test execution of the same
+  verification script; verify:core-contract PASS, same final-source rerun;
+- final Next build/types PASS after shorter mobile copy; scoped ESLint/diff PASS.
+Write checks used only dentmarket_audit_20260914. PostgreSQL proves expiry/replay,
+one release, order retention, no cancellation metric, stockout and repricing
+rejection with rollback, successful re-reservation/replay, concurrent response
+worker/confirmation, transfer/payment/external holds and crash recovery. Existing
+calendar PG tests cover roles/tenant/CAS/replay and immutable order snapshots.
+Initial Prisma generate failed due owned running API DLL; resolved by stopping
+only owned API before build. Initial checkout assertion updated to verify exact
+new notification schedule. Nullable buyer type in promotion recovery fixed; final
+runtime build and dependent gates passed. Failed logs retained.
+
+Chrome actual supplier settings: desktop1536 and mobile390x844 screenshots visually
+inspected, no horizontal page overflow; keyboard Tab reaches end-time with visible
+focus, invalid19:00–18:00 rejected with retained input, original09:00 restored and
+page reloaded without saving. Screenshots processing-settings-desktop.png,
+processing-settings-mobile.png and processing-settings-mobile-fields.png. New order
+timeout/reconfirmation acceptance is isolated real PostgreSQL/API evidence, not a
+claimed browser confirmation of the owner's cancelled order. Viewport reset and
+settings tab kept open. No redesign of existing calendar layout or shared controls.
+
+Main84c8ebfa, mixed WIP retained; no commit/push/CI under explicit local-only request.
+Stand uses unchanged local marketplace DB/profile/auth, API4012 from final build
+(launcher session95772), web3000 session2545 after final UI build. No new external
+email/social service or automatic phone call was introduced; existing120-minute
+support case is retained. Recheck affected gates if source/config/fixtures change.
+
+## SUPPLIER-CONFIRMATION-MODAL — 22.11.2026, LOCAL UI VERIFIED
+
+Approved confirmation reference -> existing narrow dialog, missing SKU/stock,
+scrolling summary -> opt-in wide shared dialog with fixed footer, shared quantity
+controls, real supplier inventory/reservation reads and unchanged confirmation API.
+Scope: implement modal; analyze45/60/120 and separate acceptance calendar proposal.
+Do not change timeout policy, revive/cancel/confirm working orders, or run CI/push.
+main4476d910; preserve mixed WIP. Skills already read: frontend/commerce/verification,
+antislop during with ui/layoutmobile/human/copy. Requirements:44px controls, centered
+quantity, fixed totals/actions, stock unknown distinct from zero, no invented SKU.
+Checks: focused model/data/interaction tests, shared dialog consumers, types/build,
+UI contract/lint/diff hygiene, desktop/mobile screenshots and keyboard. Browser
+confirmation preview must not submit working orders; isolated fixtures if needed.
+Timer analysis: response45reminder/60overdue/120operator versus30min reserve expiry;
+accepted replacement schedule remains a discussion, not an implemented policy.
+
+Implemented optional wide dialog/fixed footer, SKU and price, free stock plus own
+active reservation, shortage warning/block, centered shared quantity controls and
+original/new totals. Supplier deadline copy addresses the current user. Existing
+confirmation API retained: partial action is labelled «Подтвердить частично», not
+the reference's proposal-submission wording. No new proposal/timeout backend flow.
+Checks: 26 model/stock tests and 2 shared quantity tests PASS; scoped ESLint,
+web types/build, UI contract (479 files/10169 declarations), scoped diff-check PASS.
+Evidence: .tmp/local-runtime/confirmation-*.log and desktop-final/mobile-final.png.
+Chrome desktop1536x695 and mobile390x844 visually inspected: fixed full-width
+footer, centered quantities, no horizontal overflow, changed totals and reasons,
+Escape/focus return and retained draft. Offline retry retains quantity1 and blocks
+submission. Browser uses actual component with isolated 14-row fixtures on3011;
+no successful working-order confirmation claimed, no working-data writes.
+Existing order b60b5088-45a6-46b9-82ac-93659e05ab77 was cancelled by reserve expiry
+at08:31Z after creation08:00:43Z, despite response deadline23Nov05:00Z. This is the
+separate legacy30min reserve mechanism, not45/60/120 response escalation.
+Next product decision: separate acceptance calendar, no timeout auto-cancel,
+release/revalidate expired reservations, choose escalation thresholds/channels.
+These are proposals, not accepted replacement policy. Current auto-cancel remains.
+Stand restored: API4012 unchanged; web3000 same local profile/auth/API, HTTP200.
+Web-only helper .tmp/local-runtime/restart-confirmation-web.mjs session97536;
+preview3011 session26066. Background PowerShell start rejected by tool policy;
+ordinary supervised node process succeeded. No CI/commit/push (local-only scope).
+Rerun affected checks if component, stock contracts or fixtures change. Full live
+confirmation/timeout acceptance remains outside this UI-only evidence.
+
+## PURCHASE-RECOVERY-QUANTITY — 22.11.2026, LOCAL PASS
+
+Owner feedback: expose saved clinic drafts in Orders; enforce positive sale
+quantity <=100 across purchase commands/UI (zero retained for rejection/receipt
+semantics); keep review total visible on short desktop viewports. Existing DRAFT
+persistence and catalogue cap100 -> missing list link, API cap1e6, conditional
+sticky disabled on short screens -> reuse listCarts, central quantity contract,
+bounded sticky summary. Preserve working draft/data and other WIP; no CI/push.
+Skills: commerce/frontend/verification, antislop during (saved preference),
+ui/layoutmobile/human/copywriting. Reuse Orders tabs/table/cards and shared fields;
+retain 44px controls, inline errors, mobile reflow, sum before delivery.
+Checks: quantity boundary/schema/domain tests, request/read compatibility,
+core-contract and isolated postgres gate, affected types/build; Chrome draft
+navigation and desktop/short-height/mobile geometry, screenshots and keyboard.
+DoD: draft reachable after navigation, invalid quantities cannot be persisted or
+checked out, sum remains visible while items scroll; no submission of owner draft.
+
+Owner clarification: purchased lines <=100; N+M gifts use the promotion quantity,
+not this cap. Fulfillment remains bounded by agreed/shipped quantities. Shared
+contracts and server guards reject oversized purchases, including legacy drafts
+at checkout and historical pending proposals at acceptance; read compatibility
+preserved. Orders -> Drafts -> Continue now exposes saved drafts. Review aside
+stays visible on short desktop; mobile has a fixed compact total and delivery link.
+
+Verification artifacts: `.tmp/local-runtime/quantity-*`. Final focused schemas
+54 PASS (preceding unchanged full schema suite 448 PASS); API 159 PASS, explicit
+PostgreSQL proposal composite 1 PASS; supplier model 20, buyer model 19, receipt
+UI 6 PASS. verify:core-contract, verify:postgres, verify:runtime-split, web build,
+lint and UI contract gate PASS (exit 0). PostgreSQL fixtures verify purchased100,
+invalid101 without mutation/reserve, tenant denial, replay, gift200 reservation
+and reduction. Proposal test clock fixed to its existing November17 fixture date;
+assertions retained. Earlier fixture failures retained in logs, final reruns PASS.
+
+Chrome: Orders/drafts/reopen, search empty/recovery, invalid0/101 disables save
+and submit, 100 accepted locally then restored without saving. Desktop1536x639
+and mobile390 visually checked; no horizontal overflow, sticky total visible,
+mobile delivery anchor works. Screenshots visually inspected: quantity-drafts-
+desktop.png, quantity-drafts-mobile.png, quantity-mobile.png,
+quantity-sticky-desktop.png and final quantity-final-desktop.png. Current draft
+14 rows /540100KZT/last row2 preserved; no submission or working-data writes.
+Final Chrome tab left open on draft, viewport override reset. Earlier stale
+connection-error page recovered by opening draft after stand readiness.
+
+Stand: owned launcher PID17832, `.tmp/local-runtime/start-verified-stand.mjs`,
+verified built API plus Next dev, same local profile helpers, working marketplace
+on127.0.0.1:5432, go_live/jwt, ports4012/3000. No reseed/auth changes. Logs
+quantity-ready-stand*.log. main4476d910; unrelated WIP preserved, diff-check PASS.
+No commit/push/CI under current local-only instruction. Scope does not certify
+all later order/payment screens. Recheck on affected source/fixture/config changes.
+
+## BUY-NOW-ENTRY — 22.11.2026, IN PROGRESS
+
+Owner authorized local implementation: Buy → isolated purchase draft → two-column
+review (items / sticky sum then vertical delivery) → submit → clinic/supplier
+order screen and supplier notification. Preserve mobile direction and WIP.
+main4476d910; mixed prior dirty changes preserved. Existing cart is unique ACTIVE;
+canonical order pages return null; successful checkout emits CheckoutCompleted
+but not SupplierOrderCreated. Prior mockup accepted → route/code evidence → add
+isolated DRAFT purchase, reuse existing pricing/reservation/checkout, expose initial
+order state only. No redesign of later payment/fulfillment stages.
+Skills: market-review-frontend, market-change-commerce-domain, antislop during,
+ui/layoutmobile/human/copywriting; preserve shared contracts/shell,44px controls,
+one primary action, no fabricated delivery total, sticky fallback on short screens.
+High-risk boundaries: tenant, checkout, version/replay, stock, migration/outbox.
+Gates: staged targeted backend/schema/client tests; prisma validate + test DB
+upgrade; API/web types/build; core-contract/postgres/runtime-split; scoped browser
+desktop/mobile including long item list and notification link. No CI/push for
+local-only task. Working DB not migrated/reseeded; verification writes only to
+approved disposable test DB. Commands20min budget, probes2min, server5min.
+DoD: real route/actions and both roles verified, app accessible locally, evidence
+and remaining limits recorded. Existing order/payment acceptance below retained.
+
+### Local stand restored — 22.11.2026
+Owner explicitly approved switching back to working local marketplace and applying
+20261122090000_purchase_draft_entry. Backup saved under .tmp/local-runtime before
+upgrade; only this pending additive migration applied, no reseed/password changes.
+Standard npm run dev:local now uses 127.0.0.1:5432/marketplace; both existing
+clinic-owner and supplier-owner logins returned 201 with authenticated sessions.
+This supersedes the test-DB stand above, not the isolated verification policy.
+Prior implementation acceptance remains unfinished; no new UI completion claim.
+
+## ORDER/PAYMENT local acceptance — 22.11.2026
+
+Current instruction: accept unfinished order/payment WIP against current scope,
+preserve existing work, fix reproduced defects; minimal checks, NO CI/push.
+main4476d910 unchanged. Fixed new OrderPaymentService branch access (including
+replay after reassignment) and nullable proposal JSON in the volume E2E fixture.
+33 focused tests + 1 isolated PostgreSQL composite test + API/E2E types PASS;
+diff hygiene PASS. Other baseline WIP preserved. No working DB/dev/UI changes.
+Full scoped remainder and external inputs:
+[acceptance evidence](../evidence/clinic-payment-context-20261121.md#локальная-приёмка-22112026).
+Partial acceptance only: canonical cards still intentionally empty, browser/live
+bank acceptance absent. Next: proposal API → supplier proposal → clinic diff/
+acceptance → payment access in the new cards; do not rewrite existing backend.
+Previous order-cycle findings below remain historical evidence, not newly rerun.
+
+## ORDER-CYCLE-20261118 — IN_PROGRESS / MAIN_UI_CYCLE_PASS
+
+Prior invoice upload blocked -> user changed Chrome permission -> original chooser
+succeeded; no bypass. Main order c2c28174-ad64-47ce-8741-a5c0f30b37af completed through
+invoice/payment claim/confirmation/shipment/partial+full receipt and1unit goods
+return/refund confirmation, normal UI. Final DELIVERED/PAID v18, REFUND_RECEIVED
+839604minor KZT. Synthetic payments/carrier only, CDEK disabled, no real transfers.
+411 prior domain tests PASS/4PG skipped; runtime probes now109PASS/1FAIL(optional
+receipt). Additional8 money/split checks PASS; wrong overpayment assertion field
+corrected with fresh read, diagnostic preserved. Order6113f861-d7ab-4cfe-b302-a16fb2e2f390 now CANCELLED/REFUNDED; both drafts
+cancelled, stock2 restored once, refund1679308 includes100minor overpayment.
+Internal receipt/return commission arithmetic checked, no bank-settlement claim.
+Product gaps remain: prepayment30min reservation vs P1, mandatory receipt, missing
+checkout delivery agreement, cross-city stock filtering, shipment UI lacks explicit
+method/quantity split controls. New synthetic requisites/VAT fixture now enables generated invoice; old snapshots preserved.
+New API PASS: full cancellation10, paid-part9, shortage/resupply7, draft-documents6.
+Paid-part new fixture reduced2->1 bilaterally, shipped, missing1 replaced and received.
+PDF VISUAL FAIL: final НЕ ПОДПИСАНО splits across pages leaving ПОДПИСАНО alone
+on page2. No source fix; raw PDFs/renders retained. Full-refund final UI read PASS.
+Continuation3: generated invoice8 + synthetic prerequisites3 + full GOODS return9
++ proposal timer service/PG7 PASS. Invoice PM-INV-2026-00000001 on order64efd642-
+d1d8-44f4-9b2b-28b218980389,839604minor, confirmed PDF checksum and visual PASS.
+Full GOODS refund received; original DELIVERED/PAID persists with separate return;
+commission net0 and no automatic inventory restock. Browser invoice history PASS.
+Proposal12h reminder respects09–20 quiet hours;24h expires without cancellation,
+replays deduplicated. Explicit time on isolated service order, not cron acceptance.
+Initial timer harness ignored quiet hours; raw FAIL preserved, fresh corrected PASS.
+Continuation4: payment-review pending claim1 + service/PG9 PASS;15/30/60 thresholds,
+transaction failure rollback, fresh service replay, unpaid/held stock invariant.
+Added synthetic backup user with only payment.transfer.confirm in disposable DB;
+policy2actors/Asia-Almaty/24x7 saved via API. Pending escalated claim retained.
+Queue/outbox focused10tests PASS(mock Redis), local Redis disabled/DB inline fallback.
+Mobile RU390x844 order/docs/returns+keyboard/menu smoke PASS, not full mobile cycle.
+Signing gate requires identity/EDS; no signing performed. Screenshots inspected.
+Continuation5: actual isolated Redis restart + owned worker SIGKILL/reclaim5PASS.
+Compiled BackgroundQueueService, duplicate jobId one job, stalledCounter1, synthetic
+SET-NX guarded effect once. Container market-order-cycle-redis-1811 stopped/retained,
+worker children stopped; original stand unchanged. Not payment/domain crash proof.
+KK mobile FAIL: Russian order content mixed with KK shell, Все заказы drops lang=kk.
+Screenshot mobile-order-kk.png inspected;390x844 no page overflow; viewport reset.
+Remaining: domain crash/webhook/reconciliation, actual scheduled domain jobs, full
+RU/KK action cycles, signing fixture, and fixes for recorded acceptance failures.
+Evidence actual_docs/governance/evidence/order-cycle-20261118.md; artifacts in
+.tmp/order-cycle-20261118. completed-return.png visually inspected. No product source
+edits/commit/push/CI; main46d65a7b with unrelated WIP preserved. Full certification
+remains incomplete. Local stand API4012/web3000/disposable PG5434 unchanged.
+
+## ORDER-CYCLE-ITEM1 — VERIFIED_WITH_P1_WEBHOOK_BLOCKER
+
+Update 18.11: owner-authorized fix verified locally; original stranded event is
+PROCESSED/attempt2. See payment-webhook-recovery-20261118.md:12 PG regressions,
+49 dependent tests, types/lint/build and full PG entry-point PASS. No external
+calls or cloud deploy. The failure below is retained as pre-fix evidence.
+
+Owner selected business-operation faults only. New31 focused assertions PASS/1FAIL
+plus2 fixture prerequisites. Real PG rollback at outbox insert for payment/receipt/
+goods return/refund5transitions; concurrent HTTP201/409 and replay same event PASS.
+Actual owned child SIGKILL before payment commit -> DB rollback -> APIretry once PASS.
+Synthetic adapter+PG UNKNOWN create/cancel recovery7PASS, no real provider calls.
+External fault suites32 + recovery15 unit tests PASS (mock dependency evidence).
+P1: PaymentWebhooksService PROCESSING claim has no stale recovery. Injected stop
+immediately after inbox claim persists PROCESSING; fresh service cannot reclaim,
+retryInbox excludes it. Eventd910f223-d68c-465f-981f-5ef1288aab6b,attempt1,retryEligible0.
+Normal signed duplicate/payload conflict/bad signature guards PASS. No full payment
+out-of-order finalization claim. Test provider SYNTHETIC_FAULT has no external adapter.
+Evidence appended in order-cycle-20261118.md; scripts/results business-fault*,
+business-kill*,provider-unknown-pg*,webhook-fault*,webhook-stuck-recheck.json.
+No product edits. Minimal next change needs inbox lease/reclaim + conditional
+finalization/regression tests; item1 acceptance FAIL until fixed. No commit/push/CI.
+
+## CDEK-LOCAL-20261118 — LOCAL_STAND_READY
+
+Owner request: new local test stand with a new clinic and supplier. Cloud supplier
+PASS / buyer profile blocked -> separate synthetic local actors with complete
+profiles and scoped role permissions; no product-source changes.
+Canonical main46d65a7b + existing dirty checkout. PostgreSQL17 isolated cluster
+.tmp/cdek-local-20261118/pgdata, loopback5434, database market_cdek_local_20261118;
+existing local DBs and cloud untouched. Standard migrate deploy + reference,
+operator/catalog/pilot seeds PASS: 500 products/offers, selected supplier50.
+New clinic/supplier passwords saved only in ignored dev-accounts.json there.
+Both profile API complete=true; ordinary JWT/ROLE_BASED, API4012/web3000.
+Standard npm run dev built schemas/API and passed public catalog readiness.
+Browser password login and orders empty state PASS for both; screenshots saved
+and visually inspected in task folder. Local logout also PASS. Fixture permissions
+expanded only for profile edit, delivery read and own organization support/notifications.
+Runtime launcher PID18072; start.ps1/README.md and verification.json in task folder.
+Payments mock, CDEK disabled; no real provider calls and no full order-cycle claim.
+No product edits, commit/push/CI for this environment-only setup. Current checkout
+includes unrelated WIP; this local stand is not a certified release candidate.
+## CDEK-CLOUD-20261118 — DEPLOYED / SUPPLIER_UI_PASS / BUYER_BLOCKED
+
+Owner-authorized cloud update deployed to existing stand. API v2 image
+0f13639d3a79, final web13d4d1067830; exact IDs/manifests in
+.tmp/cdek-cloud-20261118. Source main46d65a7b + scoped CDEK overlays, unrelated
+order-proposal WIP excluded. Release /opt/platformamarket/releases/cdek-20261118/
+deploy/limited-stand; private rollback backup retained. Production/LIMITED/JWT/MFA,
+disabled payments and isolated API preserved; only fixed educational-host proxy
+has egress. Sole additive CDEK migration applied. API/web/worker/proxy healthy;
+CRM service identities and Caddy unchanged. No support contact/real CDEK.
+PASS types13tasks, tests2379 with10explicit PGskips; focused CDEK PG separately
+PASS; production/readiness/auth/rate/runtime/Compose/security gates PASS. Full
+image builds PASS; failed redundant offline web rebuild preserved (GoogleFonts).
+Final label-only RU/KK correction rebuilt with types, focused UI19 and lint PASS.
+Supplier UI: search/quote/PVZ/two packages/create/reconcile/reload/cancel PASS.
+Order6ea0e322-d47a-430d-92db-61701def49b8, tracking1110171089, finalCANCELLED v5.
+Registration UUID7cffa9fc-192b-4b27-bbd1-a1cba1ffa593 recovered to confirmed
+bcfc7947-b6e7-4cbb-924b-331450569da8; one create audit, commercial order untouched.
+Synthetic TEST fixture only; scoped role grants audited, no legal acceptance.
+RU desktop/mobile screenshots inspected; keyboard/focus/44px control PASS.
+KK pre-copy mobile inspected; final KK DOM verified but screenshot scaling
+malformed (including fresh-tab attempt), final KK visual remains incomplete.
+Buyer MFA login PASS, UI blocked by incomplete clinic questionnaire and missing
+organization-management permission. No guard bypass/profile fabrication.
+Unrelated menu logout failed; current supplier session revocation via profile
+worked. Source credentials:omit vs stand gate is hypothesis only. No auth edits.
+Browser1634126231 left on supplier cancelled result, viewport reset. CUA completion
+summary sent. Current password found privately and entered as user requested.
+Evidence: ../evidence/cdek-cloud-ui-20261118.md. No commit/push/CI while required
+buyer/finalKK UI gates remain incomplete. Next: authorized complete test-clinic
+profile, read-only UI, finalKK capture recovery; no new shipment just for copy.
+
+## CDEK-UUID-20261118 — IMPLEMENTED / UI_BLOCKED
+
+Prior INVALID UUID evidence -> stable-number lookup finds another CREATED UUID ->
+minimal adapter/service/UI recovery fix; no duplicate POST and no confirmed
+identity replacement. Focused API25, UI19, PostgreSQL, API/web builds,
+runtime-split, API typecheck, scoped lint and UI contract PASS.
+Evidence: ../evidence/cdek-uuid-20261118.md; logs .tmp/cdek-uuid-20261118/.
+Chrome extension restored; local3098 navigation returns CONNECTION_REFUSED.
+Owner-requested Next start3098 retry rejected by policy; no bypass. UI NOT_RUN. API4098 is owned by
+this task, session2479, disposable DB, synthetic fixture; web3098 not started.
+No partner contact, new external API request, commit/push/CI/deploy. Next: finish
+checks, permitted web launch + Chrome, actual UI recovery/create/refresh/cancel.
+
+## CDEK-CAPABILITIES-20261118 — API_MATRIX_VERIFIED / UUID_INCONSISTENCY_FOUND
+
+Owner requested maximum sandbox coverage for support. All4 earlier supposedly
+failed creations found by stable im_number under different UUIDs with CREATED
+and tracking numbers. Prior no-order conclusion superseded, raw failures kept.
+Direct API verified PATCH/comment, waybill+barcode PDF, intervals after creation,
+agreement request SUCCESSFUL (entity ACCEPTED), intake create/delete, refusal,
+negative client return before delivery; additional2-package create found on later
+reconcile and deleted. Cloud order deleted; two oldKZ fixtures remain; RF refused.
+38of48 documented operations attempted; not all passed. Two estimatedIntervals
+15s timeouts, KZ coordinate errors, empty pickup dates/indexes; international
+restriction request invalid, valid scenario still open. Sharedwebhooks untouched.
+No app implementation/deploy/production changes or partner message. Report:
+../evidence/cdek-api-capabilities-20261118.md; updated support draft (not sent).
+Need provider UUID/reconcile/delete semantics and own delivered fixtures/receiver
+before remaining late lifecycle. API evidence does not certify Market UI/payments.
+
+## CDEK-LIFECYCLE-20261117 — LOCAL_IMPLEMENTATION / EXTERNAL_AND_UI_BLOCKED
+
+Latest continuation baseline46d65a7b: added session/org/order tab draft TTL8h,
+1–20 parcels UI, saved amount/parcels/update time. No new backend/schema change.
+New17 UI/storage tests +13 HTTP roles +7 live read-only sandbox checks PASS;
+Next build/types, lint/UIcontract/diff/links/secret scan PASS. First fixture-time
+test failures and optional sessionId build failure fixed; final logs in
+.tmp/cdek-lifecycle-20261117/{ui-drafts-final,web-build-drafts-recheck}.log.
+Owner confirmed changed launch permissions, but next start3098 again rejected
+by exec policy. Owner then asked agent to run it; no bypass/retry without changed
+conditions. Browser draft/multiple parcels/simulated-success flow NOT_RUN.
+Owned simulator4099 session83033 runs with no external booking proxy; API4098
+unchanged. Web3098 not started. Simulator source/control under same .tmp folder.
+Next: permitted web3098 launch with INTERNAL_API_URL http://127.0.0.1:4099/api,
+targeted browser/reload/errors/mobile/screenshots then task review/gates.
+No CDEK contact, no new external creation, no commit/push/CI in this continuation.
+Detailed evidence ../evidence/cdek-sandbox-20261117.md (final section).
+
+User: continue sandbox integration inside Market order, no redirect. Baseline
+main7d45a37d (prior quote slice CI/Security SUCCESS). Added PVZ, dedicated persisted
+sandbox shipment, supplier-only create/cancel, participant read/refresh, replay/CAS,
+synthetic contacts. New migration applied only to approved disposable test DB.
+41 focused tests, HTTP10, Prisma, PG integration, builds/types, runtime, UI contract,
+lint PASS. External3 attempts ACCEPTED→INVALID/400; no further creates pending
+CDEK diagnostics/working example. Draft not sent: ../../integrations/cdek-sandbox-support-draft.md.
+Browser desktop/mobile RU/KK inspected for PVZ and persisted rejection; final
+validation-clear fix unit/build PASS but browser recheck blocked: exec policy
+denied restarting owned web3098. No alternate launch/bypass. Successful external
+create/cancel remains unverified. See ../evidence/cdek-sandbox-20261117.md.
+Previous slice: task changes local, no new commit/push/CI; unrelated proposal WIP preserved,
+including shared schema/client/OpenAPI/roadmap hunks. API4098 session84442 left
+running, web3098 stopped for final build, user processes preserved. Next: changed
+external inputs + permitted launch, focused remaining verification, task-only
+review/commit/push under gates. Production/legal conditions unchanged.
+
+## ADMIN-FORMS-DRAFTS-20261108 — FRONTEND_LOCAL_PASS / LOCAL_ONLY
+
+Owner: local Market form/draft fixes plus separate CRM candidate preparation; no deploy/publication, preserve other work. Canonical main976e490a. Fixed organization success/reset/focus, attribute+role async form reference, pending correction edit/comment retention. No API/schema/provider changes. 7 targeted/49 admin tests, admin+E2E types, targeted lint, UI contract474+5, admin+go_live web builds, 6 production browser cases1440/390 PASS. Screenshots inspected; mocked API boundary, RU admin copy retained with ru/kk browser locales. Earlier harness/reset/focus failures retained. Evidence ../evidence/admin-forms-drafts-20261108.md; logs .tmp/admin-forms-20261108. B039 outside scope/open. No staging/commit/push/CI/server changes. Foreign screenshot/artifacts preserved, generated next-env restored; no owned runtime. CRM work still ongoing in its canonical root/output/local-release-20261108.
+
 ## STAND-RC-KK-20261106 — LOCAL_FIX_PASS / WAITING_POLICY_CHANGE
 
 Owner latest explicitly: fix ResourceStatus KK; diagnose launch block; complete
@@ -5818,3 +7748,127 @@ Long-history gate прошёл на третьей попытке; осталь�
 прошли list/detail/compose/back/first-ticket. E2E types/lint, isolated go_live web
 build+types и diff PASS. Dev не останавливался. Прежняя публикационная блокировка
 не изменилась. Evidence дополнен разделом Follow-up; логи width-* в прежней .tmp.
+
+## CDEK-SERVER-COMPARISON-20261118 — SSH_ACCESS_BLOCKED
+Owner authorized sandbox probe from existing deployed server, no redeploy.
+Old/current DNS SSH targets both timed out on22; HTTPS401 limited-test-stand
+reachable. No server authentication or CDEK POST occurred. Asked current SSH
+port/address/VPN. Preserve three previous INVALID attempts; next compare same
+synthetic KZ payload via one new number after access restored. Evidence:
+../evidence/cdek-sandbox-20261117.md (2026-11-18 section).
+18Nov follow-up: owner authorized query to «Менеджер»; received dedicated
+known_hosts/no HostKeyAlias configuration, last success17Nov. Corrected SSH
+also timed out before authentication. Sandbox server-origin test NOT_RUN.
+
+## CDEK-SERVER-COMPARISON-20261118 — COMPLETED / PROVIDER_FAILURE_REPRODUCED
+SSH restored and verified. One authorized synthetic KZ sandbox POST from
+platforma-kz-main: OAuth200, POST202 ACCEPTED, GET200 CREATE INVALID/400.
+UUID ab9b1aa0-f089-4edd-b6f8-8db0ea370b41,18Nov11:28UTC. Same outcome as
+local17Nov; cloud origin did not resolve failure. No production changes or
+CDEK contact. Stop repeat creates pending causal new input/provider details.
+Receipt .tmp/cdek-server-20261118/receipt.jsonl; detailed evidence above.
+
+### ORDER-CYCLE-ITEM1 recovery fix — 2026-11-18 LOCAL_PASS / PUBLISHED
+
+Commit c3ed0f18f62baf4cbfbeeac6d70932ec464e9127 pushed origin/main; remote SHA
+read-back matched. Five task-only paths committed; broader dirty work preserved.
+Final12 real-PG regressions +49 isolated dependent tests PASS; types/scoped lint,
+API build, complete PostgreSQL gate entry-point PASS. Prisma generate EPERM:
+existing generated schema proved formatting-equivalent and reused. Original
+stranded event recovered; fresh after-claim failure/restart replay PASS. No cloud
+deployment or external provider calls. CI44354075198 and Security44354075420
+IN_PROGRESS at handoff, not PASS. Evidence: payment-webhook-recovery-20261118.md.
+Prior 31PASS/1FAIL -> confirmed stranded PROCESSING -> minimal inbox reclaim and
+atomic settlement/acknowledgement, plus out-of-order payment regressions.
+Scope: payment webhooks/settlement only, no external calls or UI/schema change.
+Risk: money/replay/concurrency. Skills integration-reliability/run-verification;
+reuse existing fields for 5min claim timeout and monotonic attempt fencing;
+keep signature/provider scope and local database fixtures. Gates: focused unit +
+real PostgreSQL crash/reclaim/order tests, dependent payment suites, API types/build,
+verify:postgres, diff review. No API/worker composition or public contract change.
+
+### ORDER-CYCLE-ITEM2 — 2026-11-18 PREPARED / CI_DECISION_PENDING
+Owner requested CI result, then full mobile order pipeline, with no CDEK calls.
+main c3ed0f18 unchanged; no product edits or new orders in this turn.
+CI44354075198: postgres-integration FAIL (API readiness60s timeout, only Redis
+producer disabled warning); verify job types/lint/tests PASS, build still running.
+Both API/web container builds PASS. Security44354075420: CodeQL PASS,
+dependencies FAIL: npm audit19 findings (17high/2moderate), picomatch advisory
+GHSA-fc5q-39xc-vjpf and dependent tooling. No blanket audit fix/force/downgrade.
+Logs retained .tmp/order-cycle-20261118/ci-134977307373.log and
+ci-134977308963.log. No evidence yet that readiness timeout is caused by the
+webhook patch. Full CI is not PASS. Owner decision requested because Workflow4.4
+prohibits next phase at mandatory FAIL; options fix CI first or explicitly permit
+isolated mobile tests with CI recorded as separate blocker. No implicit approval.
+Mobile matrix prepared (NOT_RUN): normal sign-in/role; catalog/product/cart/checkout;
+supplier confirm and generated/uploaded invoice; buyer proof/claim and supplier
+payment confirmation; shipment stages and partial/full receipt; partial/full goods
+return and refund; pre-payment cancellation; partial confirmation/reduction;
+shortage/resupply; reload/back/error/input recovery; RU and KK; narrow390x844 main
+cycle and360px stress, keyboard/menu/dialog focus, screen overflow and screenshots.
+Use existing local4012/3000/disposable PG5434 synthetic accounts only. UI steps
+must be executed in browser, not relabel API fixtures as mobile completion.
+Prior RU/KK smoke and known KK text/lang-loss failures remain historical; no full
+mobile acceptance inferred. Chrome inventory recovered; new preparation tab only,
+no login, checkout, state transition or viewport override performed.
+
+### CI-RECOVERY-20261118 — IN_PROGRESS, then mobile item2
+Owner explicitly authorized fixing CI and passing it before mobile scenarios.
+Prior CI FAIL -> fresh npm audit0high/0critical; picomatch GHSA-fc5q-39xc-vjpf
+withdrawn18Nov, Security dependencies job rerun with updated advisory inputs.
+API readiness timeout cause not proven by old logs: failed responses were swallowed.
+Reproduced concrete runner flaw: default4400+pid%1000 includes5060/5061, and Node
+fetch rejects5060 as bad port even with a listening healthy server. Minimal change:
+use high unprivileged default port range and retain sanitized readiness failure,
+with focused regression, local PG gate, then published CI evidence. No app/guard
+weakening or dependency downgrade. Skills market-run-verification. Preserve WIP;
+no provider/CDEK calls; mobile stays pending until mandatory CI gates pass.
+CI repair dcb7bac56d2354b1f0c78b72ed91843428ddf36c published origin/main,
+remote SHA matched. Security prior run now SUCCESS after withdrawn advisory update.
+New candidate CI pending. Local full PG8 focused runner tests6 session tests/scoped
+E2E types/lint PASS. Whole local E2E types hits unrelated dirty Prisma nullable JSON
+field in workspace-list-volume; scoped inputs PASS, clean prior CI whole types PASS.
+No product code/UI/auth changes; repaired five stale browser assertions and runner
+port/diagnostic behavior. Await remote CI; mobile phase still NOT_RUN.
+Remote dcb7bac5 progress: CI44359247467 verify:postgres PASS, API/web container
+builds PASS; platform-authority/backup-restore and main verify still running.
+Security44359247479 dependencies PASS, CodeQL running. Keep monitoring existing
+runs (no rerun while active); full mobile execution awaits all required checks.
+Follow-up83cb26b9ddbf4d5f9364f333666b276636ec34d2 published origin/main.
+Candidate dcb7bac5: all Security and PostgreSQL/container jobs PASS; main browser
+121PASS/2FAIL: foreign-handoff401 correctly redirects to login, test incorrectly
+expected retryable-error heading. Follow-up corrects only that assertion; malformed
+token-bearing URL remains shared-error expectation. Focused E2E types/lint PASS,
+17 session/handoff unit tests PASS. New CI44363265743 / Security44363265438 pending.
+No mobile order mutations or CDEK calls. Continue waiting for actual whole CI PASS,
+then execute prepared mobile matrix on existing local stand.
+Candidate83cb26b9 confirmed foreign-handoff redirect and legitimate exchange/replay
+checks PASS; last malformed-token URL assertion failed because shared feedback title
+is strong inside role=alert, not heading. This distinct locator issue corrected in
+bc95da937de04daf984dd7a8746d590ec3595e30, published and remoteSHA verified. Focused
+types/lint and7 session-boundary/feedback tests PASS. CI44368302482 and
+Security44368302428 pending. Chrome extension vanished after create-tab timeout;
+fresh getState lists only IAB/MCP apps. User reconnect requested; no alternate browser
+channel used. Mobile remains NOT_RUN pending CI and Chrome restoration.
+CI-RECOVERY CLOSED: bc95da937de04daf984dd7a8746d590ec3595e30 actual CI44368302482
+all4 jobs SUCCESS; Security44368302428 both jobs SUCCESS. Main canonical browser,
+full-access JWT and enabled-module profile steps all passed (only failure artifact
+upload skipped). No deployment. Chrome extension3 restored and actual local clinic
+page read successfully after one detached-command error; proceed mobile item2.
+Prior mobile smoke -> full-cycle evidence missing -> verification only, no redesign.
+390x844 main /360 stress, RU+KK; synthetic accounts DB5434; CDEK disabled/mock payment.
+Risk: order/money state effects in disposable DB only. Gates: actual UI transitions,
+readback quantities/money/status, screenshots+geometry/focus/recovery. Stop at matrix
+result; record blocked/unreachable paths honestly. Existing product WIP preserved.
+
+Mobile continuation 2026-11-19: main390 RU cycle/refund PASS; unpaid cancellation,
+completed-order reorder/revalidation, clinic mobile sign-in, dialog draft/Escape
+checks PASS. Partial confirmation blocked by409 requiring complete proposal with
+final delivery price (commerce.service.ts:960), while current dialog exposes old
+partial-confirm action. Existing dirty proposal work preserved. Reorder from
+unconfirmed cancellation exposes unusable button; KK remains mixed/language lost.
+Evidence: order-cycle-20261118.md latest section; screenshot .tmp/order-cycle-20261118/mobile-partial-blocked.jpg.
+New unpaid test order fd2bff24-37e3-4da8-86ca-5b1521f9f8d9 retained for continuation.
+Next: reconcile proposal UI contract before partial branch; mobile split/reduction/
+shortage/resupply and supplier mobile login still incomplete, not certified PASS.
+CI/Security on bc95da93 GREEN; CDEK untouched; viewports reset. No new source edits.

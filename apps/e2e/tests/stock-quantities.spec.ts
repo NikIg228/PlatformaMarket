@@ -12,15 +12,13 @@ async function purchaseFixture(page: Page, personal: boolean) {
   }, { organizationId, personal });
   await page.route("**/api/**", route => {
     const request = route.request(), path = new URL(request.url()).pathname.slice(4);
-    if (path === "/auth/personal-current") return route.fulfill({ json: personal ? { user: { id: id(30), displayName: "Тестовый покупатель" }, sessionId: id(31), accessToken: "personal-stock-fixture", accessTokenExpiresIn: 3600, mode: "PERSONAL" } : null });
     if (path === "/auth/current") return route.fulfill({ json: null });
     if (path === "/auth/workspace-context") return route.fulfill({ json: { organizationId, organizationDisplayName: "Тестовая клиника", capabilities: ["BUYER"] } });
     if (path === "/catalog/cities") return route.fulfill({ json: [{ id: cityId, nameRu: "Алматы" }] });
     if (path === "/organizations/current/profile") return route.fulfill({ json: { profile: { deliveryAddress: { cityId } } } });
     if (path.endsWith("/compare")) return route.fulfill({ json: { ...comparison, offers: [{ ...comparison.offers[0], offerId: id(32), supplier: { organizationId: id(33), name: "Тестовый поставщик" }, minimumOrderQuantity: "3", orderIncrement: "2" }] } });
     if (path === `/buyers/${organizationId}/carts`) return route.fulfill({ json: [{ id: id(34), status: "ACTIVE", currency: "KZT" }] });
-    if (path === "/personal/carts/current") return route.fulfill({ json: { id: id(34), version: 1, ownerUserId: id(30), mode: "PERSONAL", currency: "KZT", items: [], totalAmountMinor: "0", checkoutAvailable: false } });
-    if (path === `/${personal ? "personal/" : ""}carts/${id(34)}/items` && request.method() === "POST") {
+    if (path === `/carts/${id(34)}/items` && request.method() === "POST") {
       writes.push(request.postDataJSON());
       return route.fulfill({ status: state.fail ? 409 : 201, json: state.fail ? { message: "Недостаточно товара" } : { id: id(35) } });
     }
@@ -30,7 +28,7 @@ async function purchaseFixture(page: Page, personal: boolean) {
   return { writes, state };
 }
 
-for (const personal of [false, true]) for (const width of [1440, 390]) test(`minimum offset purchase ${personal ? "personal" : "clinic"} ${width}`, async ({ page }, info) => {
+for (const personal of [false, true]) for (const width of [1440, 390]) test(`minimum offset purchase ${personal ? "clinic-legacy-mode" : "clinic"} ${width}`, async ({ page }, info) => {
   const { writes, state } = await purchaseFixture(page, personal);
   await page.setViewportSize({ width, height: 1000 });
   await page.goto(`/products/${productId}?deliveryCityId=${cityId}${width === 390 ? "&lang=kk" : ""}`);
@@ -47,7 +45,7 @@ for (const personal of [false, true]) for (const width of [1440, 390]) test(`min
   await quantity.fill("100"); await expect(add).toBeDisabled();
   await quantity.fill("5"); await add.focus(); await page.keyboard.press("Enter");
   await expect.poll(() => writes.length).toBe(1);
-  expect(writes[0]).toEqual({ offerId: id(32), quantity: 5, ...(personal ? { expectedVersion: 1 } : {}) });
+  expect(writes[0]).toEqual({ offerId: id(32), quantity: 5 });
   await expect(page.locator(".dm-save-toast")).toContainText("Добавлено в корзину");
   state.fail = true; await add.click(); await expect(page.locator(".dm-save-toast")).toContainText("Недостаточно товара");
   await expect(quantity).toHaveValue("5");

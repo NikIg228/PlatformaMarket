@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MAX_ORDER_QUANTITY, ORDER_QUANTITY_STEP } from "../order-quantity.js";
 
 export const searchCatalogSchema = z.object({
   buyerOrganizationId: z.uuid(),
@@ -11,8 +12,9 @@ export const searchCatalogSchema = z.object({
   manufacturerId: z.uuid().optional(),
   supplierOrganizationId: z.uuid().optional(),
   cityId: z.uuid().optional(),
+  deliveryCityId: z.uuid().optional().describe("City used to report stock without enabling the catalogue's city filter"),
   warehouseId: z.uuid().optional(),
-  deliveryMethod: z.enum(["PICKUP", "SUPPLIER_CITY", "SELECTED_CITIES", "NATIONWIDE", "CARRIER", "MARKETPLACE_LOGISTICS", "PRICE_ON_REQUEST", "SPECIAL"]).optional(),
+  deliveryMethod: z.enum(["CDEK", "SUPPLIER", "PICKUP", "SUPPLIER_CITY", "SELECTED_CITIES", "NATIONWIDE", "CARRIER", "MARKETPLACE_LOGISTICS", "PRICE_ON_REQUEST", "SPECIAL"]).optional(),
   unit: z.string().trim().max(24).optional(),
   packaging: z.string().trim().max(120).optional(),
   inStock: z.enum(["true", "false"]).transform((value) => value === "true").optional(),
@@ -32,7 +34,7 @@ export const compareOffersSchema = z.object({
   buyerOrganizationId: z.uuid(),
   productId: z.uuid(),
   variantId: z.uuid().optional(),
-  quantity: z.coerce.number().positive().default(1),
+  quantity: z.coerce.number().positive().max(MAX_ORDER_QUANTITY).multipleOf(ORDER_QUANTITY_STEP).default(1),
   cityId: z.uuid().optional(),
 });
 

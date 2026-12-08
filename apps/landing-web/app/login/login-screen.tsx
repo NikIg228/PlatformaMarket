@@ -2,6 +2,8 @@
 import { cabinetLoadingLabel } from "@marketplace/ui/loading-state";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
+import { MarketplaceApiClient, MarketplaceApiError } from "@marketplace/api-client";
+import { agentProgramPath } from "@marketplace/schemas";
 import { withWorkspaceReturn } from "@marketplace/schemas/product-navigation";
 import { useProductReturn } from "../use-product-return";
 import styles from "../auth-split.module.css";
@@ -19,10 +21,10 @@ import {
   type AuthFeedback,
   type AuthSession,
   authRequest,
+  apiUrl,
   buyerAppUrl,
   feedbackFromError,
   openWorkspace,
-  openPersonalWorkspace,
   availableWorkspaces,
   workspaceOptions, resumeAuthSession, type WorkspaceChoice,
   MfaRequiredError,
@@ -63,7 +65,6 @@ export default function LoginPage() {
   const returnTo = useProductReturn();
   const locale = useSearchParams().get("lang");
   const signedOut = useSearchParams().get("signedOut") === "1";
-  const personalRequested = useSearchParams().get("personal") === "1";
   const [restoring, setRestoring] = useState(!signedOut);
   const [busyAction, setBusyAction] = useState<BusyAction>(null);
   const [feedback, setFeedback] = useState<AuthFeedback | null>(null);
@@ -85,15 +86,18 @@ export default function LoginPage() {
   const hasSocialLogin = hasGoogle || hasApple;
 
   const continueSession = async (session: AuthSession, expected = continuation.current) => {
-    if (personalRequested || (!session.activeOrganizationId && !session.organizationId)) {
-      if (expected !== continuation.current) return false;
-      if (!await openPersonalWorkspace(session.user.id, personalRequested ? undefined : returnTo)) throw new Error("Не удалось подтвердить личный вход.");
-      return true;
-    }
     let contexts;
-    try { contexts = await availableWorkspaces(session); }
+    try {
+      if (returnTo === agentProgramPath || (!returnTo && !session.activeOrganizationId && !session.organizationId)) {
+        await new MarketplaceApiClient(apiUrl, {}).agentAccountProgram();
+        if (expected !== continuation.current) return false;
+        window.location.assign(`${buyerAppUrl.replace(/\/$/, "")}${agentProgramPath}`);
+        return true;
+      }
+      contexts = await availableWorkspaces(session);
+    }
     catch (cause) {
-      if (cause instanceof MfaRequiredError) {
+      if (cause instanceof MfaRequiredError || (cause instanceof MarketplaceApiError && cause.status === 401 && cause.message === "Multi-factor authentication is required")) {
         if (expected === continuation.current) { setMfaSession(session); setPassword(""); }
         return false;
       }
@@ -120,12 +124,11 @@ export default function LoginPage() {
     void resumeAuthSession().then(async session => {
       if (!active) return;
       if (session) { navigating = await continueSession(session, expected); return; }
-      if (personalRequested) navigating = await openPersonalWorkspace();
     })
       .catch(cause => { if (active) setFeedback(feedbackFromError(cause, "Не удалось восстановить вход")); })
       .finally(() => { if (active) { setBusyAction(null); if (!navigating) setRestoring(false); } });
     return () => { active = false; continuation.current += 1; };
-  }, [returnTo, signedOut, personalRequested]);
+  }, [returnTo, signedOut]);
 
   const chooseWorkspace = async () => {
     const session = pendingSession;

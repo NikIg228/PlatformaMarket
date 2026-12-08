@@ -14,6 +14,7 @@ export const resupplyDocumentSnapshotSchema = z.object({
   supplier: z.object({ id: z.uuid(), name: z.string() }).strict(), buyer: z.object({ id: z.uuid(), name: z.string() }).strict(),
   sourceShipmentId: z.uuid(), sourceShipmentNumber: z.string(),
   sourceDocumentId: z.uuid().nullable(), sourceDocumentVersion: version.nullable(), sourceDocumentChecksum: z.string().nullable(),
+  sourceDocumentNumber: z.string().optional(),
   resupplyShipmentId: z.uuid(), resupplyShipmentNumber: z.string(), resupplyVersion: version,
   dispatchedAt: z.string().nullable(), deliveredAt: z.string().nullable(), carrierName: z.string().nullable(), trackingNumber: z.string().nullable(),
   reason: z.string(), number: z.string(), version, preparedAt: z.iso.datetime(),
@@ -24,10 +25,27 @@ export const resupplyDocumentSnapshotSchema = z.object({
 export const resupplyDocumentViewSchema = z.object({
   documentId: z.uuid(), version, status: z.enum(["PREVIEW", "STALE"]), checksum: z.string(), snapshot: resupplyDocumentSnapshotSchema,
 }).strict();
+const archiveChecksum = z.string().regex(/^[0-9a-f]{64}$/);
+const archiveFile = {
+  path: z.string(), checksumSha256: archiveChecksum, byteSize: z.number().int().nonnegative(),
+};
+const archiveDocument = { ...archiveFile, documentId: z.uuid(), number: z.string(), version, generatedAt: z.iso.datetime().nullable() };
+export const resupplyArchiveManifestSchema = z.strictObject({
+  formatVersion: z.literal(1), mode: z.literal("TEST"), documentStatus: z.literal("INCOMPLETE"),
+  orderId: z.uuid(), orderNumber: z.string(), discrepancyId: z.uuid(), sourceShipmentId: z.uuid(), resupplyShipmentId: z.uuid(),
+  documents: z.tuple([
+    z.strictObject({ ...archiveDocument, kind: z.literal("ORIGINAL_WAYBILL"), status: z.literal("PARTIALLY_SIGNED") }),
+    z.strictObject({ ...archiveDocument, kind: z.literal("TRANSFER"), status: z.literal("DRAFT"), sourceDocumentId: z.uuid() }),
+    z.strictObject({ ...archiveDocument, kind: z.literal("SETTLEMENT"), status: z.literal("DRAFT"), sourceDocumentId: z.uuid() }),
+  ]),
+  signatures: z.tuple([z.strictObject({ ...archiveFile, method: z.literal("MOCK"), side: z.literal("SUPPLIER"), documentId: z.uuid(),
+    documentVersion: version, documentChecksumSha256: archiveChecksum })]),
+});
 export const resupplyDocumentsResponseSchema = z.object({
   orderId: z.uuid(), discrepancyId: z.uuid(), party: z.enum(["BUYER", "SUPPLIER"]),
   orderVersion: version, shipmentVersion: version, exceptionVersion: version, resupplyVersion: version.nullable(),
   canPrepare: z.boolean(), canPrepareSettlement: z.boolean(), issues: z.array(z.string()), settlementIssues: z.array(z.string()),
+  archive: z.strictObject({ ready: z.boolean() }).optional(),
   documents: z.array(resupplyDocumentViewSchema),
 }).strict();
 export type PrepareResupplyDocumentInput = z.infer<typeof prepareResupplyDocumentSchema>;

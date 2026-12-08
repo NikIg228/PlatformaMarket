@@ -8,7 +8,7 @@ import { Box24Regular } from "@fluentui/react-icons/svg/box";
 import { Cart24Regular } from "@fluentui/react-icons/svg/cart";
 import { CheckmarkCircle24Regular } from "@fluentui/react-icons/svg/checkmark-circle";
 import {
-  ActionFeedback, DmButton, DmCheckbox, DmFeedback, EmptyState, PageHeader,
+  ActionFeedback, DmButton, DmCheckbox, DmDisclosureSummary, DmFeedback, EmptyState, PageHeader,
   Section, VatBreakdown, VatLineAmount, formatMoney, useToast,
 } from "@marketplace/ui";
 import type { MarketplaceApiClient } from "@marketplace/api-client";
@@ -190,7 +190,7 @@ export function BuyerCart({
           </dl>
           <small className={styles.summaryNote}>Финальная сумма фиксируется после резерва.</small>
           <details className={styles.taxSummary}>
-            <summary>Расчёт НДС</summary>
+            <DmDisclosureSummary>Расчёт НДС</DmDisclosureSummary>
             <VatBreakdown lines={cart.items.map(item => {
               const checked = validationByItem.get(item.id);
               return (checked?.current ?? checked?.previous)?.tax;

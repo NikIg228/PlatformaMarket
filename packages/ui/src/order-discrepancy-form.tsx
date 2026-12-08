@@ -15,7 +15,8 @@ export function DiscrepancyForm({ shipment, initial, disabled, onSave, onUpload,
   receiptEvents: { id: string; label: string }[];
 }) {
   const [value, setValue] = useState<DiscrepancyStatement>(() => initial?.statement ?? { kind: "SHORTAGE", reason: "", requestedResolution: "RESUPPLY", attachmentIds: [], lines: shipment.lines.map(line => ({ shipmentItemId: line.shipmentItemId, actualQuantity: line.recordedReceivedQuantity, damagedQuantity: "0" })) });
-  const [documentId, setDocumentId] = useState(initial?.source.documentId ?? ""), [receiptId, setReceiptId] = useState(initial?.source.sourceReceiptEventId ?? "");
+  const [documentId, setDocumentId] = useState(() => initial ? initial.source.documentId ?? "" : shipment.documents.length === 1 ? shipment.documents[0].id : "");
+  const [receiptId, setReceiptId] = useState(initial?.source.sourceReceiptEventId ?? "");
   const [attachments, setAttachments] = useState(() => initial?.attachments.map(a => ({ id: a.id, name: a.name })) ?? []);
   const [uploading, setUploading] = useState(false), [attempted, setAttempted] = useState(false); const fileId = useId();
   const parsed = discrepancyStatementSchema.safeParse(value);
@@ -31,7 +32,7 @@ export function DiscrepancyForm({ shipment, initial, disabled, onSave, onUpload,
   }}>
     <DmFormSections>
       <div><p>Отправление {shipment.number}. Укажите суммарный фактический результат по каждой позиции. Заявление не заменяет подтверждение получения.</p>
-        {!initial ? <DmField label="Исходная накладная"><DmDropdown disabled={disabled} value={documentId} onChange={(_, d) => setDocumentId(d.value)}><option value="">Нет доступной выпущенной накладной</option>{shipment.documents.map(doc => <option key={doc.id} value={doc.id}>{doc.title} · версия {doc.version}</option>)}</DmDropdown></DmField> : <p>{initial.source.documentId ? `Накладная: версия ${initial.source.documentVersion}` : "Без выпущенной накладной"}</p>}
+        {!initial ? <DmField label="Исходная накладная"><DmDropdown disabled={disabled} value={documentId} onChange={(_, d) => setDocumentId(d.value)}><option value="">{shipment.documents.length ? "Без привязки к накладной" : "Нет доступной выпущенной накладной"}</option>{shipment.documents.map(doc => <option key={doc.id} value={doc.id}>{doc.title} · версия {doc.version}</option>)}</DmDropdown></DmField> : <p>{initial.source.documentId ? `Исходная накладная ${initial.source.documentNumber ?? ""} · версия ${initial.source.documentVersion}` : "Без выпущенной накладной"}</p>}
         <DmField label="Тип расхождения"><DmDropdown disabled={disabled} value={value.kind} onChange={(_, d) => setValue(v => ({ ...v, kind: d.value as DiscrepancyStatement["kind"] }))}>{Object.entries(discrepancyKinds).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</DmDropdown></DmField>
         {value.kind === "RECEIPT_ERROR" && !initial ? <DmField label="Ошибочное событие получения"><DmDropdown disabled={disabled} value={receiptId} onChange={(_, d) => setReceiptId(d.value)}><option value="">Выберите событие</option>{receiptEvents.map(event => <option key={event.id} value={event.id}>{event.label}</option>)}</DmDropdown></DmField> : null}
       </div>

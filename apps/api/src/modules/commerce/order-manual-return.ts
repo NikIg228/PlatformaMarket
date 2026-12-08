@@ -1,4 +1,5 @@
 import { ConflictException } from "@nestjs/common";
+import { supplierOrderPayableMinor } from "./order-proposal-payment";
 import { Prisma } from "@prisma/client";
 import { returnLineSchema } from "@marketplace/schemas";
 import type { OrderWorkflowCommand } from "@marketplace/schemas";
@@ -7,7 +8,7 @@ import type { SupplierActorContext } from "../suppliers/supplier-access.service"
 import { manualPaymentSummary } from "./manual-payment-rules";
 import { lockInventoryBalances, lotIsUsable } from "../inventory/lot-eligibility";
 
-export const manualReturnActions = ["REQUEST_RETURN", "DECIDE_RETURN", "SEND_RETURN_GOODS", "RECEIVE_RETURN_GOODS", "SEND_MANUAL_REFUND", "RECEIVE_MANUAL_REFUND"];
+export const manualReturnActions = ["REQUEST_RETURN", "DECLARE_LATE_REFUND", "DECIDE_RETURN", "SEND_RETURN_GOODS", "RECEIVE_RETURN_GOODS", "SEND_MANUAL_REFUND", "RECEIVE_MANUAL_REFUND"];
 const lines = returnLineSchema.array();
 const zero = () => new Prisma.Decimal(0);
 function fail(message: string): never { throw new ConflictException(message); }
@@ -31,20 +32,22 @@ async function stopUnshippedOrder(tx: Prisma.TransactionClient, order: Order) {
     if (!item.reservation) continue;
     const reservation = await tx.inventoryReservation.findUniqueOrThrow({ where: { id: item.reservation.id }, include: { inventoryLot: true, externalReservation: true } });
     if (reservation.externalReservation) fail("Внешний резерв требует отдельного согласования.");
-    if (!["ACTIVE", "CONSUMED"].includes(reservation.status)) continue;
-    const consumed = reservation.status === "CONSUMED";
-    const quantity = reservation.quantity;
-    const usable = !reservation.inventoryLot || lotIsUsable(reservation.inventoryLot, new Date(), consumed);
+    const reserved = reservation.status === "ACTIVE" ? reservation.quantity : zero();
+    const consumed = reservation.status === "CONSUMED" && order.paymentStatus === "PAID"
+      ? item.acceptedQuantity ?? reservation.quantity : item.paidPartQuantity ?? zero();
+    const quantity = reserved.plus(consumed);
+    if (quantity.isZero()) continue;
+    const usable = !reservation.inventoryLot || lotIsUsable(reservation.inventoryLot, new Date(), consumed.gt(0));
     const changed = await tx.inventoryBalance.updateMany({ where: { id: reservation.inventoryBalanceId,
-      ...(consumed ? {} : { quantityReserved: { gte: quantity } }) }, data: {
-      ...(consumed ? { quantityOnHand: { increment: quantity } } : { quantityReserved: { decrement: quantity } }),
+      quantityReserved: { gte: reserved } }, data: {
+      quantityOnHand: { increment: consumed }, quantityReserved: { decrement: reserved },
       ...(usable ? { quantityAvailable: { increment: quantity } } : {}), version: { increment: 1 },
     } });
     if (changed.count !== 1) fail("Резерв изменился. Отмена не выполнена.");
     if (reservation.inventoryLotId) {
       const changedLot = await tx.inventoryLot.updateMany({ where: { id: reservation.inventoryLotId,
-        ...(consumed ? {} : { quantityReserved: { gte: quantity } }) }, data: {
-        ...(consumed ? { quantityOnHand: { increment: quantity } } : { quantityReserved: { decrement: quantity } }),
+        quantityReserved: { gte: reserved } }, data: {
+        quantityOnHand: { increment: consumed }, quantityReserved: { decrement: reserved },
         ...(usable ? { quantityAvailable: { increment: quantity }, status: "ACTIVE" } : {}), version: { increment: 1 },
       } });
       if (changedLot.count !== 1) fail("Резерв партии изменился. Отмена не выполнена.");
@@ -57,19 +60,39 @@ async function stopUnshippedOrder(tx: Prisma.TransactionClient, order: Order) {
   await tx.shipment.updateMany({ where: { supplierOrderId: order.id, status: { not: "CANCELLED" } }, data: { status: "CANCELLED", version: { increment: 1 } } });
 }
 
-export async function manualReturn(tx: Prisma.TransactionClient, order: Order, input: OrderWorkflowCommand, context: SupplierActorContext): Promise<Prisma.SupplierOrderUpdateInput> {
+export async function manualReturn(tx: Prisma.TransactionClient, order: Order, input: OrderWorkflowCommand, context: SupplierActorContext, now: Date): Promise<Prisma.SupplierOrderUpdateInput> {
   if (order.paymentAllocation) fail("Возврат внешнего платёжного контура выполняется отдельно.");
-  const summary = manualPaymentSummary(order.subtotalAmountMinor, order.transferClaims);
+  const summary = manualPaymentSummary(supplierOrderPayableMinor(order), order.transferClaims);
   const returns = await tx.orderManualReturn.findMany({ where: { supplierOrderId: order.id }, orderBy: { createdAt: "asc" } });
   const committed = returns.filter(value => value.status !== "REJECTED");
   const refunded = committed.reduce((sum, value) => sum.plus(value.amountMinor), zero());
   const confirmed = new Prisma.Decimal(summary.confirmedAmountMinor);
+  if (input.action === "DECLARE_LATE_REFUND") {
+    if (order.items.some(item => item.paidPartQuantity?.gt(0)) && order.status !== "CANCELLED") {
+      if (!order.manualReserveReleasedAt || order.paymentStatus !== "UNPAID" || committed.some(value => value.status !== "REFUND_RECEIVED") || order.transferClaims.some(claim => claim.status !== "CONFIRMED"))
+        fail("Сначала завершите проверку позднего перевода и открытых возвратов.");
+      const allocated = await tx.orderPaidPart.aggregate({ where: { supplierOrderId: order.id, status: "ACCEPTED" }, _sum: { amountMinor: true } });
+      const alreadyReturned = committed.filter(value => value.kind === "UNALLOCATED_TRANSFER").reduce((sum, value) => sum.plus(value.amountMinor), zero());
+      const amount = confirmed.minus(allocated._sum.amountMinor ?? 0).minus(alreadyReturned);
+      if (amount.lte(0)) fail("Нет нераспределённой суммы для возврата.");
+      await tx.orderManualReturn.create({ data: { supplierOrderId: order.id, kind: "UNALLOCATED_TRANSFER", status: "AGREED", reason: input.reason,
+        amountMinor: amount, currency: order.currency, itemsSnapshot: [], requestedById: context.actorId, decidedAt: new Date() } });
+      return {};
+    }
+    if (!order.manualInvoiceDueAt || !order.manualReserveReleasedAt || !["AWAITING_PAYMENT", "CANCELLED"].includes(order.status) || order.paymentStatus !== "UNPAID" ||
+      committed.some(value => value.status !== "REFUND_RECEIVED") || order.transferClaims.some(claim => claim.status !== "CONFIRMED") || confirmed.lte(refunded))
+      fail("Сначала завершите проверку позднего перевода и открытых возвратов.");
+    await stopUnshippedOrder(tx, order);
+    await tx.orderManualReturn.create({ data: { supplierOrderId: order.id, kind: "CANCELLATION", status: "AGREED", reason: input.reason,
+      amountMinor: confirmed.minus(refunded), currency: order.currency, itemsSnapshot: [], requestedById: context.actorId, decidedAt: new Date() } });
+    return { status: "CANCELLED" };
+  }
   if (input.action === "REQUEST_RETURN") {
     if (committed.some(value => value.status !== "REFUND_RECEIVED")) fail("Сначала завершите текущее обращение по возврату.");
     if (confirmed.lte(refunded) || order.transferClaims.some(claim => claim.status !== "CONFIRMED")) fail("Сначала завершите проверку заявленных переводов.");
     let amount = zero();
     if (input.kind === "CANCELLATION") {
-      if (order.status === "CANCELLED" || committed.some(value => value.kind !== "OVERPAYMENT")) fail("Отмена этого заказа уже недоступна.");
+      if (order.status === "CANCELLED" || committed.some(value => !["OVERPAYMENT", "UNALLOCATED_TRANSFER"].includes(value.kind))) fail("Отмена этого заказа уже недоступна.");
       if (input.items.length) fail("Отмена до отправки относится ко всему заказу.");
       const sent = await tx.shipment.count({ where: { supplierOrderId: order.id, OR: [{ dispatchedAt: { not: null } }, { status: { in: ["DISPATCHED", "IN_TRANSIT", "PARTIALLY_DELIVERED", "DELIVERED", "FAILED", "RETURNED"] } }] } });
       if (sent) fail("После отправки оформите возврат товара.");
@@ -78,7 +101,7 @@ export async function manualReturn(tx: Prisma.TransactionClient, order: Order, i
       if (input.items.length || order.status === "CANCELLED") fail("Для переплаты не выбирают товары.");
       amount = new Prisma.Decimal(summary.overpaidAmountMinor).minus(committed.filter(value => value.kind === "OVERPAYMENT").reduce((sum, value) => sum.plus(value.amountMinor), zero()));
     } else {
-      if (order.paymentStatus !== "PAID" || !input.items.length || new Set(input.items.map(item => item.orderItemId)).size !== input.items.length) fail("Выберите неповторяющиеся позиции оплаченного заказа.");
+      if ((order.paymentStatus !== "PAID" && !order.items.some(item => item.paidPartQuantity?.gt(0))) || !input.items.length || new Set(input.items.map(item => item.orderItemId)).size !== input.items.length) fail("Выберите неповторяющиеся оплаченные позиции заказа.");
       const shipments = await tx.shipment.findMany({ where: { supplierOrderId: order.id, dispatchedAt: { not: null }, status: { not: "CANCELLED" } }, include: { items: true } });
       for (const line of input.items) {
         const item = order.items.find(item => item.id === line.orderItemId);
@@ -98,7 +121,6 @@ export async function manualReturn(tx: Prisma.TransactionClient, order: Order, i
   if (!("returnId" in input)) fail("Неизвестное действие возврата.");
   const current = returns.find(value => value.id === input.returnId);
   if (!current) fail("Возврат не найден в этом заказе.");
-  const now = new Date();
   if (input.action === "DECIDE_RETURN") {
     if (current.status !== "REQUESTED") fail("Заявка уже рассмотрена.");
     if (input.accepted && current.kind === "CANCELLATION") await stopUnshippedOrder(tx, order);

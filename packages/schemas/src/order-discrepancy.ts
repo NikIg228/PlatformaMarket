@@ -38,6 +38,7 @@ const sourceLine = z.object({ shipmentItemId: z.uuid(), orderItemId: z.uuid(), n
   sentQuantity: quantity, recordedReceivedQuantity: quantity, unitPriceMinor: z.string(), taxSnapshot: z.unknown(), isGift: z.boolean() }).strict();
 export const discrepancySourceSchema = z.object({ orderVersion: z.number().int().positive(), shipmentVersion: z.number().int().positive(),
   shipmentNumber: z.string(), documentId: z.uuid().nullable(), documentVersion: z.number().int().positive().nullable(), documentChecksum: z.string().nullable(),
+  documentNumber: z.string().optional(),
   documentSnapshot: z.unknown(), lines: z.array(sourceLine), sourceReceiptEventId: z.uuid().nullable() }).strict();
 const attachment = z.object({ id: z.uuid(), name: z.string(), mimeType: z.string(), sizeBytes: z.number().int().positive() }).strict();
 export const discrepancyResupplySchema = z.object({

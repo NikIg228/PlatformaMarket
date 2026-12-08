@@ -1,1 +1,1 @@
-export { default } from "../../../workspaces/order-detail";
+export {default} from '../../../workspaces/purchase-order';

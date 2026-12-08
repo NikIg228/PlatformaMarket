@@ -26,6 +26,15 @@ export function selectCatalogOffer<T extends { priceMinor: string | null; availa
   return [...(available.length ? available : priced)].sort((a, b) => compareDecimal(a.priceMinor!, b.priceMinor!))[0] ?? null;
 }
 
+export function catalogProductHref(productId: string, returnUrl: string, offer?: { id: string; variantId?: string } | null) {
+  const query = new URLSearchParams({ returnTo: returnUrl });
+  if (offer) {
+    query.set("offer", offer.id);
+    if (offer.variantId) query.set("variant", offer.variantId);
+  }
+  return `/products/${encodeURIComponent(productId)}?${query}`;
+}
+
 export function formatCatalogMoney(minor: string | null | undefined, currency = "KZT") {
   if (minor == null || !/^\d+(?:\.\d+)?$/.test(minor)) return "По запросу";
   const [integer, fraction = ""] = minor.split(".");

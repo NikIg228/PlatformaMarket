@@ -1,6 +1,11 @@
-import type { CdekCities, CdekSandboxQuote, CdekSandboxQuoteInput, CdekSandboxStatus } from "@marketplace/schemas";
+import type { CdekCities, CdekSandboxQuote, CdekSandboxQuoteInput, CdekSandboxStatus, CdekPoint, CdekSandboxBookingInput, CdekSandboxShipment } from "@marketplace/schemas";
 import type { ClientTransport } from "../transport-contract";
 const path = (orderId: string) => `/supplier-orders/${encodeURIComponent(orderId)}/cdek-sandbox`;
 export const cdekSandboxStatus = (transport: ClientTransport, orderId: string) => transport.get<CdekSandboxStatus>(path(orderId));
 export const cdekSandboxCities = (transport: ClientTransport, orderId: string, city: string) => transport.get<CdekCities>(`${path(orderId)}/cities?${new URLSearchParams({ city })}`);
 export const cdekSandboxQuote = (transport: ClientTransport, orderId: string, input: CdekSandboxQuoteInput) => transport.post<CdekSandboxQuote>(`${path(orderId)}/quotes`, input);
+export const cdekSandboxPoints = (transport: ClientTransport, orderId: string, cityCode: number, purpose: "send" | "receive") => transport.get<CdekPoint[]>(`${path(orderId)}/points?${new URLSearchParams({ cityCode: String(cityCode), purpose })}`);
+export const cdekSandboxShipment = (transport: ClientTransport, orderId: string) => transport.get<CdekSandboxShipment | null>(`${path(orderId)}/shipment`);
+export const cdekSandboxBook = (transport: ClientTransport, orderId: string, input: CdekSandboxBookingInput) => transport.post<CdekSandboxShipment>(`${path(orderId)}/shipment`, input);
+export const cdekSandboxRefresh = (transport: ClientTransport, orderId: string) => transport.post<CdekSandboxShipment>(`${path(orderId)}/shipment/refresh`, {});
+export const cdekSandboxCancel = (transport: ClientTransport, orderId: string) => transport.post<CdekSandboxShipment>(`${path(orderId)}/shipment/cancel`, {});

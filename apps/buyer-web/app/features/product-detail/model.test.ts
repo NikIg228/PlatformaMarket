@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { compareDecimal, packageKey, productAttributes, saleTotal, selectedOffers, selectionFromQuery, type Comparison, type Offer } from "./model";
+import { compareDecimal, offerAvailable, packageKey, productAttributes, saleTotal, selectedOffers, selectionFromQuery, type Comparison, type Offer } from "./model";
 
 const offer = (id: string, variantId: string, price: string, quantity = "4", available = true): Offer => ({
   offerId: id, variantId, supplier: { organizationId: id, name: id }, supplierSku: null,
@@ -23,6 +23,16 @@ it("compares decimal minor units and multiplies beyond safe Number precision", (
   expect(compareDecimal("120.00", "120")).toBe(0);
   expect(saleTotal("9007199254740993", "2.5")).toBe("22517998136852482.5");
   expect(saleTotal("100", "bad")).toBeNull();
+});
+
+it("requires a positive KZT price, fresh stock and a configured delivery method when provided", () => {
+  const item = offer("o", "A2", "100");
+  const deliveryAvailability = { offerId: "o", supplierOrganizationId: "s", name: "Товар", methods: [],
+    cdekReason: null, warehouseId: null, pickupAddress: null, pickupHours: "", supplierTerms: "" };
+  expect(offerAvailable({ ...item, deliveryAvailability })).toBe(false);
+  expect(offerAvailable({ ...item, deliveryAvailability: { ...deliveryAvailability, methods: ["PICKUP"] } })).toBe(true);
+  expect(offerAvailable({ ...item, price: { ...item.price, amountMinor: "0" } })).toBe(false);
+  expect(offerAvailable({ ...item, price: { ...item.price, currency: "USD" } })).toBe(false);
 });
 it("keeps the chosen variant, size and currency separate, prioritizing available stock", () => {
   const chosen = offer("B", "A2", "1400000"), cheap = offer("A", "A2", "1200000", "4.00");

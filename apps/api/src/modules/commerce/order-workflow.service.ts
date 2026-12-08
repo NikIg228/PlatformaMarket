@@ -5,18 +5,32 @@ import type { OrderWorkflowCommand, OrderWorkflowResult } from "@marketplace/sch
 import { PrismaService } from "../../platform/prisma/prisma.service";
 import { AccessControlService } from "../access-control/access-control.service";
 import type { SupplierActorContext } from "../suppliers/supplier-access.service";
-import { lockInventoryBalances, lotIsUsable, usableLotWhere } from "../inventory/lot-eligibility";
+import { lockInventoryBalances, lotIsUsable } from "../inventory/lot-eligibility";
+import { canUseOrderStock, consumeOrderStock, extendOrderStock, unpaidOrderStock } from "./manual-order-stock";
+import { applyPaidPart, paidPartAvailable } from "./order-paid-parts";
+import { agreedSupplierTrips, allocateFirstTrip } from "./supplier-delivery-trips";
+import { agreedPlatformaPlan, bookPlatformaTrips, changePlatformaTrip, platformaDeliveryProgress, platformaTestEnabled } from "./platforma-delivery-trips";
+import { assertPlatformaHandover, executePlatformaDelivery } from "./platforma-delivery-execution";
+import { testWaybillEnabled } from "../documents/shipment-waybill.rules";
 import { orderReservationState } from "../inventory/reservation-lifecycle";
+import { ensureManualReviewCase, manualInvoiceHoldEnd, releaseManualInvoiceHold } from "../inventory/manual-invoice-reservation";
+import { InventoryService } from "../inventory/inventory.service";
+import { supplierCalendarSnapshot } from "./supplier-calendar.service";
+import { supplierInvoiceDeadline, supplierReviewDeadline } from "./supplier-calendar-rules";
+import { supplierCalendarFieldsSchema } from "@marketplace/schemas";
 import { manualPaymentSummary, maxMinorAmount } from "./manual-payment-rules";
 import { paymentPolicy } from "./supplier-payment-policy.service";
 import { createPaymentDispute, notifyPaymentReview } from "./payment-review.service";
 import { paymentReduction } from "./order-payment-reduction";
 import { refreshFulfillmentStatus } from "../logistics/order-fulfillment-state";
+import { shipmentCovered } from "../logistics/shipment-payment-coverage";
 import { manualReturn, manualReturnActions } from "./order-manual-return";
 import { reorder } from "./order-reorder";
 import { metricFact, receivedGoodsSnapshot, recordReceiptMetrics } from "./commerce-metric-facts";
+import { recordAgentFirstReceipt } from "../onboarding/agent-receipt-window";
 import { publicContactSelect, supplierOrderContacts } from "../organizations/contact-projection";
 import { OrderInvoiceService } from "../documents/order-invoice.service";
+import { assertProposalPaymentAllowed, supplierOrderPayableMinor } from "./order-proposal-payment";
 
 const include = { items: { include: { reservation: { include: { externalReservation: true, inventoryLot: true } } } }, transferClaims: { orderBy: { createdAt: "asc" as const } }, paymentAllocation: true };
 export type Order = Prisma.SupplierOrderGetPayload<{ include: typeof include }>;
@@ -24,7 +38,8 @@ const manualPaymentStatuses: string[] = ["AWAITING_PAYMENT", "PAID", "ASSEMBLING
 
 @Injectable()
 export class OrderWorkflowService {
-  constructor(private readonly prisma: PrismaService, private readonly access: AccessControlService, private readonly invoices: OrderInvoiceService) {}
+  constructor(private readonly prisma: PrismaService, private readonly access: AccessControlService, private readonly invoices: OrderInvoiceService,
+    private readonly inventory: InventoryService) {}
 
   private async visible(orderId: string, context: SupplierActorContext, operatorRead = false) {
     if (!context.actorId || !context.organizationId) throw new ForbiddenException("Требуется активная организация");
@@ -39,14 +54,26 @@ export class OrderWorkflowService {
     await this.visible(orderId, context, true);
     const order = await this.prisma.supplierOrder.findUniqueOrThrow({ where: { id: orderId }, include: { paymentAllocation: true, items: { include: { reservation: { include: { externalReservation: true } }, offer: { include: { productVariant: { include: { product: true } } } }, warehouse: true } }, buyer: true, supplier: true, shipments: { include: { items: true, fulfillmentSteps: true, warehouse: true } }, transferClaims: { orderBy: { createdAt: "asc" } }, workflowEvents: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true, action: true, actorId: true, organizationId: true, createdAt: true, details: true } } } });
     const { transferClaims, workflowEvents, paymentAllocation, items, ...detail } = order;
-    const [policy, reductions, returns] = await Promise.all([paymentPolicy(this.prisma, order.supplierOrganizationId),
+    const [policy, reductions, returns, paidParts, platformaDelivery] = await Promise.all([paymentPolicy(this.prisma, order.supplierOrganizationId),
       this.prisma.orderPaymentReduction.findMany({ where: { supplierOrderId: order.id }, orderBy: { createdAt: "asc" } }),
-      this.prisma.orderManualReturn.findMany({ where: { supplierOrderId: order.id }, orderBy: { createdAt: "asc" } })]);
+      this.prisma.orderManualReturn.findMany({ where: { supplierOrderId: order.id }, orderBy: { createdAt: "asc" } }),
+      this.prisma.orderPaidPart.findMany({ where: { supplierOrderId: order.id }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] }),
+      platformaDeliveryProgress(this.prisma, order)]);
     const contactProfile = await this.prisma.organizationProfile.findUnique({ where: { organizationId: order.supplierOrganizationId }, select: { ...publicContactSelect, additionalContacts: true } });
-    return { orderId: order.id, order: { ...detail, items: items.map(({ reservation, ...item }) => item) }, supplierContacts: supplierOrderContacts(contactProfile), version: order.version, status: order.status, paymentStatus: order.paymentStatus, invoiceDocumentId: order.manualInvoiceDocumentId,
+    return { orderId: order.id, order: { ...detail, payableAmountMinor: supplierOrderPayableMinor(order), items: items.map(({ reservation, ...item }) => item) }, supplierContacts: supplierOrderContacts(contactProfile), version: order.version, status: order.status, paymentStatus: order.paymentStatus, paymentChannel: paymentAllocation ? "CARD" : "BANK_TRANSFER", invoiceDocumentId: order.manualInvoiceDocumentId,
       claims: transferClaims.map(({ reviewPolicySnapshot, reviewStartedAt, reportedById, remindedAt, backupNotifiedAt, ...claim }) => claim),
       events: workflowEvents, reservationState: orderReservationState(order),
-      paymentSummary: manualPaymentSummary(order.subtotalAmountMinor, transferClaims), paymentReviewConfigured: Boolean(policy.policy),
+      manualInvoiceReservation: order.manualInvoiceDocumentId && order.manualInvoiceDueAt ? {
+        dueAt: order.manualInvoiceDueAt.toISOString(), reviewUntil: order.manualReviewUntil?.toISOString() ?? null,
+        releasedAt: order.manualReserveReleasedAt?.toISOString() ?? null,
+        timezone: supplierCalendarFieldsSchema.safeParse(order.manualInvoiceCalendar).data?.timezone,
+      } : undefined,
+      paymentSummary: paymentAllocation ? undefined : manualPaymentSummary(supplierOrderPayableMinor(order), transferClaims), paymentReviewConfigured: Boolean(policy.policy),
+      canProposePaidPart: paidPartAvailable(order, paidParts, new Date()) && !paidParts.some(part => part.status === "PENDING") &&
+        !reductions.some(part => part.status === "PENDING") && !returns.some(value => !["REJECTED", "REFUND_RECEIVED"].includes(value.status)),
+      paidParts: paidParts.map(({ id, status, amountMinor, deliveryAmountMinor, itemsSnapshot }) => ({ id, status, amountMinor, deliveryAmountMinor, items: itemsSnapshot })),
+      platformaDelivery,
+      ...(testWaybillEnabled(order) ? { testWaybillSigning: true } : {}),
       reductions: reductions.map(({ itemsSnapshot, ...value }) => ({ ...value, items: itemsSnapshot })),
       returns: returns.map(({ itemsSnapshot, ...value }) => ({ ...value, items: itemsSnapshot })) };
   }
@@ -54,14 +81,16 @@ export class OrderWorkflowService {
   async execute(orderId: string, input: OrderWorkflowCommand, context: SupplierActorContext) {
     await this.visible(orderId, context);
     const bilateral = ["OPEN_PAYMENT_DISPUTE", "PROPOSE_PAYMENT_REDUCTION", "DECIDE_PAYMENT_REDUCTION"].includes(input.action);
-    const supplierActions = ["ISSUE_INVOICE", "REQUEST_PAYMENT_DETAILS", "CONFIRM_TRANSFER", "RECORD_TRANSFER_CHECK", "DECIDE_RETURN", "RECEIVE_RETURN_GOODS", "SEND_MANUAL_REFUND"];
-    const permission = ["CONFIRM_TRANSFER", "SEND_MANUAL_REFUND"].includes(input.action) ? "payment.transfer.confirm" : input.action === "REORDER" ? "order.create" : supplierActions.includes(input.action) ? "order.confirm" : "order.approve";
+    const reconcileBooking = input.action === "RECONCILE_PLATFORMA_TEST_BOOKING";
+    const shipmentAction = input.action === "READY_PLATFORM_DELIVERY" || input.action === "UPDATE_PLATFORMA_TEST_CARRIER" || reconcileBooking;
+    const supplierActions = ["ISSUE_INVOICE", "REQUEST_PAYMENT_DETAILS", "CONFIRM_TRANSFER", "RECORD_LATE_TRANSFER", "DECLARE_LATE_REFUND", "RECORD_TRANSFER_CHECK", "DECIDE_RETURN", "RECEIVE_RETURN_GOODS", "SEND_MANUAL_REFUND", "PROPOSE_PAID_PART"];
+    const supplierAction = shipmentAction || supplierActions.includes(input.action);
+    const permission = shipmentAction ? "shipment.manage" : ["CONFIRM_TRANSFER", "RECORD_LATE_TRANSFER", "DECLARE_LATE_REFUND", "SEND_MANUAL_REFUND"].includes(input.action) ? "payment.transfer.confirm" : input.action === "REORDER" ? "order.create" : supplierAction ? "order.confirm" : "order.approve";
     if (!bilateral && !await this.access.hasAll(context.actorId, context.organizationId, [permission])) throw new ForbiddenException("Недостаточно прав для действия с заказом");
     const requestHash = createHash("sha256").update(JSON.stringify(input)).digest("hex");
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "SupplierOrder" WHERE id = ${orderId}::uuid FOR UPDATE`;
       let order = await tx.supplierOrder.findUniqueOrThrow({ where: { id: orderId }, include });
-      const supplierAction = supplierActions.includes(input.action);
       if (bilateral) {
         const partyPermission = context.organizationId === order.supplierOrganizationId ? "order.confirm" : context.organizationId === order.buyerOrganizationId ? "order.approve" : null;
         if (!partyPermission || !await this.access.hasAll(context.actorId, context.organizationId, [partyPermission])) throw new ForbiddenException("Действие недоступно этой стороне заказа");
@@ -72,21 +101,38 @@ export class OrderWorkflowService {
         return previous.result as unknown as OrderWorkflowResult;
       }
       if (order.version !== input.expectedVersion) throw new ConflictException("Заказ изменился. Обновите страницу и проверьте условия");
-      if (["ACCEPT_COMPOSITION", "ISSUE_INVOICE", "REPORT_TRANSFER"].includes(input.action) && orderReservationState(order).status === "DUE")
+      const usesLegacyPaymentGate = input.action === "ACCEPT_COMPOSITION" || input.action === "ISSUE_INVOICE" || (input.action === "REPORT_TRANSFER" && !manualInvoiceHoldEnd(order));
+      if (usesLegacyPaymentGate) assertProposalPaymentAllowed(order);
+      if (usesLegacyPaymentGate && orderReservationState(order).status === "DUE")
         throw new ConflictException("Срок резерва истёк до заявления оплаты. Не переводите деньги по этому счёту; обновите заказ.");
-      if (input.action === "CONFIRM_TRANSFER" || input.action === "CANCEL" || input.action === "DECIDE_PAYMENT_REDUCTION") {
+      if (["ISSUE_INVOICE", "REPORT_TRANSFER", "CONFIRM_TRANSFER", "RECORD_LATE_TRANSFER", "CANCEL", "DECIDE_PAYMENT_REDUCTION", "DECIDE_PAID_PART"].includes(input.action)) {
         await lockInventoryBalances(tx, order.items.flatMap(item => item.reservation ? [item.reservation.inventoryBalanceId] : []));
         order = await tx.supplierOrder.findUniqueOrThrow({ where: { id: orderId }, include });
       }
       const cartId = input.action === "REORDER" ? await reorder(tx, order, context) : undefined;
       const receiptBefore = ["RECEIVE_SHIPMENT", "RECEIVE_RETURN_GOODS"].includes(input.action) ? await receivedGoodsSnapshot(tx, orderId) : null;
-      const changes = input.action === "REORDER" ? {} : await this.apply(tx, order, input, context);
+      const deliveryExecution = input.action === "UPDATE_PLATFORMA_TEST_CARRIER" || input.action === "CANCEL_PLATFORMA_DELIVERY"
+        ? await executePlatformaDelivery(tx, order, input, new Date()) : null;
+      const bookingRecovery = reconcileBooking ? await bookPlatformaTrips(tx, order.id, new Date(), input.tripNumber) : null;
+      if (reconcileBooking && !bookingRecovery) throw new ConflictException("Сверка недоступна или условия партии требуют проверки оператора.");
+      const appliedAt = new Date();
+      const receipt = input.action === "RECEIVE_SHIPMENT" ? await this.receive(tx, order, input, context, appliedAt) : null;
+      const changes = receipt?.changes ?? (deliveryExecution ? { status: await refreshFulfillmentStatus(tx, orderId) }
+        : input.action === "REORDER" || reconcileBooking ? {} : await this.apply(tx, order, input, context, appliedAt));
       const updated = await tx.supplierOrder.update({ where: { id: orderId }, data: { ...changes, version: { increment: 1 } } });
+      if (["CONFIRM_TRANSFER", "PAY_PLATFORM_DELIVERY", "READY_PLATFORM_DELIVERY", "DECIDE_RETURN"].includes(input.action) && agreedPlatformaPlan(order.agreedProposalSnapshot))
+        await bookPlatformaTrips(tx, order.id, new Date());
       const eventId = randomUUID();
-      if (receiptBefore) await recordReceiptMetrics(tx, orderId, eventId, receiptBefore, input.action === "RECEIVE_SHIPMENT" ? "RECEIVED" : "RETURNED");
+      if (receiptBefore) await recordReceiptMetrics(tx, orderId, eventId, receiptBefore, input.action === "RECEIVE_SHIPMENT" ? "RECEIVED" : "RETURNED", appliedAt);
       if (updated.status === "CANCELLED" && order.status !== "CANCELLED") await metricFact(tx, orderId, `cancelled:${orderId}`, "CANCELLED");
+      if (updated.status === "CANCELLED" && (order.proposalState ?? "NONE") !== "NONE") {
+        await tx.orderProposal.updateMany({ where: { supplierOrderId: orderId, status: "PENDING" }, data: { status: "CANCELLED", decidedAt: new Date(), decidedById: context.actorId } });
+        await tx.orderChangeRequest.updateMany({ where: { supplierOrderId: orderId, status: "OPEN" }, data: { status: "CANCELLED", closedAt: new Date() } });
+      }
       const result = { orderId, version: updated.version, status: updated.status, paymentStatus: updated.paymentStatus, eventId, ...(cartId ? { cartId } : {}) };
-      const { expectedVersion: _version, idempotencyKey: _key, ...details } = input;
+      const { expectedVersion: _version, idempotencyKey: _key, ...command } = input;
+      const details = { ...command, ...deliveryExecution, ...bookingRecovery,
+        ...(receipt ? { receiptQuantities: receipt.quantities, receiptOccurredAt: appliedAt.toISOString() } : {}) };
       await tx.orderWorkflowEvent.create({ data: { id: eventId, supplierOrderId: orderId, ...context, action: input.action, idempotencyKey: input.idempotencyKey, requestHash, details, result } });
       await tx.auditLog.create({ data: { ...context, action: `order.workflow.${input.action.toLowerCase()}`, entityType: "SupplierOrder", entityId: orderId, after: { ...result, ...details } } });
       await tx.outboxEvent.create({ data: { aggregateType: "SupplierOrder", aggregateId: orderId, eventType: "OrderWorkflowChanged", payload: { ...result, action: input.action, buyerOrganizationId: order.buyerOrganizationId, supplierOrganizationId: order.supplierOrganizationId } } });
@@ -106,18 +152,39 @@ export class OrderWorkflowService {
     return doc;
   }
 
-  private async apply(tx: Prisma.TransactionClient, order: Order, input: OrderWorkflowCommand, context: SupplierActorContext): Promise<Prisma.SupplierOrderUpdateInput> {
-    if (manualReturnActions.includes(input.action)) return manualReturn(tx, order, input, context);
+  private async apply(tx: Prisma.TransactionClient, order: Order, input: OrderWorkflowCommand, context: SupplierActorContext, now: Date): Promise<Prisma.SupplierOrderUpdateInput> {
+    if (manualReturnActions.includes(input.action)) return manualReturn(tx, order, input, context, now);
+    const holdEnd = manualInvoiceHoldEnd(order);
+    const newInvoice = Boolean(holdEnd);
+    if (["ISSUE_INVOICE", "REPORT_TRANSFER", "CONFIRM_TRANSFER"].includes(input.action) &&
+        agreedPlatformaPlan(order.agreedProposalSnapshot) && !platformaTestEnabled(order))
+      throw new ConflictException("Тестовый график доставки доступен только на тестовой БД.");
     if (["CONFIRM_TRANSFER", "REPORT_TRANSFER", "PROPOSE_PAYMENT_REDUCTION", "DECIDE_PAYMENT_REDUCTION"].includes(input.action) &&
         await tx.orderManualReturn.count({ where: { supplierOrderId: order.id, status: { notIn: ["REJECTED", "REFUND_RECEIVED"] } } })) throw new ConflictException("Сначала завершите согласованный возврат.");
-    if (input.action === "RECEIVE_SHIPMENT") return this.receive(tx, order, input);
+    if (input.action === "PAY_PLATFORM_DELIVERY" || input.action === "READY_PLATFORM_DELIVERY") {
+      await changePlatformaTrip(tx, order, input.tripNumber, input.action, now);
+      return {};
+    }
+    if (input.action === "PROPOSE_PAID_PART" || input.action === "DECIDE_PAID_PART") {
+      const result = await applyPaidPart(tx, order, input, context, now);
+      if (result === "STOCK_REVIEW") {
+        await this.releaseInvoice(tx, order, now, context.actorId!);
+        return { manualReserveReleasedAt: now };
+      }
+      return {};
+    }
     if (input.action === "PROPOSE_PAYMENT_REDUCTION" || input.action === "DECIDE_PAYMENT_REDUCTION") {
+      if (agreedSupplierTrips(order.agreedProposalSnapshot).length || agreedPlatformaPlan(order.agreedProposalSnapshot))
+        throw new ConflictException("Изменение количества требует отдельного согласования графика доставки.");
+      if (holdEnd && (order.manualReserveReleasedAt || now >= holdEnd)) throw new ConflictException("Для изменения суммы требуется сверка позднего перевода.");
       const changes = await paymentReduction(tx, order, input, context);
+      if (newInvoice && changes.manualInvoiceDocumentId === null)
+        Object.assign(changes, { manualInvoiceDueAt: null, manualReviewUntil: null, manualReserveReleasedAt: null, manualInvoiceCalendar: Prisma.DbNull });
       if (input.action === "DECIDE_PAYMENT_REDUCTION" && input.accepted && "subtotalAmountMinor" in changes) {
         const refreshed = await tx.supplierOrder.findUniqueOrThrow({ where: { id: order.id }, include });
-        const summary = manualPaymentSummary(changes.subtotalAmountMinor!, refreshed.transferClaims);
+        const summary = manualPaymentSummary(supplierOrderPayableMinor({ ...refreshed, subtotalAmountMinor: new Prisma.Decimal(String(changes.subtotalAmountMinor)) }), refreshed.transferClaims);
         if (summary.remainingAmountMinor === "0") {
-          await this.consume(tx, refreshed);
+          await consumeOrderStock(tx, refreshed);
           return { ...changes, status: "PAID", paymentStatus: "PAID" };
         }
       }
@@ -131,18 +198,47 @@ export class OrderWorkflowService {
       return {};
     }
     if (input.action === "CONFIRM_TRANSFER") {
-      if (order.paymentAllocation || !["UNPAID", "PAID"].includes(order.paymentStatus) || !manualPaymentStatuses.includes(order.status)) throw new ConflictException("Ручной перевод сейчас недоступен");
+      if (order.paymentAllocation || !["UNPAID", "PAID"].includes(order.paymentStatus) || (!manualPaymentStatuses.includes(order.status) && !(newInvoice && order.status === "CANCELLED" && order.paymentStatus === "UNPAID"))) throw new ConflictException("Ручной перевод сейчас недоступен");
       const claim = order.transferClaims.find(({ id }) => id === input.claimId);
       if (!claim || claim.status === "CONFIRMED") throw new ConflictException("Заявка на оплату недоступна для подтверждения");
       const received = new Prisma.Decimal(input.receivedAmountMinor ?? claim.amountMinor.toString());
-      const before = manualPaymentSummary(order.subtotalAmountMinor, order.transferClaims);
+      const before = manualPaymentSummary(supplierOrderPayableMinor(order), order.transferClaims);
       if (!received.gt(0) || !received.isInteger() || BigInt(before.confirmedAmountMinor) + BigInt(received.toString()) > maxMinorAmount) throw new ConflictException("Недопустимая подтверждённая сумма");
-      const paid = new Prisma.Decimal(before.confirmedAmountMinor).plus(received).gte(order.subtotalAmountMinor);
-      if (paid && order.paymentStatus === "UNPAID") await this.consume(tx, order);
+      const confirmed = new Prisma.Decimal(before.confirmedAmountMinor).plus(received);
+      const paid = confirmed.gte(supplierOrderPayableMinor(order));
+      const remaining = order.paymentStatus === "UNPAID" ? unpaidOrderStock(order) : order;
+      const late = Boolean(holdEnd && order.paymentStatus === "UNPAID" && (order.manualReserveReleasedAt || now >= holdEnd || !(await canUseOrderStock(tx, remaining, now))));
+      if (paid && order.paymentStatus === "UNPAID" && !late) await consumeOrderStock(tx, remaining);
       if (paid) await tx.orderPaymentReduction.updateMany({ where: { supplierOrderId: order.id, status: "PENDING" },
         data: { status: "SUPERSEDED", decidedAt: new Date() } });
       await tx.orderTransferClaim.update({ where: { id: claim.id }, data: { status: "CONFIRMED", receivedAmountMinor: received, confirmedAt: new Date(), confirmedById: context.actorId, nextCheckAt: null } });
-      return paid && order.paymentStatus === "UNPAID" ? { paymentStatus: "PAID", status: "PAID" } : {};
+      if (late) {
+        if (order.manualReserveReleasedAt) await ensureManualReviewCase(tx, order, context.actorId!);
+        else await this.releaseInvoice(tx, order, now);
+        return { manualReserveReleasedAt: order.manualReserveReleasedAt ?? now };
+      }
+      if (paid && order.paymentStatus === "UNPAID") {
+        if (newInvoice) await tx.orderPaidPart.updateMany({ where: { supplierOrderId: order.id, status: "PENDING" }, data: { status: "SUPERSEDED", decidedAt: now } });
+        return { paymentStatus: "PAID", status: order.items.some(item => item.paidPartQuantity?.gt(0)) ? await refreshFulfillmentStatus(tx, order.id, "PAID") : "PAID" };
+      }
+      if (newInvoice && order.paymentStatus === "UNPAID") await allocateFirstTrip(tx, order, confirmed, now);
+      return {};
+    }
+    if (input.action === "RECORD_LATE_TRANSFER") {
+      if (!holdEnd || (!order.manualReserveReleasedAt && now < holdEnd) || order.paymentAllocation || order.paymentStatus !== "UNPAID" || ![...manualPaymentStatuses, "CANCELLED"].includes(order.status))
+        throw new ConflictException("Фиксация позднего поступления доступна после окончания резерва по счёту.");
+      if (order.transferClaims.some(claim => claim.status !== "CONFIRMED" || claim.bankReference === input.bankReference))
+        throw new ConflictException("Сначала сверьте существующие заявления. Банковская операция не может учитываться повторно.");
+      const paidAt = new Date(input.paidAt);
+      const known = manualPaymentSummary(supplierOrderPayableMinor(order), order.transferClaims);
+      if (paidAt.getTime() > +now + 60000 || BigInt(known.confirmedAmountMinor) + BigInt(input.receivedAmountMinor) > maxMinorAmount)
+        throw new ConflictException("Недопустимая сумма или дата поступления.");
+      await tx.orderTransferClaim.create({ data: { supplierOrderId: order.id, invoiceDocumentId: order.manualInvoiceDocumentId!, bankReference: input.bankReference,
+        currency: order.currency, paidAt, amountMinor: input.receivedAmountMinor, receivedAmountMinor: input.receivedAmountMinor,
+        status: "CONFIRMED", confirmedAt: now, confirmedById: context.actorId, comment: "Поступление подтверждено по банковским данным" } });
+      if (!order.manualReserveReleasedAt) await this.releaseInvoice(tx, order, now, context.actorId!);
+      else await ensureManualReviewCase(tx, order, context.actorId!);
+      return { manualReserveReleasedAt: order.manualReserveReleasedAt ?? now };
     }
     if (!["REPORT_TRANSFER", "ISSUE_INVOICE", "RECORD_TRANSFER_CHECK", "REQUEST_PAYMENT_DETAILS"].includes(input.action) || order.paymentStatus !== "PAID") this.unpaid(order);
     if (input.action === "ACCEPT_COMPOSITION") {
@@ -155,19 +251,42 @@ export class OrderWorkflowService {
       const generated = await tx.document.findFirst({ where: { id: input.documentId, supplierOrderId: order.id, ownerOrganizationId: order.supplierOrganizationId, kind: "INVOICE", source: "GENERATED" }, select: { id: true, source: true } });
       const doc = generated?.source === "GENERATED" ? await this.invoices.confirm(tx, order.id, generated.id, input.previewChecksum, context)
         : await this.document(tx, order, input.documentId, order.supplierOrganizationId, "INVOICE");
-      if (!doc.amountMinor?.eq(order.subtotalAmountMinor) || doc.currency !== order.currency) throw new ConflictException("Сумма и валюта счёта должны совпадать с заказом");
-      return { manualInvoiceDocumentId: doc.id, status: order.paymentStatus === "PAID" ? order.status : "AWAITING_PAYMENT" };
+      if (!doc.amountMinor?.eq(supplierOrderPayableMinor(order)) || doc.currency !== order.currency) throw new ConflictException("Сумма и валюта счёта должны совпадать с заказом");
+      if (order.manualInvoiceDocumentId === doc.id || order.paymentStatus === "PAID") return { manualInvoiceDocumentId: doc.id, status: order.paymentStatus === "PAID" ? order.status : "AWAITING_PAYMENT" };
+      if (!(await canUseOrderStock(tx, order, now))) throw new ConflictException("Согласованный товар недоступен. Сначала обновите условия заказа.");
+      const { calendar } = await supplierCalendarSnapshot(tx, order.supplierOrganizationId);
+      const deadline = supplierInvoiceDeadline(now, calendar);
+      const platforma = agreedPlatformaPlan(order.agreedProposalSnapshot);
+      if (platforma && platforma.guaranteedUntil <= deadline) throw new ConflictException("Гарантия цены доставки не покрывает срок оплаты счёта.");
+      await extendOrderStock(tx, order, deadline);
+      return { manualInvoiceDocumentId: doc.id, status: "AWAITING_PAYMENT", manualInvoiceDueAt: deadline,
+        manualReviewUntil: null, manualReserveReleasedAt: null, manualInvoiceCalendar: calendar };
     }
     if (input.action === "REPORT_TRANSFER") {
-      if (!manualPaymentStatuses.includes(order.status) || order.paymentAllocation || order.manualInvoiceDocumentId !== input.invoiceDocumentId) throw new ConflictException("Счёт изменился или ещё не выставлен");
+      if (!(manualPaymentStatuses.includes(order.status) || newInvoice && order.status === "CANCELLED" && order.paymentStatus === "UNPAID") || order.paymentAllocation || order.manualInvoiceDocumentId !== input.invoiceDocumentId) throw new ConflictException("Счёт изменился или ещё не выставлен");
       if (new Date(input.paidAt).getTime() > Date.now() + 60000) throw new ConflictException("Дата перевода не может быть в будущем");
-      const proof = await this.document(tx, order, input.documentId, order.buyerOrganizationId, "PAYMENT_PROOF");
-      if (!proof.amountMinor?.eq(input.amountMinor) || proof.currency !== order.currency) throw new ConflictException("Сумма и валюта квитанции должны совпадать с заявленным переводом");
-      if (order.transferClaims.some(({ documentId }) => documentId === input.documentId)) throw new ConflictException("Эта квитанция уже приложена");
+      if (input.documentId) {
+        const proof = await this.document(tx, order, input.documentId, order.buyerOrganizationId, "PAYMENT_PROOF");
+        if (!proof.amountMinor?.eq(input.amountMinor) || proof.currency !== order.currency) throw new ConflictException("Сумма и валюта квитанции должны совпадать с заявленным переводом");
+        if (order.transferClaims.some(({ documentId }) => documentId === input.documentId)) throw new ConflictException("Эта квитанция уже приложена");
+      }
       const policy = await paymentPolicy(tx, order.supplierOrganizationId);
-      const claim = await tx.orderTransferClaim.create({ data: { supplierOrderId: order.id, invoiceDocumentId: input.invoiceDocumentId, documentId: input.documentId, amountMinor: input.amountMinor, currency: order.currency, paidAt: new Date(input.paidAt), comment: input.comment,
+      const claim = await tx.orderTransferClaim.create({ data: { supplierOrderId: order.id, invoiceDocumentId: input.invoiceDocumentId, documentId: input.documentId ?? null, amountMinor: input.amountMinor, currency: order.currency, paidAt: new Date(input.paidAt), comment: input.comment,
         reportedById: context.actorId, reviewPolicySnapshot: policy.policy ? policy.policy as Prisma.InputJsonValue : Prisma.DbNull } });
       await notifyPaymentReview(tx, order, claim, policy.policy?.primaryUserId ?? null, "REPORTED");
+      if (holdEnd && order.paymentStatus === "UNPAID") {
+        if (order.manualReserveReleasedAt || now >= holdEnd || order.status === "CANCELLED") {
+          if (order.manualReserveReleasedAt) await ensureManualReviewCase(tx, order, context.actorId!);
+          else await this.releaseInvoice(tx, order, now, context.actorId!);
+          return { manualReserveReleasedAt: order.manualReserveReleasedAt ?? now };
+        }
+        if (!order.manualReviewUntil && now < order.manualInvoiceDueAt!) {
+          const proposedEnd = supplierReviewDeadline(now, supplierCalendarFieldsSchema.parse(order.manualInvoiceCalendar));
+          const reviewUntil = new Date(Math.max(+holdEnd, +proposedEnd));
+          await extendOrderStock(tx, order, reviewUntil);
+          return { manualReviewUntil: reviewUntil };
+        }
+      }
       return {};
     }
     if (input.action === "REQUEST_PAYMENT_DETAILS") {
@@ -201,38 +320,28 @@ export class OrderWorkflowService {
       await tx.inventoryReservation.update({ where: { id: reservation.id }, data: { status: "RELEASED" } });
     }
     await tx.supplierOrderItem.updateMany({ where: { supplierOrderId: order.id }, data: { status: "CANCELLED" } });
-    return { status: "CANCELLED" };
+    return { status: "CANCELLED", ...(newInvoice ? { manualReserveReleasedAt: order.manualReserveReleasedAt ?? now } : {}) };
   }
 
-  private async consume(tx: Prisma.TransactionClient, order: Order) {
-    for (const item of order.items.filter(({ acceptedQuantity }) => acceptedQuantity.gt(0))) {
-      const reservation = item.reservation;
-      if (!reservation || reservation.status !== "ACTIVE" || !reservation.quantity.eq(item.acceptedQuantity)) throw new ConflictException("Активный резерв заказа изменился");
-      if (reservation.externalReservation) throw new ConflictException("Внешние складские резервы не входят во внутреннюю схему оплаты");
-      const quantity = reservation.quantity;
-      const balance = await tx.inventoryBalance.updateMany({ where: { id: reservation.inventoryBalanceId, quantityReserved: { gte: quantity }, quantityOnHand: { gte: quantity } }, data: { quantityReserved: { decrement: quantity }, quantityOnHand: { decrement: quantity }, version: { increment: 1 } } });
-      if (balance.count !== 1) throw new ConflictException("Недостаточный резерв для подтверждения оплаты");
-      if (reservation.inventoryLotId) {
-        const lot = await tx.inventoryLot.updateMany({ where: { id: reservation.inventoryLotId, supplierOrganizationId: order.supplierOrganizationId,
-          inventoryBalanceId: reservation.inventoryBalanceId, warehouseId: item.warehouseId, ...usableLotWhere(),
-          quantityReserved: { gte: quantity }, quantityOnHand: { gte: quantity } }, data: { quantityReserved: { decrement: quantity }, quantityOnHand: { decrement: quantity }, version: { increment: 1 } } });
-        if (lot.count !== 1) throw new ConflictException("Партия отозвана, просрочена или резерв изменился. Подтверждение остановлено; обратитесь в поддержку.");
-        await tx.inventoryLot.updateMany({ where: { id: reservation.inventoryLotId, status: "ACTIVE", quantityOnHand: 0 }, data: { status: "DEPLETED", quantityAvailable: 0 } });
-      }
-      await tx.inventoryReservation.update({ where: { id: reservation.id }, data: { status: "CONSUMED" } });
-    }
+  private releaseInvoice(tx: Prisma.TransactionClient, order: Order, now: Date, requesterId?: string) {
+    return releaseManualInvoiceHold(tx, order, now, id => this.inventory.releaseReservationInTransaction(tx, id, { actorId: null, organizationId: order.supplierOrganizationId }), requesterId);
   }
 
-  private async receive(tx: Prisma.TransactionClient, order: Order, input: Extract<OrderWorkflowCommand, { action: "RECEIVE_SHIPMENT" }>): Promise<Prisma.SupplierOrderUpdateInput> {
-    if (order.paymentStatus !== "PAID" || ["CANCELLED", "REJECTED", "RETURN_DISPUTE"].includes(order.status)) throw new ConflictException("Получение сейчас недоступно");
+  private async receive(tx: Prisma.TransactionClient, order: Order, input: Extract<OrderWorkflowCommand, { action: "RECEIVE_SHIPMENT" }>, context: SupplierActorContext, receivedAt: Date) {
+    if ((order.paymentStatus !== "PAID" && order.paymentStatus !== "UNPAID") || ["CANCELLED", "REJECTED", "RETURN_DISPUTE"].includes(order.status)) throw new ConflictException("Получение сейчас недоступно");
     const shipment = await tx.shipment.findFirst({ where: { id: input.shipmentId, supplierOrderId: order.id }, include: { items: true, fulfillmentSteps: true } });
     if (!shipment || !["DISPATCHED", "IN_TRANSIT", "PARTIALLY_DELIVERED"].includes(shipment.status)) throw new ConflictException("Подтвердить можно только отправленную поставку");
+    await assertPlatformaHandover(tx, order, shipment);
+    if (!shipmentCovered(order, shipment))
+      throw new ConflictException("Получение доступно только для согласованной оплаченной части.");
     if (shipment.items.some(item => item.resupplyQuantity?.gt(0))) throw new ConflictException("Недостача передана в допоставку. Подтвердите получение в новой отгрузке; исходная приёмка сохранена.");
     if (new Set(input.items.map(item => item.shipmentItemId)).size !== input.items.length) throw new ConflictException("Позиции получения не должны повторяться");
+    const quantities: { orderItemId: string; quantity: string }[] = [];
     for (const received of input.items) {
       const item = shipment.items.find(item => item.id === received.shipmentItemId);
       const quantity = new Prisma.Decimal(received.deliveredQuantity);
       if (!item || quantity.lt(item.deliveredQuantity) || quantity.gt(item.quantity)) throw new ConflictException("Количество должно быть не меньше уже полученного и не больше отправленного");
+      if (quantity.gt(item.deliveredQuantity)) quantities.push({ orderItemId: item.supplierOrderItemId, quantity: quantity.minus(item.deliveredQuantity).toFixed() });
       await tx.shipmentItem.update({ where: { id: item.id }, data: { deliveredQuantity: quantity } });
     }
     const items = await tx.shipmentItem.findMany({ where: { shipmentId: shipment.id } });
@@ -241,6 +350,7 @@ export class OrderWorkflowService {
     if (full) await tx.fulfillmentStep.updateMany({ where: { shipmentId: shipment.id, type: { in: ["DELIVERY", "PICKUP"] }, status: { not: "COMPLETED" } }, data: { status: "COMPLETED", completedAt: new Date() } });
     const pendingSteps = await tx.fulfillmentStep.count({ where: { shipmentId: shipment.id, status: { notIn: ["COMPLETED", "CANCELLED"] } } });
     await tx.shipment.update({ where: { id: shipment.id }, data: { status: full && !pendingSteps ? "DELIVERED" : "PARTIALLY_DELIVERED", deliveredAt: full ? new Date() : undefined, version: { increment: 1 } } });
-    return { status: await refreshFulfillmentStatus(tx, order.id) };
+    if (quantities.length) await recordAgentFirstReceipt(tx, order.supplierOrganizationId, order.id, context, receivedAt);
+    return { changes: { status: await refreshFulfillmentStatus(tx, order.id) }, quantities };
   }
 }

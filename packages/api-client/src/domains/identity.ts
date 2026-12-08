@@ -13,6 +13,76 @@ export function verifyEmail(transport: ClientTransport, input: import("@marketpl
 
 export function personalProfile(transport: ClientTransport, signal?: AbortSignal) { return transport.request<import("@marketplace/schemas").PersonalProfile>("/auth/profile", { signal }); }
 
+export function agentAccountProgram(transport: ClientTransport, signal?: AbortSignal) {
+  return transport.request<import("@marketplace/schemas").AgentAccountProgram>("/auth/agent-program", { credentials: "include", cache: "no-store", signal });
+}
+
+const reconciliationPath = (month: string) => `/auth/agent-program/reconciliation/${encodeURIComponent(month)}`;
+
+export function agentReconciliation(transport: ClientTransport, month: string, expectedAccountId: string) {
+  return transport.request<import("@marketplace/schemas").AgentReconciliation>(`${reconciliationPath(month)}?${new URLSearchParams({ expectedAccountId })}`, {
+    credentials: "include", cache: "no-store",
+  });
+}
+
+export function agentReconciliationTestPdf(transport: ClientTransport, month: string, expectedAccountId: string) {
+  return transport.download(`${reconciliationPath(month)}/test-signing/pdf?${new URLSearchParams({ expectedAccountId })}`, {
+    credentials: "include",
+  });
+}
+
+export function prepareAgentReconciliationTestSignature(transport: ClientTransport, month: string, expectedAccountId: string, csrf: string) {
+  return transport.request<import("@marketplace/schemas").AgentReconciliationSigningPreparation>(`${reconciliationPath(month)}/test-signing/prepare`, {
+    method: "POST", credentials: "include", headers: { "x-csrf-token": csrf }, body: JSON.stringify({ expectedAccountId }),
+  });
+}
+
+export function verifyAgentReconciliationTestSignature(transport: ClientTransport, month: string, input: import("@marketplace/schemas").VerifyAgentReconciliationSignature, csrf: string) {
+  return transport.request<import("@marketplace/schemas").AgentReconciliationTestReceipt>(`${reconciliationPath(month)}/test-signing/verify`, {
+    method: "POST", credentials: "include", headers: { "x-csrf-token": csrf }, body: JSON.stringify(input),
+  });
+}
+
+export function saveAgentReconciliation(transport: ClientTransport, month: string, expectedAccountId: string, csrf: string) {
+  return transport.request<import("@marketplace/schemas").AgentReconciliation>(reconciliationPath(month), {
+    method: "POST", credentials: "include", headers: { "x-csrf-token": csrf }, body: JSON.stringify({ expectedAccountId }),
+  });
+}
+
+export function openAgentReconciliationDispute(transport: ClientTransport, month: string, rowId: string, expectedAccountId: string, reason: string, csrf: string) {
+  return transport.request<import("@marketplace/schemas").AgentReconciliation>(`${reconciliationPath(month)}/rows/${encodeURIComponent(rowId)}/disputes`, {
+    method: "POST", credentials: "include", headers: { "x-csrf-token": csrf }, body: JSON.stringify({ expectedAccountId, reason }),
+  });
+}
+
+const agentAgreementPath = "/auth/agent-program/agreement";
+
+export function agentAgreement(transport: ClientTransport, signal?: AbortSignal) {
+  return transport.request<import("@marketplace/schemas").AgentAgreementView>(agentAgreementPath, { credentials: "include", cache: "no-store", signal });
+}
+
+export function prepareAgentAgreement(transport: ClientTransport, input: import("@marketplace/schemas").PrepareAgentAgreement, csrf: string) {
+  return transport.request<import("@marketplace/schemas").AgentAgreementView>(`${agentAgreementPath}/prepare`, {
+    method: "POST", credentials: "include", headers: { "x-csrf-token": csrf }, body: JSON.stringify(input),
+  });
+}
+
+export function signAgentAgreement(transport: ClientTransport, input: import("@marketplace/schemas").SignAgentAgreement, csrf: string) {
+  return transport.request<import("@marketplace/schemas").AgentAgreementView>(`${agentAgreementPath}/sign`, {
+    method: "POST", credentials: "include", headers: { "x-csrf-token": csrf }, body: JSON.stringify(input),
+  }, 55_000);
+}
+
+export function agentAgreementOriginal(transport: ClientTransport, id: string) {
+  return transport.download(`${agentAgreementPath}/originals/${encodeURIComponent(id)}/pdf`, { credentials: "include" });
+}
+
+export function activateAgentProgram(transport: ClientTransport, expectedAccountId: string, csrfToken: string) {
+  return transport.request<import("@marketplace/schemas").AgentAccountProgram>("/auth/agent-program", {
+    method: "POST", credentials: "include", headers: { "x-csrf-token": csrfToken }, body: JSON.stringify({ expectedAccountId }),
+  });
+}
+
 export function savePersonalProfile(transport: ClientTransport, input: import("@marketplace/schemas").UpdatePersonalProfile) { return transport.request<import("@marketplace/schemas").PersonalProfile>("/auth/profile", { method: "POST", body: JSON.stringify(input) }); }
 
 export function requestProfileEmail(transport: ClientTransport, input: import("@marketplace/schemas").RequestProfileEmail) { return transport.request<import("@marketplace/schemas").ProfileEmailRequested>("/auth/profile/email", { method: "POST", body: JSON.stringify(input) }); }

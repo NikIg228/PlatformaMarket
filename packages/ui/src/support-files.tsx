@@ -23,6 +23,8 @@ const useStyles = makeStyles({
   root: { display: "grid", gap: "var(--dm-space-2)", minWidth: 0 },
   toolbar: { display: "flex", alignItems: "center", flexWrap: "wrap", gap: "var(--dm-space-2)" },
   line: { display: "flex", alignItems: "end", gap: "var(--dm-space-2)", minWidth: 0 },
+  composerLine: { display: "grid", gridTemplateColumns: "1fr auto", gap: "var(--dm-space-2)", minWidth: 0 },
+  composerField: { gridColumn: "1 / -1", minWidth: 0 },
   hint: { color: tokens.colorNeutralForeground3, fontSize: "var(--dm-font-size-caption)", lineHeight: "var(--dm-line-body)" },
   list: { display: "flex", flexWrap: "wrap", gap: "var(--dm-space-2)", padding: 0, margin: 0, listStyleType: "none", minWidth: 0 },
   compact: { flex: 1 },
@@ -45,10 +47,10 @@ export type SupportQueuedFile = { id: string; file: File; error?: string };
 type Queued = SupportQueuedFile;
 
 /** Uploads are private until an authorized message claims them. */
-export function SupportFilePicker({ api, value, onChange, disabled, onBusyChange, onErrorChange, compact = false, policy = "support", inlineContent, queue: savedQueue, onQueueChange, locale = "ru" }: {
+export function SupportFilePicker({ api, value, onChange, disabled, onBusyChange, onErrorChange, compact = false, policy = "support", inlineContent, composerField, queue: savedQueue, onQueueChange, locale = "ru" }: {
   api: FilesApi; value: UploadedSupportAttachment[]; onChange: (value: UploadedSupportAttachment[]) => void;
   compact?: boolean; disabled?: boolean; onBusyChange: (busy: boolean) => void; onErrorChange?: (invalid: boolean) => void;
-  policy?: "support" | "conversation"; inlineContent?: ReactNode;
+  policy?: "support" | "conversation"; inlineContent?: ReactNode; composerField?: ReactNode;
   locale?: "ru" | "kk";
   queue?: Queued[]; onQueueChange?: Dispatch<SetStateAction<Queued[]>>;
 }) {
@@ -98,7 +100,9 @@ export function SupportFilePicker({ api, value, onChange, disabled, onBusyChange
   return <div className={`${styles.root} ${compact ? styles.compact : ""}`}>
     <DmFileInput ref={input} multiple accept={policy === "conversation" ? CONVERSATION_FILE_ACCEPT : SUPPORT_FILE_ACCEPT} hidden aria-label={policy === "conversation" ? t("Файлы сообщения") : t("Файлы обращения")} disabled={disabled || uploading}
       onChange={event => { select(Array.from(event.currentTarget.files ?? [])); event.currentTarget.value = ""; }} />
-    <div className={inlineContent ? styles.line : undefined}><div className={styles.toolbar}><DmButton type="button" appearance="subtle" icon={<Attach20Regular />} aria-label={t("Прикрепить файл")} title={`${t("Прикрепить файл")} · ${formats} ${t("· до 10 МБ · до 10 файлов")}`} aria-describedby={hintId} disabled={disabled || uploading || value.length + queue.length >= SUPPORT_FILE_MAX_COUNT} onClick={() => input.current?.click()}>{compact ? null : t("Прикрепить файл")}</DmButton>
+    <div className={composerField ? styles.composerLine : inlineContent ? styles.line : undefined}>
+      {composerField ? <div className={styles.composerField}>{composerField}</div> : null}
+      <div className={styles.toolbar}><DmButton type="button" appearance="subtle" icon={<Attach20Regular />} aria-label={t("Прикрепить файл")} title={`${t("Прикрепить файл")} · ${formats} ${t("· до 10 МБ · до 10 файлов")}`} aria-describedby={hintId} disabled={disabled || uploading || value.length + queue.length >= SUPPORT_FILE_MAX_COUNT} onClick={() => input.current?.click()}>{compact ? null : t("Прикрепить файл")}</DmButton>
       <span id={hintId} className={compact ? styles.hiddenHint : styles.hint}>{formats} {t("· до 10 МБ · до 10 файлов")}</span></div>{inlineContent}</div>
     {value.length || queue.length ? <ul className={`${styles.list} ${styles.queue}`} aria-label={t("Прикреплённые файлы")}>
       {value.map(file => <li className={styles.card} key={file.assetId}><Document20Regular aria-hidden="true" /><div className={styles.identity}><span className={styles.name}>{file.name}</span><span className={styles.hint}>{size(file.sizeBytes)}</span></div><DmButton type="button" appearance="subtle" size="small" icon={<Dismiss16Regular />} aria-label={`${t("Убрать")} ${file.name}`} disabled={disabled || uploading} onClick={() => onChange(value.filter(item => item.assetId !== file.assetId))} /></li>)}

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ORDER_QUANTITY_STEP } from "../order-quantity.js";
 
 export const createPaymentIntentSchema = z.object({
   providerCode: z.string().trim().regex(/^[A-Z][A-Z0-9_]{1,31}$/).default("MOCK"),
@@ -47,7 +48,7 @@ export const reviewPaymentMerchantChangeSchema = z.object({
 export const createRefundSchema = z.object({
   amountMinor: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
   supplierOrderItemId: z.uuid().nullable().optional(),
-  quantity: z.number().positive().nullable().optional(),
+  quantity: z.number().positive().multipleOf(ORDER_QUANTITY_STEP).nullable().optional(),
   reason: z.string().trim().min(3).max(1_000),
   idempotencyKey: z.string().trim().min(8).max(160),
 });

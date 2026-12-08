@@ -36,8 +36,6 @@ import styles from "./workspace.module.css";
 import { WorkspacePermissions } from "./workspace-permissions";
 import { MessageHeader } from "./message-header";
 import { WorkspaceFooter } from "./workspace-footer";
-import { useBuyerMode, personalPurchaseMessage } from "../../../buyer-web/app/buyer-context";
-import { BuyerContextBar } from "../../../buyer-web/app/features/marketplace-header/buyer-context-bar";
 import { workspaceLocale, workspaceText, withWorkspaceLocale, type WorkspaceLocale } from "./workspace-locale";
 
 export type WorkspaceRole = "clinic" | "supplier";
@@ -115,10 +113,8 @@ export function Workspace({
   }, []);
   const adapter = role === "clinic" ? clinic : supplier;
   const { session: rawSession, ready: sessionReady, error, termination } = useWorkspaceSession(adapter.sessionStore);
-  const buyerMode = useBuyerMode();
-  const ready = !preparing && sessionReady && (role !== "clinic" || (buyerMode !== "loading" && buyerMode !== "switching"));
-  const personal = role === "clinic" && buyerMode === "personal";
-  const session = personal ? null : rawSession;
+  const ready = !preparing && sessionReady;
+  const session = rawSession;
   const pathname = usePathname();
   const query = useSearchParams().toString();
   const locale = workspaceLocale(new URLSearchParams(query).get("lang"));
@@ -216,12 +212,11 @@ export function Workspace({
       ) : null}
       <main id="workspace-content" className={styles.main}>
         {ready && session?.organizationId && !(role === "supplier" && pathname.startsWith("/supplier/legal/")) ? <MessageHeader /> : null}
-        {role === "clinic" ? <BuyerContextBar locale={locale} /> : null}
         {role === "supplier" && pathname.startsWith("/supplier/legal/") ? (
           children
         ) : !ready ? (
           <LoadingState label={t("Загружаем кабинет…")} />
-        ) : personal ? <ActionFeedback tone="info" description={personalPurchaseMessage} /> : !session?.organizationId ? (
+        ) : !session?.organizationId ? (
           <SessionRequired error={error} termination={termination} locale={locale} loginUrl={hrefFor("/login")} retry={() => void adapter.sessionStore.retry()} />
         ) : (
           <>{logout.logoutError ? <ActionFeedback tone="error" description={logout.logoutError} /> : null}{pageContent}</>

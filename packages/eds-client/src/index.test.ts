@@ -20,10 +20,12 @@ class FakeSocket implements NcalayerWebSocket {
 }
 
 describe("NcalayerClient", () => {
-  function withResponse(response: unknown) {
+  function withResponse(...responses: unknown[]) {
     return new NcalayerClient({ webSocketFactory: () => {
       const socket = new FakeSocket();
-      socket.send = () => queueMicrotask(() => socket.onmessage?.({ data: JSON.stringify(response) }));
+      socket.send = () => queueMicrotask(() => {
+        for (const response of responses) socket.onmessage?.({ data: JSON.stringify(response) });
+      });
       queueMicrotask(() => socket.onopen?.());
       return socket;
     } });
@@ -32,6 +34,17 @@ describe("NcalayerClient", () => {
   it("decodes the body.result PEM array observed from installed NCALayer", async () => {
     const client = withResponse({ status: true, body: { result: ["-----BEGIN CMS-----\r\nY21zLXNpZ25hdHVyZQ==\r\n-----END CMS-----\r\n"] } });
     await expect(client.signCmsDetached(new Uint8Array([1]))).resolves.toMatchObject({ signedContainerBase64: "Y21zLXNpZ25hdHVyZQ==" });
+  });
+
+  it("waits for the signature after the version greeting from installed NCALayer", async () => {
+    const client = withResponse({ result: { version: "1.4" } },
+      { status: true, body: { result: ["Y21zLXNpZ25hdHVyZQ=="] } });
+    await expect(client.signCmsDetached(new Uint8Array([1]))).resolves.toMatchObject({ signedContainerBase64: "Y21zLXNpZ25hdHVyZQ==" });
+  });
+
+  it("preserves signing rejection after the version greeting", async () => {
+    const client = withResponse({ result: { version: "1.4" } }, { status: false, code: "USER_CANCELLED" });
+    await expect(client.signCmsDetached(new Uint8Array([1]))).rejects.toMatchObject({ code: "USER_CANCELLED" });
   });
 
   it.each([[], ["YQ==", "Yg=="], [null], "YQ=="].map(result => ({ result })))("rejects ambiguous or malformed body result $result", async ({ result }) => {

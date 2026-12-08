@@ -271,6 +271,7 @@ enum LotRecallStatus {
 }
 
 enum CartStatus {
+  DRAFT
   ACTIVE
   CHECKED_OUT
   ABANDONED
@@ -987,6 +988,7 @@ enum BuyerSupplierAgreementStatus {
 }
 
 model User {
+  agentProfile SupplierAgentProfile?
   personalCart PersonalCart?
   signingAdmissions SigningPrincipalAdmission[]
   signingReviews SigningPrincipalReview[]
@@ -1055,6 +1057,11 @@ model UserMfaFactor {
 }
 
 model Organization {
+  supplierAgentAttribution SupplierAgentAttribution?
+  supplierCommissionPeriods CommissionPeriod[] @relation("CommissionPeriodSupplier")
+  operatorCommissionPeriods CommissionPeriod[] @relation("CommissionPeriodOperator")
+  shippingPackages SupplierShippingPackage[]
+  cartDeliveryQuotes CartDeliveryQuote[]
   signingAdmissions SigningPrincipalAdmission[]
   signingReviews SigningPrincipalReview[]
   signingPrincipalAuthorities SigningPrincipalAuthority[]
@@ -1109,6 +1116,9 @@ model Organization {
 }
 
 model RegistrationIntent {
+  agentCode                String?                    @db.VarChar(16)
+  agentCodeSource          AgentInvitationSource?
+  supplierAgentAttribution SupplierAgentAttribution?
   id                      String                     @id @default(uuid()) @db.Uuid
   email                   String
   ownerDisplayName        String
@@ -1142,6 +1152,118 @@ model RegistrationIntent {
   @@index([email, status, expiresAt])
   @@index([bin, status])
   @@index([capability, status, createdAt])
+}
+
+enum AgentInvitationSource {
+  MANUAL
+  LINK
+}
+
+model SupplierAgentProfile {
+  userId       String                     @id @db.Uuid
+  code         String                     @unique @db.VarChar(16)
+  status       RecordStatus               @default(ACTIVE)
+  activatedAt  DateTime                   @default(now())
+  user         User                       @relation(fields: [userId], references: [id], onDelete: Restrict)
+  suppliers    SupplierAgentAttribution[]
+  agreements   AgentAgreementAcceptance[]
+  reconciliations AgentReconciliationDraft[]
+  agreementSignerFingerprint String? @unique @db.VarChar(64)
+}
+
+model AgentReconciliationDraft {
+  agentUserId String   @db.Uuid
+  month       String   @db.Char(7)
+  savedAt     DateTime @default(now())
+  rows        Json
+  agent       SupplierAgentProfile @relation(fields: [agentUserId], references: [userId], onDelete: Restrict)
+  disputes    AgentReconciliationDispute[]
+  testSignature AgentReconciliationTestSignature?
+
+  @@id([agentUserId, month])
+}
+
+model AgentReconciliationTestSignature {
+  agentUserId    String @db.Uuid
+  month          String @db.Char(7)
+  verifiedAt     DateTime
+  original       Bytes
+  originalSha256 String @db.VarChar(64)
+  cmsSha256      String @db.VarChar(64)
+  cmsEncrypted   String
+  policySha256   String @db.VarChar(64)
+  draft          AgentReconciliationDraft @relation(fields: [agentUserId, month], references: [agentUserId, month], onDelete: Restrict, map: "AgentReconciliationTestSignature_draft_fkey")
+
+  @@id([agentUserId, month], map: "AgentReconciliationTestSignature_pkey")
+}
+
+model AgentReconciliationDispute {
+  agentUserId String @db.Uuid
+  month       String @db.Char(7)
+  rowId       String @db.Uuid
+  reason      String @db.VarChar(1000)
+  openedAt    DateTime @default(now())
+  draft       AgentReconciliationDraft @relation(fields: [agentUserId, month], references: [agentUserId, month], onDelete: Restrict, map: "AgentReconciliationDispute_draft_fkey")
+
+  @@id([agentUserId, month, rowId])
+}
+
+model AgentReceiptCorrection {
+  id                       String @id @default(uuid()) @db.Uuid
+  receiptEventId           String @unique @db.Uuid
+  discrepancyId            String @unique @db.Uuid
+  confirmedAt              DateTime @default(now())
+  originalReceiptAt        DateTime
+  quantity                 Decimal? @db.Decimal(18, 6)
+  goodsAmountMinor         Decimal @db.Decimal(20, 0)
+  includedInReconciliation Boolean
+  receiptEvent             OrderWorkflowEvent @relation(fields: [receiptEventId], references: [id], onDelete: Restrict, map: "AgentReceiptCorrection_receipt_fkey")
+  discrepancy              OrderDiscrepancy @relation(fields: [discrepancyId], references: [id], onDelete: Restrict, map: "AgentReceiptCorrection_discrepancy_fkey")
+
+  @@index([confirmedAt])
+}
+
+model AgentAgreementVersion {
+  version       Int      @id
+  title         String
+  effectiveFrom DateTime
+  pdf           Bytes
+  pdfSha256     String   @db.VarChar(64)
+  acceptances   AgentAgreementAcceptance[]
+  @@index([effectiveFrom, version])
+}
+
+model AgentAgreementAcceptance {
+  id                    String @id @default(uuid()) @db.Uuid
+  agentUserId           String @db.Uuid
+  version               Int
+  authSessionId         String @db.Uuid
+  original              Bytes
+  originalSha256        String @db.VarChar(64)
+  createdAt             DateTime
+  expiresAt             DateTime
+  signedAt              DateTime?
+  cmsSha256             String? @db.VarChar(64)
+  cmsEncrypted          String?
+  verificationEncrypted String?
+  agent                 SupplierAgentProfile @relation(fields: [agentUserId], references: [userId], onDelete: Restrict)
+  agreement             AgentAgreementVersion @relation(fields: [version], references: [version], onDelete: Restrict)
+  @@unique([agentUserId, version])
+  @@index([version])
+}
+
+model SupplierAgentAttribution {
+  supplierOrganizationId String                @id @db.Uuid
+  agentUserId            String                @db.Uuid
+  registrationId         String                @unique @db.Uuid
+  source                 AgentInvitationSource
+  attributedAt           DateTime              @default(now())
+  firstReceivedAt        DateTime?
+  supplier               Organization          @relation(fields: [supplierOrganizationId], references: [id], onDelete: Restrict)
+  agent                  SupplierAgentProfile  @relation(fields: [agentUserId], references: [userId], onDelete: Restrict)
+  registration           RegistrationIntent    @relation(fields: [registrationId], references: [id], onDelete: Restrict)
+
+  @@index([agentUserId, attributedAt])
 }
 
 model PlatformOfferAcceptance {
@@ -1361,6 +1483,7 @@ model Address {
   cityId          String                @db.Uuid
   line1           String
   line2           String?
+  deliveryDetails Json?
   district        String?
   postalCode      String?
   latitude        Decimal?              @db.Decimal(10, 7)
@@ -1795,6 +1918,7 @@ model ProductSearchDocument {
 }
 
 model SupplierProfile {
+  deliverySettings       SupplierDeliverySettings?
   organizationId         String                  @id @db.Uuid
   storefrontContent      Json?
   storefrontVersion      Int                     @default(0)
@@ -1830,6 +1954,14 @@ model SupplierProfile {
   updatedAt              DateTime                @updatedAt
 }
 
+model SupplierDeliverySettings {
+  supplierOrganizationId String @id @db.Uuid
+  version Int @default(1)
+  policy Json
+  updatedAt DateTime @default(now()) @db.Timestamptz(6)
+  supplier SupplierProfile @relation(fields: [supplierOrganizationId], references: [organizationId], onDelete: Cascade, onUpdate: NoAction)
+}
+
 model SupplierVatSettings {
   supplierOrganizationId String          @id @db.Uuid
   version                Int             @default(1)
@@ -1846,6 +1978,7 @@ model Warehouse {
   name                   String
   cityId                 String?                  @db.Uuid
   addressLine            String?
+  deliveryDetails        Json?
   latitude               Decimal?                 @db.Decimal(10, 7)
   longitude              Decimal?                 @db.Decimal(10, 7)
   geoStatus              GeoVerificationStatus    @default(UNVERIFIED)
@@ -2015,6 +2148,7 @@ model SupplierItemMatchCandidate {
 }
 
 model SupplierOffer {
+  shippingPackage SupplierShippingPackage?
   conversations BusinessConversation[]
   id                     String                   @id @default(uuid()) @db.Uuid
   supplierOrganizationId String                   @db.Uuid
@@ -2380,6 +2514,8 @@ model PersonalCartItem {
 }
 
 model Cart {
+  deliveryQuotes CartDeliveryQuote[]
+  purchaseDraftRequest Json?
   id                  String       @id @default(uuid()) @db.Uuid
   buyerOrganizationId String       @db.Uuid
   currency            String       @default("KZT") @db.Char(3)
@@ -2393,6 +2529,30 @@ model Cart {
   updatedAt           DateTime     @updatedAt
 
   @@index([buyerOrganizationId, status])
+}
+
+model SupplierShippingPackage {
+  offerId String @id @db.Uuid
+  organizationId String @db.Uuid
+  version Int @default(1)
+  package Json
+  updatedAt DateTime @default(now()) @db.Timestamptz(6)
+  offer SupplierOffer @relation(fields: [offerId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+}
+
+model CartDeliveryQuote {
+  id String @id @db.Uuid
+  cartId String @db.Uuid
+  organizationId String @db.Uuid
+  fingerprint String
+  input Json
+  quote Json
+  expiresAt DateTime @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  cart Cart @relation(fields: [cartId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  @@index([cartId])
 }
 
 model CartItem {
@@ -2439,6 +2599,19 @@ model Checkout {
 }
 
 model SupplierOrder {
+  platformaDeliveryQuotes PlatformaTestDeliveryQuote[]
+  platformaDeliveryTrips  PlatformaDeliveryTrip[]
+  deliveryRequest Json?
+  cdekSandboxShipment     CdekSandboxShipment?
+  yandexDeliveryAttempts  YandexDeliveryAttempt[]
+  buyerBranchId           String?                 @db.Uuid
+  proposalState           String                  @default("NONE")
+  agreedProposalSnapshot  Json?
+  deliveryAmountMinor     Decimal                 @default(0) @db.Decimal(20, 0)
+  deliveryRecipient       String                  @default("NONE")
+  deliveryValidUntil      DateTime?
+  proposals               OrderProposal[]
+  changeRequests          OrderChangeRequest[]
   responseCalendar         Json?
   responseStartedAt        DateTime?
   responseDeadlineAt       DateTime?
@@ -2464,8 +2637,13 @@ model SupplierOrder {
   transactionMode          String                  @default("ONE_TIME")
   version                  Int                     @default(1)
   manualInvoiceDocumentId  String?                 @db.Uuid
+  manualInvoiceDueAt       DateTime?
+  manualReviewUntil        DateTime?
+  manualReserveReleasedAt  DateTime?
+  manualInvoiceCalendar    Json?
   transferClaims           OrderTransferClaim[]
   paymentReductions        OrderPaymentReduction[]
+  paidParts                OrderPaidPart[]
   manualReturns            OrderManualReturn[]
   discrepancies            OrderDiscrepancy[]
   workflowEvents           OrderWorkflowEvent[]
@@ -2487,13 +2665,91 @@ model SupplierOrder {
   @@index([supplierOrganizationId, status, createdAt])
   @@index([buyerOrganizationId, createdAt])
   @@index([buyerSupplierAgreementId, transactionMode])
+  @@index([manualInvoiceDueAt, manualReserveReleasedAt])
+}
+
+model YandexDeliveryAttempt {
+  id             String @id @db.Uuid
+  orderId        String @db.Uuid
+  warehouseId    String @db.Uuid
+  organizationId String @db.Uuid
+  requestId      String @unique @db.Uuid
+  requestHash    String
+  conditionsHash String
+  request        Json
+  state          String @default("PREPARED")
+  operation      String?
+  observation    Json?
+  version        Int @default(0)
+  leaseUntil     DateTime?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @default(now())
+  order          SupplierOrder @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  @@unique([orderId, warehouseId])
+  @@index([organizationId, state, leaseUntil])
+}
+
+model CdekSandboxShipment {
+  id             String @id @db.Uuid
+  orderId        String @unique @db.Uuid
+  organizationId String @db.Uuid
+  actorId        String @db.Uuid
+  number         String @unique
+  requestHash    String
+  selection      Json
+  state          String
+  providerId     String? @db.Uuid
+  trackingNumber String?
+  providerStatus String?
+  version        Int @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @default(now())
+  order          SupplierOrder @relation(fields: [orderId], references: [id], onDelete: Restrict)
+}
+
+model OrderProposal {
+  addedItems              SupplierOrderItem[]
+  id                      String @id @default(uuid()) @db.Uuid
+  supplierOrderId         String @db.Uuid
+  sequence                Int
+  baseVersion             Int
+  publishedVersion        Int
+  status                  String @default("PENDING")
+  reason                  String
+  proposedById            String @db.Uuid
+  previousSnapshot        Json?
+  snapshot                Json
+  issuedAt                DateTime @default(now())
+  expiresAt               DateTime
+  remindedAt              DateTime?
+  decidedAt               DateTime?
+  decidedById             String? @db.Uuid
+  supplierOrder           SupplierOrder @relation(fields: [supplierOrderId], references: [id], onDelete: Restrict)
+
+  @@unique([supplierOrderId, sequence])
+  @@index([status, expiresAt])
+}
+
+model OrderChangeRequest {
+  id                      String @id @default(uuid()) @db.Uuid
+  supplierOrderId         String @db.Uuid
+  requestedById           String @db.Uuid
+  comment                 String
+  status                  String @default("OPEN")
+  createdAt               DateTime @default(now())
+  closedAt                DateTime?
+  supplierOrder           SupplierOrder @relation(fields: [supplierOrderId], references: [id], onDelete: Restrict)
+
+  @@index([supplierOrderId, createdAt])
 }
 
 model OrderTransferClaim {
   id                String @id @default(uuid()) @db.Uuid
   supplierOrderId   String @db.Uuid
   invoiceDocumentId String @db.Uuid
-  documentId        String @db.Uuid
+  documentId        String? @db.Uuid
+  bankReference     String?
   amountMinor       Decimal @db.Decimal(20, 0)
   currency          String @db.Char(3)
   paidAt            DateTime
@@ -2514,6 +2770,80 @@ model OrderTransferClaim {
   supplierOrder     SupplierOrder @relation(fields: [supplierOrderId], references: [id], onDelete: Restrict)
   @@index([supplierOrderId, createdAt])
   @@index([status, reviewStartedAt])
+  @@unique([supplierOrderId, bankReference])
+}
+
+model PlatformaTestDeliveryQuote {
+  id                 String       @id @default(uuid()) @db.Uuid
+  supplierOrderId    String       @db.Uuid
+  recipientOrgId     String       @db.Uuid
+  fingerprint        String
+  totalAmountMinor   Decimal      @db.Decimal(20, 0)
+  tariff             Json
+  bookingFaults      Json?
+  guaranteedUntil    DateTime
+  supplierOrder      SupplierOrder @relation(fields: [supplierOrderId], references: [id], onDelete: Cascade)
+  trips              PlatformaDeliveryTrip[]
+  @@index([supplierOrderId])
+}
+
+model PlatformaDeliveryTrip {
+  id                  String        @id @default(uuid()) @db.Uuid
+  supplierOrderId     String        @db.Uuid
+  quoteId             String        @db.Uuid
+  number              Int
+  amountMinor         Decimal       @db.Decimal(20, 0)
+  paymentReference    String?       @unique
+  paidAt              DateTime?
+  readyAt             DateTime?
+  bookingIssue        PlatformaTestBookingIssue?
+  refundReference     String?       @unique
+  refundedAt          DateTime?
+  supplierOrder       SupplierOrder @relation(fields: [supplierOrderId], references: [id], onDelete: Cascade)
+  quote               PlatformaTestDeliveryQuote @relation(fields: [quoteId], references: [id], onDelete: Restrict)
+  carrierRequest      PlatformaTestCarrierRequest?
+  @@unique([supplierOrderId, number])
+}
+
+enum PlatformaTestBookingIssue {
+  RESPONSE_UNKNOWN
+  REJECTED
+  NOT_BOOKED
+}
+
+enum PlatformaTestCarrierStatus {
+  BOOKED
+  IN_TRANSIT
+  HANDED_OVER
+  CANCELLED
+}
+
+model PlatformaTestCarrierRequest {
+  tripId              String               @id @db.Uuid
+  externalId          String               @unique
+  provider            String
+  status              PlatformaTestCarrierStatus @default(BOOKED)
+  request             Json
+  createdAt           DateTime             @default(now())
+  trip                PlatformaDeliveryTrip @relation(fields: [tripId], references: [id], onDelete: Cascade)
+}
+
+model OrderPaidPart {
+  id                String        @id @default(uuid()) @db.Uuid
+  supplierOrderId   String        @db.Uuid
+  invoiceDocumentId String        @db.Uuid
+  orderVersion      Int
+  status            String        @default("PENDING")
+  amountMinor       Decimal       @db.Decimal(20, 0)
+  deliveryAmountMinor Decimal    @db.Decimal(20, 0)
+  itemsSnapshot     Json
+  allocations       Json?
+  proposedById      String        @db.Uuid
+  decidedById       String?       @db.Uuid
+  decidedAt         DateTime?
+  createdAt         DateTime      @default(now())
+  supplierOrder     SupplierOrder @relation(fields: [supplierOrderId], references: [id], onDelete: Cascade)
+  @@index([supplierOrderId, createdAt])
 }
 
 model OrderPaymentReduction {
@@ -2575,6 +2905,7 @@ model OrderDiscrepancy {
   revisions             OrderDiscrepancy[] @relation("DiscrepancyRevision")
   events                OrderDiscrepancyEvent[]
   resupplyShipment      Shipment? @relation("DiscrepancyResupply")
+  agentReceiptCorrection AgentReceiptCorrection?
   @@index([supplierOrderId, createdAt])
   @@index([shipmentId, status])
 }
@@ -2609,11 +2940,14 @@ model OrderWorkflowEvent {
   result          Json
   createdAt       DateTime @default(now())
   supplierOrder   SupplierOrder @relation(fields: [supplierOrderId], references: [id], onDelete: Restrict)
+  agentReceiptCorrection AgentReceiptCorrection?
   @@unique([supplierOrderId, organizationId, idempotencyKey])
   @@index([supplierOrderId, createdAt])
 }
 
 model SupplierOrderItem {
+  sourceProposalId  String?                 @db.Uuid
+  sourceProposal    OrderProposal?          @relation(fields: [sourceProposalId], references: [id], onDelete: Restrict)
   decisionReasonCode String?
   id                String                  @id @default(uuid()) @db.Uuid
   supplierOrderId   String                  @db.Uuid
@@ -2625,6 +2959,7 @@ model SupplierOrderItem {
   inventoryLotId    String?                 @db.Uuid
   quantity          Decimal                 @db.Decimal(18, 6)
   acceptedQuantity  Decimal                 @default(0) @db.Decimal(18, 6)
+  paidPartQuantity  Decimal                 @default(0) @db.Decimal(18, 6)
   decisionReason    String?
   unitPriceMinor    Decimal                 @db.Decimal(20, 0)
   totalPriceMinor   Decimal                 @db.Decimal(20, 0)
@@ -2663,6 +2998,85 @@ model CommerceMetricEvent {
   @@index([kind, occurredAt])
 }
 
+model CommissionPeriod {
+  id                     String                       @id @default(uuid()) @db.Uuid
+  supplierOrganizationId String                      @db.Uuid
+  operatorOrganizationId String                       @db.Uuid
+  month                  String                       @db.Char(7)
+  supplier               Organization                 @relation("CommissionPeriodSupplier", fields: [supplierOrganizationId], references: [id], onDelete: Restrict)
+  operator               Organization                 @relation("CommissionPeriodOperator", fields: [operatorOrganizationId], references: [id], onDelete: Restrict)
+  revisions              CommissionPackageRevision[]
+  bankReceipts           CommissionBankReceipt[]
+
+  @@unique([supplierOrganizationId, month])
+  @@index([operatorOrganizationId, supplierOrganizationId, month])
+}
+
+model CommissionPackageRevision {
+  id              String                    @id @default(uuid()) @db.Uuid
+  periodId        String                    @db.Uuid
+  revision        Int
+  reason          String?
+  invoiceNumber   String                    @unique
+  commissionMinor Decimal                   @db.Decimal(20, 0)
+  facts           Json
+  calendar        Json
+  availableAt     DateTime
+  notificationId  String                    @unique @db.Uuid
+  period          CommissionPeriod          @relation(fields: [periodId], references: [id], onDelete: Restrict)
+  notification    Notification              @relation(fields: [notificationId], references: [id], onDelete: Restrict)
+  documents       CommissionPackageFile[]
+  declarations    CommissionPaymentProof[]
+  bankReceipts    CommissionBankReceipt[]
+
+  @@unique([periodId, revision])
+}
+
+enum CommissionFileKind {
+  INVOICE
+  CALCULATION
+  ACT
+}
+
+model CommissionPackageFile {
+  revisionId String                    @db.Uuid
+  kind       CommissionFileKind
+  fileName   String
+  sha256     String                    @db.Char(64)
+  content    Bytes
+  revision   CommissionPackageRevision @relation(fields: [revisionId], references: [id], onDelete: Restrict)
+
+  @@id([revisionId, kind])
+}
+
+model CommissionPaymentProof {
+  id           String                    @id @default(uuid()) @db.Uuid
+  revisionId   String                    @db.Uuid
+  assetId      String                    @unique @db.Uuid
+  sha256       String                    @db.Char(64)
+  submittedAt  DateTime                  @default(now())
+  revision     CommissionPackageRevision @relation(fields: [revisionId], references: [id], onDelete: Restrict)
+  asset        UploadAsset               @relation(fields: [assetId], references: [id], onDelete: Restrict)
+
+  @@unique([revisionId, sha256])
+}
+
+model CommissionBankReceipt {
+  id                     String                    @id @default(uuid()) @db.Uuid
+  operatorOrganizationId String                    @db.Uuid
+  periodId               String                    @db.Uuid
+  revisionId             String                    @db.Uuid
+  bankReference          String
+  amountMinor            Decimal                   @db.Decimal(20, 0)
+  receivedAt             DateTime
+  confirmedAt            DateTime                  @default(now())
+  period                 CommissionPeriod          @relation(fields: [periodId], references: [id], onDelete: Restrict)
+  revision               CommissionPackageRevision @relation(fields: [revisionId], references: [id], onDelete: Restrict)
+
+  @@unique([operatorOrganizationId, bankReference])
+  @@index([periodId])
+}
+
 model PaymentProvider {
   id                    String                       @id @default(uuid()) @db.Uuid
   code                  String                       @unique
@@ -2681,7 +3095,8 @@ model PaymentProvider {
 
 model PaymentIntent {
   id                    String                       @id @default(uuid()) @db.Uuid
-  checkoutId            String                       @unique @db.Uuid
+  checkoutId            String?                      @unique @db.Uuid
+  cardPayerType         String                       @default("ORGANIZATION") @db.VarChar(24)
   buyerOrganizationId   String                       @db.Uuid
   providerId            String                       @db.Uuid
   totalAmountMinor      Decimal                      @db.Decimal(20, 0)
@@ -2689,7 +3104,7 @@ model PaymentIntent {
   status                PaymentIntentStatus          @default(PENDING)
   idempotencyKey        String
   expiresAt             DateTime?
-  checkout              Checkout                     @relation(fields: [checkoutId], references: [id], onDelete: Restrict)
+  checkout              Checkout?                    @relation(fields: [checkoutId], references: [id], onDelete: Restrict)
   buyer                 Organization                 @relation("PaymentIntentBuyer", fields: [buyerOrganizationId], references: [id], onDelete: Restrict)
   provider              PaymentProvider              @relation(fields: [providerId], references: [id], onDelete: Restrict)
   allocations           PaymentAllocation[]
@@ -3097,6 +3512,7 @@ model DeliveryRule {
 
 model Shipment {
   id                  String            @id @default(uuid()) @db.Uuid
+  deliveryTripNumber  Int?
   supplierOrderId     String            @db.Uuid
   warehouseId         String            @db.Uuid
   shipmentNumber      String            @unique
@@ -3469,6 +3885,7 @@ model NotificationPreference {
 }
 
 model Notification {
+  commissionPackage       CommissionPackageRevision?
   requestHash String?
   id                      String                        @id @default(uuid()) @db.Uuid
   recipientOrganizationId String                        @db.Uuid
@@ -3807,6 +4224,7 @@ model SecurityEvent {
 }
 
 model UploadAsset {
+  commissionPaymentProof CommissionPaymentProof?
   id              String            @id @default(uuid()) @db.Uuid
   organizationId  String            @db.Uuid
   uploadedById    String?           @db.Uuid

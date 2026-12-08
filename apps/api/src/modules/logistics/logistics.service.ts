@@ -1,11 +1,17 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import type { CreateDeliveryRuleInput, CreateDeliveryZoneInput, CreateOfferDeliveryOptionInput, CreateShipmentInput, DeliveryQuoteInput, TransitionFulfillmentStepInput, TransitionShipmentInput, UpdateDeliveryRuleInput } from "@marketplace/schemas";
+import { agreedPickupAddress } from "@marketplace/schemas";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../../platform/prisma/prisma.service";
 import { SupplierAccessService, type SupplierActorContext } from "../suppliers/supplier-access.service";
 import { canTransitionFulfillment, canTransitionShipment } from "./shipment-state";
 import { refreshFulfillmentStatus } from "./order-fulfillment-state";
 import { assertShipmentLotsUsable } from "../inventory/lot-eligibility";
+import { orderConfirmationConflict } from "../commerce/order-confirmation-conflict";
+import { shipmentCovered } from "./shipment-payment-coverage";
+import { randomUUID } from "node:crypto";
+import { agreedSupplierTrips } from "../commerce/supplier-delivery-trips";
+import { agreedPlatformaPlan, isPlatformaTestShipment } from "../commerce/platforma-delivery-trips";
 
 @Injectable()
 export class LogisticsService {
@@ -190,48 +196,64 @@ export class LogisticsService {
   async createShipment(orderId: string, input: CreateShipmentInput, context: SupplierActorContext) {
     const order = await this.requireOrder(orderId, context);
     if (order.supplierOrganizationId !== context.organizationId && !(await this.isOperator(context.organizationId))) throw new ForbiddenException("Only the supplier or operator can create a shipment");
-    if (order.paymentStatus !== "PAID") throw new ConflictException("The supplier order must be paid before shipment planning");
     if (["CANCELLED", "REJECTED", "DELIVERED", "RETURN_DISPUTE"].includes(order.status)) throw new ConflictException("The supplier order cannot be shipped in its current state");
     const warehouse = await this.prisma.warehouse.findFirst({ where: { id: input.warehouseId, supplierOrganizationId: order.supplierOrganizationId, status: "ACTIVE" } });
     if (!warehouse) throw new BadRequestException("Active warehouse does not belong to the supplier");
-    const orderItems = new Map(order.items.map((item) => [item.id, item]));
     const requested = new Map<string, Prisma.Decimal>();
     for (const line of input.items) requested.set(line.supplierOrderItemId, (requested.get(line.supplierOrderItemId) ?? new Prisma.Decimal(0)).plus(line.quantity));
-    for (const [itemId, quantity] of requested) {
-      const item = orderItems.get(itemId);
-      if (!item || item.warehouseId !== input.warehouseId) throw new BadRequestException("Shipment item does not belong to this order and warehouse");
-      const alreadyPlanned = order.shipments
-        .filter(({ status, resupplyDiscrepancyId }) => !resupplyDiscrepancyId && !["CANCELLED", "RETURNED"].includes(status))
-        .flatMap(({ items }) => items)
-        .filter(({ supplierOrderItemId }) => supplierOrderItemId === itemId)
-        .reduce((sum, line) => sum.plus(line.quantity), new Prisma.Decimal(0));
-      if (alreadyPlanned.plus(quantity).gt(item.acceptedQuantity)) throw new ConflictException("Shipment quantity exceeds the accepted order quantity");
-    }
-    const number = `SHP-${order.orderNumber}-${Date.now().toString(36).toUpperCase()}`;
+    const number = `SHP-${order.orderNumber}-${randomUUID().slice(0, 12).toUpperCase()}`;
     const defaultStep = { type: input.method === "PICKUP" ? "PICKUP" as const : "DELIVERY" as const };
     const steps = input.fulfillmentSteps.length > 0 ? input.fulfillmentSteps : [defaultStep];
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "SupplierOrder" WHERE id = ${order.id}::uuid FOR UPDATE`;
       const current = await tx.supplierOrder.findUniqueOrThrow({ where: { id: order.id }, include: { items: true, shipments: { include: { items: true } } } });
-      if (current.paymentStatus !== "PAID" || ["CANCELLED", "REJECTED", "DELIVERED", "RETURN_DISPUTE"].includes(current.status)) throw new ConflictException("Order can no longer be shipped");
-      await assertShipmentLotsUsable(tx, current.supplierOrganizationId, current.items.filter(item => requested.has(item.id)));
+      if (!["PAID", "UNPAID"].includes(current.paymentStatus) || ["CANCELLED", "REJECTED", "DELIVERED", "RETURN_DISPUTE"].includes(current.status)) throw new ConflictException("Order can no longer be shipped");
+      if (input.method !== "PICKUP" && agreedPickupAddress(current.agreedProposalSnapshot)) {
+        throw new ConflictException("По заказу согласован самовывоз. Создайте отгрузку для самовывоза.");
+      }
+      if (agreedPlatformaPlan(current.agreedProposalSnapshot))
+        throw new ConflictException("Заявку на доставку Platforma создаёт система после оплаты и готовности партии.");
+      const trips = agreedSupplierTrips(current.agreedProposalSnapshot);
+      const trip = trips.find(value => value.number === input.deliveryTripNumber);
+      if ((trips.length || input.deliveryTripNumber) && !trip) throw new ConflictException("Выберите согласованный выезд.");
+      if (trip) {
+        if (input.method !== "SUPPLIER_CITY" || trip.items.length !== requested.size || trip.items.some(line =>
+          line.warehouseId !== input.warehouseId || !requested.get(line.itemId)?.eq(line.quantity)))
+          throw new ConflictException("Способ, склад и количество должны совпадать с согласованным выездом.");
+        if (current.shipments.some(shipment => shipment.deliveryTripNumber === trip.number && shipment.status !== "CANCELLED"))
+          throw new ConflictException("Отгрузка для этого выезда уже создана.");
+        if (trip.number === 2 && !current.shipments.some(shipment => shipment.deliveryTripNumber === 1 && shipment.dispatchedAt))
+          throw new ConflictException("Сначала передайте первую партию.");
+        if (current.paymentStatus !== "PAID" && (trip.number !== 1 || trips.length !== 2))
+          throw new ConflictException("Сначала подтвердите полную оплату товаров и доставки этой партии.");
+      }
+      const paid = current.paymentStatus === "PAID";
+      const mayReplanReturned = paid && !current.items.some(item => item.paidPartQuantity.gt(0));
+      const planned = new Map<string, Prisma.Decimal>();
+      for (const shipment of current.shipments) {
+        if (shipment.resupplyDiscrepancyId || shipment.status === "CANCELLED" || (mayReplanReturned && shipment.status === "RETURNED")) continue;
+        for (const line of shipment.items) planned.set(line.supplierOrderItemId, (planned.get(line.supplierOrderItemId) ?? new Prisma.Decimal(0)).plus(line.quantity));
+      }
       for (const [itemId, quantity] of requested) {
         const item = current.items.find(item => item.id === itemId);
-        const planned = current.shipments.filter(shipment => !shipment.resupplyDiscrepancyId && !["CANCELLED", "RETURNED"].includes(shipment.status)).flatMap(shipment => shipment.items).filter(line => line.supplierOrderItemId === itemId).reduce((sum, line) => sum.plus(line.quantity), new Prisma.Decimal(0));
-        if (!item || planned.plus(quantity).gt(item.acceptedQuantity)) throw new ConflictException("Shipment quantity exceeds accepted quantity");
+        if (!item || item.warehouseId !== input.warehouseId) throw new BadRequestException("Shipment item does not belong to this order and warehouse");
+        if ((planned.get(itemId) ?? new Prisma.Decimal(0)).plus(quantity).gt(paid ? item.acceptedQuantity : item.paidPartQuantity))
+          throw new ConflictException(paid ? "Shipment quantity exceeds accepted quantity" : "К отгрузке доступно только согласованное и оплаченное количество.");
       }
+      await assertShipmentLotsUsable(tx, current.supplierOrganizationId, current.items.filter(item => requested.has(item.id)));
       const shipment = await tx.shipment.create({
         data: {
           supplierOrderId: order.id,
           warehouseId: input.warehouseId,
           shipmentNumber: number,
+          deliveryTripNumber: trip?.number,
           method: input.method,
           pickup: input.method === "PICKUP",
           recipientName: input.recipientName,
           recipientPhone: input.recipientPhone,
-          destinationAddress: input.destinationAddress == null ? Prisma.JsonNull : input.destinationAddress as Prisma.InputJsonValue,
-          deliveryWindowStart: input.deliveryWindowStart ? new Date(input.deliveryWindowStart) : null,
-          deliveryWindowEnd: input.deliveryWindowEnd ? new Date(input.deliveryWindowEnd) : null,
+          destinationAddress: trip ? { line1: trip.destination } : input.destinationAddress == null ? Prisma.JsonNull : input.destinationAddress as Prisma.InputJsonValue,
+          deliveryWindowStart: trip ? new Date(trip.readyAt) : input.deliveryWindowStart ? new Date(input.deliveryWindowStart) : null,
+          deliveryWindowEnd: !trip && input.deliveryWindowEnd ? new Date(input.deliveryWindowEnd) : null,
           trackingNumber: input.trackingNumber,
           carrierName: input.carrierName,
           items: { create: [...requested].map(([supplierOrderItemId, quantity]) => ({ supplierOrderItemId, quantity })) },
@@ -269,11 +291,16 @@ export class LogisticsService {
     if (input.status === "DELIVERED" && shipment.fulfillmentSteps.some(({ status }) => !["COMPLETED", "CANCELLED"].includes(status))) throw new ConflictException("All fulfillment steps must be completed before delivery closes");
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "SupplierOrder" WHERE id = ${shipment.supplierOrderId}::uuid FOR UPDATE`;
-      const currentOrder = await tx.supplierOrder.findUniqueOrThrow({ where: { id: shipment.supplierOrderId } });
+      const currentOrder = await tx.supplierOrder.findUniqueOrThrow({ where: { id: shipment.supplierOrderId }, include: { items: true } });
       const currentShipment = await tx.shipment.findUniqueOrThrow({ where: { id: shipmentId }, include: { items: true } });
+      if (isPlatformaTestShipment(currentOrder, currentShipment)) throw new ConflictException("Статус доставки Platforma обновляет тестовый перевозчик.");
       if (currentShipment.items.some(item => item.resupplyQuantity.gt(0))) throw new ConflictException("Исходная отгрузка сохранена с недостачей; используйте связанную допоставку.");
       if (currentShipment.resupplyDiscrepancyId && input.status !== "IN_TRANSIT") throw new ConflictException("Для допоставки доступна передача в пути; получение подтверждает клиника.");
-      if (currentOrder.paymentStatus !== "PAID" || ["CANCELLED", "REJECTED", "DELIVERED", "RETURN_DISPUTE"].includes(currentOrder.status)) throw new ConflictException("Order can no longer be shipped");
+      if (!shipmentCovered(currentOrder, currentShipment) || ["CANCELLED", "REJECTED", "DELIVERED", "RETURN_DISPUTE"].includes(currentOrder.status)) throw new ConflictException("Order can no longer be shipped");
+      if (input.status === "DISPATCHED" && await tx.orderManualReturn.findFirst({
+        where: { supplierOrderId: currentOrder.id, kind: "CANCELLATION", status: "REQUESTED" },
+        select: { id: true },
+      })) throw new ConflictException("Передача приостановлена. Рассмотрите заявку клиники на отмену заказа.");
       if (["PLANNED", "PACKING", "READY", "DISPATCHED"].includes(input.status)) {
         const items = await tx.supplierOrderItem.findMany({ where: { supplierOrderId: shipment.supplierOrderId,
           id: { in: shipment.items.map(item => item.supplierOrderItemId) } } });
@@ -306,7 +333,10 @@ export class LogisticsService {
       await tx.auditLog.create({ data: { ...context, action: "shipment.status_changed", entityType: "Shipment", entityId: shipment.id, before: { status: shipment.status, version: shipment.version }, after: { status: updated.status, version: updated.version, supplierOrderId: shipment.supplierOrderId, trackingNumber: updated.trackingNumber } } });
       await tx.outboxEvent.create({ data: { aggregateType: "Shipment", aggregateId: shipment.id, eventType: "ShipmentStatusChanged", payload: { shipmentId: shipment.id, shipmentNumber: updated.shipmentNumber, supplierOrderId: shipment.supplierOrderId, orderNumber: shipment.supplierOrder.orderNumber, supplierOrganizationId: shipment.supplierOrder.supplierOrganizationId, buyerOrganizationId: shipment.supplierOrder.buyerOrganizationId, previousStatus: shipment.status, status: updated.status, trackingNumber: updated.trackingNumber, carrierName: updated.carrierName } } });
       return updated;
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }).catch((error: unknown) => {
+      if (orderConfirmationConflict(error)) throw new ConflictException("Заказ изменился. Обновите страницу и повторите действие.");
+      throw error;
+    });
   }
 
   async transitionFulfillmentStep(stepId: string, input: TransitionFulfillmentStepInput, context: SupplierActorContext) {
@@ -318,10 +348,11 @@ export class LogisticsService {
     if (["IN_PROGRESS", "COMPLETED"].includes(input.status) && step.shipment.fulfillmentSteps.some((candidate) => candidate.sequence < step.sequence && !["COMPLETED", "CANCELLED"].includes(candidate.status))) throw new ConflictException("Previous fulfillment steps must be completed first");
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "SupplierOrder" WHERE id = ${step.shipment.supplierOrderId}::uuid FOR UPDATE`;
-      const current = await tx.fulfillmentStep.findUniqueOrThrow({ where: { id: stepId }, include: { shipment: { include: { items: true, supplierOrder: true, fulfillmentSteps: true } } } });
+      const current = await tx.fulfillmentStep.findUniqueOrThrow({ where: { id: stepId }, include: { shipment: { include: { items: true, supplierOrder: { include: { items: true } }, fulfillmentSteps: true } } } });
+      if (isPlatformaTestShipment(current.shipment.supplierOrder, current.shipment)) throw new ConflictException("Статус доставки Platforma обновляет тестовый перевозчик.");
       if (current.shipment.items.some(item => item.resupplyQuantity.gt(0))) throw new ConflictException("Этап исходной отгрузки закрыт с недостачей; используйте допоставку.");
       if (current.status !== step.status || !canTransitionFulfillment(current.status, input.status)) throw new ConflictException("Fulfillment step changed; refresh the order");
-      if (current.shipment.supplierOrder.paymentStatus !== "PAID" || ["CANCELLED", "REJECTED", "RETURN_DISPUTE"].includes(current.shipment.supplierOrder.status) || ["CANCELLED", "RETURNED"].includes(current.shipment.status)) throw new ConflictException("Fulfillment is no longer available");
+      if (!shipmentCovered(current.shipment.supplierOrder, current.shipment) || ["CANCELLED", "REJECTED", "RETURN_DISPUTE"].includes(current.shipment.supplierOrder.status) || ["CANCELLED", "RETURNED"].includes(current.shipment.status)) throw new ConflictException("Fulfillment is no longer available");
       if (["DELIVERY", "PICKUP"].includes(current.type) && input.status === "COMPLETED") throw new ConflictException("Получение товара подтверждает клиника");
       if (["IN_PROGRESS", "COMPLETED"].includes(input.status) && current.shipment.fulfillmentSteps.some(candidate => candidate.sequence < current.sequence && !["COMPLETED", "CANCELLED"].includes(candidate.status))) throw new ConflictException("Previous fulfillment steps must be completed first");
       const now = new Date();

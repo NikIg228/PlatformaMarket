@@ -8,8 +8,7 @@
 ## Решение после просмотра — 21.09.2026
 
 Владелец утвердил новый состав и правила кабинетов:
-[Product V2 §22](../../../snapshots/actual_docs/product/DENTMARKET_PRODUCT_V2.md#22-утверждённый-состав-b2b-и-правила-кабинетов--2026-09-21),
-[Consolidation Standard §21](../../DENTMARKET_UI_UX_CONSOLIDATION_STANDARD.md#21-решение-владельца-после-просмотра--2026-09-21).
+[Product V2 §22](../../../snapshots/actual_docs/product/DENTMARKET_PRODUCT_V2.md#22-утверждённый-состав-b2b-и-правила-кабинетов--2026-09-21).
 Статус: `requirements approved; implementation not started`. Исходные 78
 поверхностей и generated checklist ниже сохранены как исторический набор:
 часть экранов объединяется, часть отложена. Их старые PENDING не отменяют
@@ -56,10 +55,9 @@ node actual_docs/ui-ux/references/production-preview-2026-09-16/organize-review.
 
 1. [Разбор оригиналов](REFERENCE_ANALYSIS.md).
 2. [Реестр страниц](PAGE_INVENTORY.md) — генерируется из описания макетов.
-3. [Система и взаимодействия](DESIGN_SYSTEM.md).
-4. [index.html](index.html) — галерея, `preview.html` — общий прототип; `viewer.html` — заданные CSS-ширины.
-5. [Предложение обновления стандартов](STANDARD_AMENDMENT_PROPOSAL.md).
-6. [Матрица покрытия](COVERAGE_MATRIX.md), [атлас](COMPONENT_ATLAS.md), [отчёт](REVIEW_REPORT.md).
+3. [index.html](index.html) — галерея, `preview.html` — общий прототип; `viewer.html` — заданные CSS-ширины.
+4. [Предложение обновления стандартов](STANDARD_AMENDMENT_PROPOSAL.md).
+5. [Матрица покрытия](COVERAGE_MATRIX.md), [атлас](COMPONENT_ATLAS.md), [отчёт](REVIEW_REPORT.md).
 
 ## Текущий результат
 

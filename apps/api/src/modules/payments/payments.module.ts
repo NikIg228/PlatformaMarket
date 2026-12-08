@@ -1,3 +1,5 @@
+import { OrderPaymentService } from "./order-payment.service";
+import { OrderPaymentController } from "./order-payment.controller";
 import { Module } from "@nestjs/common";
 import { PaymentsController } from "./payments.controller";
 import { PaymentsService } from "./payments.service";
@@ -10,5 +12,5 @@ import { PaymentWebhooksService } from "./payment-webhooks.service";
 import { HttpPaymentAdapter } from "./adapters/http-payment.adapter";
 import { MarketplaceAgreementsModule } from "../agreements/marketplace-agreements.module";
 
-@Module({ imports: [MarketplaceAgreementsModule], controllers: [PaymentsController, PaymentWebhooksController], providers: [MockPaymentAdapter, HttpPaymentAdapter, PaymentAdapterRegistry, PaymentMerchantService, PaymentSettlementService, PaymentWebhooksService, PaymentsService], exports: [PaymentsService, PaymentSettlementService] })
+@Module({ imports: [MarketplaceAgreementsModule], controllers: [OrderPaymentController, PaymentsController, PaymentWebhooksController], providers: [OrderPaymentService, MockPaymentAdapter, HttpPaymentAdapter, PaymentAdapterRegistry, PaymentMerchantService, PaymentSettlementService, PaymentWebhooksService, PaymentsService], exports: [PaymentsService, PaymentSettlementService] })
 export class PaymentsModule {}

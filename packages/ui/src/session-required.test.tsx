@@ -24,6 +24,6 @@ describe("protected session boundary", () => {
     expect(result.searchParams.get("signedOut")).toBe("1");
     expect(result.searchParams.get("lang")).toBe("kk");
     expect(result.searchParams.get("returnTo")).toBe("/supplier/orders?lang=kk");
-    expect(new URL(sessionLoginUrl("/login", "//elsewhere.invalid", "ru", true)).searchParams.has("returnTo")).toBe(false);
+    expect(new URL(sessionLoginUrl("/login", "//elsewhere.invalid", "ru")).searchParams.has("returnTo")).toBe(false);
   });
 });

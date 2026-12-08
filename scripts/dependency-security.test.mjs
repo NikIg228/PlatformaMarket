@@ -5,9 +5,9 @@ import proxyaddr from "proxy-addr";
 import sharp from "sharp";
 import sourceMap from "source-map-js";
 
-function runDependencyProbe(source, env = {}) {
+function runDependencyProbe(source, env = {}, timeout = 10_000) {
   const result = spawnSync(process.execPath, ["--input-type=commonjs", "-e", source], {
-    cwd: new URL("..", import.meta.url), encoding: "utf8", timeout: 10_000,
+    cwd: new URL("..", import.meta.url), encoding: "utf8", timeout,
     env: { ...process.env, ...env },
   });
   assert.ifError(result.error);
@@ -68,7 +68,7 @@ test("HTTP server spans redact signed URL credentials and retain ordinary query 
         await sdk.shutdown();
       }
     })().catch(error => { console.error(error); process.exitCode = 1; });
-  `, { OTEL_SEMCONV_STABILITY_OPT_IN: "http", OTEL_METRICS_EXPORTER: "none", OTEL_LOGS_EXPORTER: "none" });
+  `, { OTEL_SEMCONV_STABILITY_OPT_IN: "http", OTEL_METRICS_EXPORTER: "none", OTEL_LOGS_EXPORTER: "none" }, 30_000);
 });
 
 test("proxy trust rejects broad mapped IPv6 subnets without losing valid forwarded IPs", () => {

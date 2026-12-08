@@ -723,7 +723,6 @@ Publication/CI recorded separately; R7 remains open.
 08.10 SETTINGS-PROFILE-EDITABLE-V2 — LOCAL_PASS:
 scope main@3fa9089 plus this task's reviewed diff; owner-approved Settings/Profile
 for clinic and supplier, inline name/email/phone/avatar, additional work contacts.
-[UI pattern](../ui-ux/DESIGN_SYSTEM.md),
 [API and migration](../operations/production-auth-runbook.md),
 [attempts and publication](task-state/PRIMARY-SESSION.md).
 Identity/org/upload/session suites100 PASS; body-policy13 PASS; schema3/client2/

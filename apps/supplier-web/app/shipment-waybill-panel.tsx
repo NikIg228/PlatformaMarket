@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MarketplaceApiClient } from "@marketplace/api-client";
 import { vatLabel, type PrepareShipmentWaybillInput, type ShipmentWaybillView, type ShipmentWaybillsResponse } from "@marketplace/schemas";
-import { DmButton, DmDialog, DmFeedback, DmTable, LoadingState, errorMessage, formatMoney } from "@marketplace/ui";
+import { DmButton, DmDialog, DmFeedback, DmTable, LoadingState, TestWaybillStatus, errorMessage, formatMoney } from "@marketplace/ui";
 
 export function ShipmentWaybillPanel({ api, orderId, shipmentId, shipmentVersion, busy: outerBusy }: {
   api: MarketplaceApiClient; orderId: string; shipmentId: string; shipmentVersion: number; busy: boolean;
@@ -46,12 +46,31 @@ export function ShipmentWaybillPanel({ api, orderId, shipmentId, shipmentVersion
     } catch (cause) { setError(errorMessage(cause)); }
     finally { working.current = false; setBusy(false); }
   };
+  const testCommand = async (action: "ISSUE" | "SIGN") => {
+    if (!selected?.checksum || working.current) return;
+    working.current = true; setBusy(true); setError(""); setNotice("");
+    try {
+      const result = await api.executeTestShipmentWaybill(orderId, shipmentId, {
+        action, documentId: selected.documentId, version: selected.version, checksum: selected.checksum,
+      });
+      setSelected(result); await reload();
+    } catch (cause) { setError(errorMessage(cause)); }
+    finally { working.current = false; setBusy(false); }
+  };
+  const original = selected?.status === "TEST_ORIGINAL";
+  const canIssue = data?.canIssueTest && selected?.status === "PREVIEW" && selected.documentId === data.waybills[0]?.documentId;
   return <>
     <DmButton ref={trigger} disabled={outerBusy} onClick={() => setOpen(true)}>Накладная партии</DmButton>
     <DmDialog open={open} onOpenChange={value => { if (!busy) setOpen(value); }} onClosed={() => trigger.current?.focus()} mobileFullscreen
-      title="Накладная партии" description="Проверьте состав фактической партии и реквизиты. Подписание и приёмка пока недоступны."
-      actions={<><DmButton disabled={busy} onClick={() => setOpen(false)}>Закрыть</DmButton><DmButton appearance="primary" disabled={busy || loading || outerBusy || !data?.canPrepare} onClick={() => void prepare()}>
-        {busy ? "Формируем…" : request.current ? "Повторить формирование" : selected ? "Новая версия" : "Подготовить предпросмотр"}</DmButton></>}>
+      title="Накладная партии" description={original || data?.canIssueTest
+        ? "Проверьте состав партии и реквизиты. В этом заказе доступны тестовые подписи."
+        : "Проверьте состав фактической партии и реквизиты. Подписание и приёмка пока недоступны."}
+      actions={<><DmButton disabled={busy} onClick={() => setOpen(false)}>Закрыть</DmButton>
+        {canIssue ? <DmButton appearance="primary" disabled={busy || loading || outerBusy} onClick={() => void testCommand("ISSUE")}>Выпустить тестовую накладную</DmButton> : null}
+        {selected?.testSigning?.canSign ? <DmButton appearance="primary" disabled={busy || loading || outerBusy} onClick={() => void testCommand("SIGN")}>Подписать накладную (тест)</DmButton> : null}
+        {!data?.waybills.some(waybill => waybill.status === "TEST_ORIGINAL") ? <DmButton appearance={canIssue ? "secondary" : "primary"} disabled={busy || loading || outerBusy || !data?.canPrepare} onClick={() => void prepare()}>
+          {request.current ? "Повторить формирование" : selected ? "Новая версия" : "Подготовить предпросмотр"}</DmButton> : null}
+      </>}>
       {error ? <DmFeedback presentation="inline" tone="danger" title="Накладная не обновлена" description={error} alert action={!data ? <DmButton disabled={loading} onClick={() => void reload()}>Повторить загрузку</DmButton> : undefined} /> : null}
     {notice ? <DmFeedback presentation="toast" tone="success" title="Черновик готов" description={notice} /> : null}
       {loading ? <LoadingState label="Загружаем накладные партии…" /> : null}
@@ -59,7 +78,7 @@ export function ShipmentWaybillPanel({ api, orderId, shipmentId, shipmentVersion
       {selected ? <div className="dm-stack">
         {selected.status === "STALE" ? <DmFeedback presentation="inline" tone="warning" title="Предпросмотр устарел" description="Данные партии или реквизиты изменились. Сформируйте новую версию." /> : null}
         {selected.status === "FAILED" || selected.status === "GENERATING" ? <DmFeedback presentation="inline" tone="warning" title="Файл ещё не готов" description="Повторите формирование, чтобы получить PDF." /> : null}
-        <p><strong>{selected.number} · R{selected.version}</strong> · Не подписано</p>
+        <p><strong>{selected.number} · R{selected.version}</strong> · {original ? "Тестовая накладная" : "Не подписано"}</p>
         <p>Заказ {selected.snapshot.orderNumber} · партия {selected.snapshot.shipmentNumber}</p>
         <div><strong>Поставщик</strong><p>{selected.snapshot.supplier.source.legalName} · {selected.snapshot.supplier.source.identifier}</p><p>{selected.snapshot.supplier.source.legalAddressText}</p></div>
         <div><strong>Получатель</strong><p>{selected.snapshot.buyer.source.legalName} · {selected.snapshot.buyer.source.identifier}</p><p>{selected.snapshot.recipient.name} · {selected.snapshot.recipient.address}</p></div>
@@ -70,7 +89,8 @@ export function ShipmentWaybillPanel({ api, orderId, shipmentId, shipmentVersion
         </DmTable>
         <p>Без НДС: {formatMoney(selected.snapshot.baseMinor, "KZT")} · НДС: {formatMoney(selected.snapshot.vatMinor, "KZT")}</p>
         <p><strong>Сумма партии: {formatMoney(selected.snapshot.totalMinor, "KZT")}</strong></p>
-        <DmButton disabled={busy || !selected.checksum} onClick={() => void download()}>Скачать предпросмотр PDF</DmButton>
+        {original ? <TestWaybillStatus waybill={selected} /> : null}
+        <DmButton disabled={busy || !selected.checksum} onClick={() => void download()}>{original ? "Скачать накладную PDF" : "Скачать предпросмотр PDF"}</DmButton>
       </div> : !loading && data ? <p>Накладная этой партии ещё не подготовлена.</p> : null}
       {data && data.waybills.length > 1 ? <div className="dm-order-actions" aria-label="Версии накладной">{data.waybills.map(row => <DmButton key={row.documentId} disabled={busy} onClick={() => { setSelected(row); setNotice(""); }}>Открыть R{row.version}</DmButton>)}</div> : null}
       {data ? <div><strong>Документы доставки</strong>{data.deliveryDocuments.length ? data.deliveryDocuments.map(doc => <p key={doc.id}>{doc.title}</p>) : <p>Для этой партии документы доставки пока не добавлены.</p>}</div> : null}

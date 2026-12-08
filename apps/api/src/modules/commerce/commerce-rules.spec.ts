@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  calculateAllocation,
   calculateLineTotal,
   cartItemSnapshot,
   compareCartLineSnapshots,
@@ -12,14 +11,6 @@ import {
 describe("commerce money and state invariants", () => {
   it("rounds fractional line totals deterministically", () => {
     expect(calculateLineTotal("12501", "1.5").toString()).toBe("18752");
-  });
-
-  it("keeps allocation gross equal to fee plus supplier net", () => {
-    const allocation = calculateAllocation("12345");
-    expect(allocation).toEqual({ gross: "12345", fee: "247", net: "12098" });
-    expect(BigInt(allocation.fee) + BigInt(allocation.net)).toBe(
-      BigInt(allocation.gross),
-    );
   });
 
   it("derives supplier order state from all line decisions", () => {

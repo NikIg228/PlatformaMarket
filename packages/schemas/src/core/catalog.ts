@@ -1,3 +1,4 @@
+import {offerDeliveryAvailabilitySchema} from '../delivery-availability.js';
 import { z } from "zod";
 import { organizationContactSchema } from "../organization-profile.js";
 import { decimalStringSchema, currencySchema, nullableDateTimeSchema, dateTimeSchema } from "./primitives.js";
@@ -30,6 +31,7 @@ export const catalogMediaSchema = z.object({
 });
 
 export const catalogSearchOfferSchema = z.object({
+  deliveryAvailability:offerDeliveryAvailabilitySchema.optional(),
   id: z.uuid(),
   variantId: z.uuid(),
   supplier: z.object({ id: z.uuid(), name: z.string(), logoUrl: z.string().nullable().optional(), publicContact: organizationContactSchema.nullable().optional() }),
@@ -158,6 +160,7 @@ export const comparedOfferSchema = z.object({
       freshnessExpiresAt: nullableDateTimeSchema,
     }),
   ),
+  deliveryAvailability:offerDeliveryAvailabilitySchema.optional(),
   delivery: z.array(
     z.object({
       method: z.string(),

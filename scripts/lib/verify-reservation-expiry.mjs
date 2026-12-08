@@ -35,10 +35,6 @@ export async function verifyReservationExpiry({ prisma, offers, supplierId, crea
   }
   const [boundary, pending, information, cancelled, recalled, crash, external] = cases;
   assert(!await expiry.expireOrder(boundary.order.id, new Date(deadline.getTime() - 1)), "Expiry ran before the deadline");
-  let lateConfirmation;
-  try { await commerce(prisma).confirmSupplierOrder(boundary.order.id, { decisions: [{ itemId: boundary.item.id, acceptedQuantity: 1 }] }, supplierContext); }
-  catch (error) { lateConfirmation = error; }
-  assert(lateConfirmation?.getStatus?.() === 409, "Supplier confirmation revived an expired local reservation");
   const parallel = await Promise.all([expiry.expireOrder(boundary.order.id, deadline), expiry.expireOrder(boundary.order.id, deadline)]);
   assert(parallel.filter(Boolean).length === 1, "Concurrent expiry did not have exactly one winner");
   assert(!await expiry.expireOrder(boundary.order.id, new Date(deadline.getTime() + 1)), "Expiry replay ran twice");
@@ -47,7 +43,24 @@ export async function verifyReservationExpiry({ prisma, offers, supplierId, crea
   assert(releasedBalance.quantityAvailable.eq(10) && releasedBalance.quantityReserved.eq(0), "Concurrent expiry returned stock twice");
   assert(await prisma.auditLog.count({ where: { action: "order.reservation.expired", entityId: boundary.order.id } }) === 1, "Expiry audit duplicated");
   const cancellations = id => prisma.commerceMetricEvent.count({ where: { supplierOrderId: id, kind: "CANCELLED" } });
-  assert(await cancellations(boundary.order.id) === 1, "Concurrent expiry/replay lost or duplicated cancellation metric");
+  assert(await cancellations(boundary.order.id) === 0, "Reserve expiry created a cancellation metric");
+  assert((await prisma.supplierOrder.findUniqueOrThrow({ where: { id: boundary.order.id } })).status === "AWAITING_CONFIRMATION", "Reserve expiry cancelled the order");
+  const confirmBoundary = () => commerce(prisma).confirmSupplierOrder(boundary.order.id, { decisions: [{ itemId: boundary.item.id, acceptedQuantity: 1 }] }, supplierContext);
+  await prisma.inventoryBalance.update({ where: { id: boundary.balanceId }, data: { quantityAvailable: 0 } });
+  let shortage; try { await confirmBoundary(); } catch (error) { shortage = error; }
+  assert(shortage?.getStatus?.() === 409, "Expired order confirmed without stock");
+  assert((await prisma.inventoryReservation.findUniqueOrThrow({ where: { id: boundary.reservation.id } })).supplierOrderItemId === boundary.item.id, "Failed confirmation did not roll back reservation linkage");
+  await prisma.inventoryBalance.update({ where: { id: boundary.balanceId }, data: { quantityAvailable: 10 } });
+  await prisma.offerPrice.updateMany({ where: { offerId: boundary.offerId }, data: { amountMinor: { increment: 1 } } });
+  let repriced; try { await confirmBoundary(); } catch (error) { repriced = error; }
+  assert(repriced?.getStatus?.() === 409, "Expired order silently accepted a changed price");
+  await prisma.offerPrice.updateMany({ where: { offerId: boundary.offerId }, data: { amountMinor: { decrement: 1 } } });
+  const recovered = await confirmBoundary();
+  assert(recovered.status === "CONFIRMED", "Order could not recover after reserve expiry");
+  await confirmBoundary();
+  const restored = await prisma.inventoryBalance.findUniqueOrThrow({ where: { id: boundary.balanceId } });
+  assert(restored.quantityAvailable.eq(9) && restored.quantityReserved.eq(1), "Recovery/replay reserved stock twice");
+  assert(await prisma.inventoryReservation.count({ where: { supplierOrderItemId: boundary.item.id, status: "ACTIVE" } }) === 1, "Recovery has no unique active hold");
   for (const [value, status] of [[pending, "PENDING"], [information, "NEEDS_INFORMATION"]]) {
     await prisma.supplierOrder.update({ where: { id: value.order.id }, data: { status: "AWAITING_PAYMENT" } });
     await prisma.supplierOrderItem.update({ where: { id: value.item.id }, data: { acceptedQuantity: 1 } });
@@ -65,6 +78,8 @@ export async function verifyReservationExpiry({ prisma, offers, supplierId, crea
     workflow.execute(cancelled.order.id, { action: "CANCEL", expectedVersion: cancelled.order.version, idempotencyKey: randomUUID(), reason: "Synthetic cancel race", transferNotMade: true }, buyerContext),
   ]);
   for (const result of cancelRace) if (result.status === "rejected") assert(result.reason?.getStatus?.() === 409, "Unexpected cancel/expiry failure");
+  const cancelCurrent = await prisma.supplierOrder.findUniqueOrThrow({ where: { id: cancelled.order.id } });
+  if (cancelCurrent.status !== "CANCELLED") await workflow.execute(cancelled.order.id, { action: "CANCEL", expectedVersion: cancelCurrent.version, idempotencyKey: randomUUID(), reason: "Synthetic cancel after expiry", transferNotMade: true }, buyerContext);
   const cancelledBalance = await prisma.inventoryBalance.findUniqueOrThrow({ where: { id: cancelled.balanceId } });
   assert(cancelledBalance.quantityAvailable.eq(10) && cancelledBalance.quantityReserved.eq(0), "Cancel/expiry returned inventory twice");
   assert(await cancellations(cancelled.order.id) === 1, "Cancel/expiry race lost or duplicated cancellation metric");
@@ -91,7 +106,7 @@ export async function verifyReservationExpiry({ prisma, offers, supplierId, crea
   assert((await prisma.inventoryBalance.findUniqueOrThrow({ where: { id: crash.balanceId } })).quantityReserved.eq(1), "Crash lost held stock");
   assert(await cancellations(crash.order.id) === 0, "Crash committed cancellation metric outside transaction");
   assert(await expiry.expireOrder(crash.order.id, deadline), "Worker could not recover after crash");
-  assert(await cancellations(crash.order.id) === 1, "Worker recovery did not record cancellation metric once");
+  assert(await cancellations(crash.order.id) === 0, "Worker recovery cancelled the preserved order");
   const source = await prisma.supplierDataSource.create({ data: { supplierOrganizationId: supplierId, name: `${runId}-expiry-external`, type: "API" } });
   const connection = await prisma.integrationConnection.create({ data: { supplierOrganizationId: supplierId, sourceId: source.id, provider: "MOCK", mode: "API", status: "PAUSED", displayName: "Synthetic external hold" } });
   try {

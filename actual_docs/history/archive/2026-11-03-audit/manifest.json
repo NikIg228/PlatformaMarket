@@ -28,18 +28,6 @@
       "relativeLinksRewritten": 0
     },
     {
-      "source": "actual_docs/governance/task-state/DESIGN-SYSTEM-2026-10-07.md",
-      "destination": "actual_docs/history/archive/2026-11-03-audit/governance/task-state/DESIGN-SYSTEM-2026-10-07.md",
-      "replacement": "actual_docs/ui-ux/DESIGN_SYSTEM.md",
-      "reason": "Исторический receipt консолидации docs; действующий стандарт и tokens сохранены в каноническом источнике.",
-      "originalSha256": "2b5e1011facad8d8f41f8709268b9efdcd08ed3492116cc9a47dc80aa31c74f8",
-      "rewrittenBodySha256": "2b5e1011facad8d8f41f8709268b9efdcd08ed3492116cc9a47dc80aa31c74f8",
-      "archiveSha256": "374223afbb486a39900e44e58bac13f39a979d1e43b2b210479797a4f0bbe694",
-      "stubSha256": "8c05563231129d35b19556d077a93ddc87ce5d1a68bd54d8fc59c2bc06e16173",
-      "bannerLength": 358,
-      "relativeLinksRewritten": 0
-    },
-    {
       "source": "actual_docs/governance/task-state/FUNCTIONAL-AUDIT-ROADMAP-2026-10-08.md",
       "destination": "actual_docs/history/archive/2026-11-03-audit/governance/task-state/FUNCTIONAL-AUDIT-ROADMAP-2026-10-08.md",
       "replacement": "actual_docs/FUNCTIONAL_AUDIT_AND_ROADMAP_2026-10-08.md",

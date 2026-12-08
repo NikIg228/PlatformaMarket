@@ -49,7 +49,7 @@ export const pilotSigningDocumentInputSchema = z.strictObject({
 // Transport cap: 1 MiB decoded detached CMS, not a document upload size limit.
 export const PILOT_CMS_MAX_BYTES = 1024 * 1024;
 export const PILOT_CMS_MAX_JSON_BYTES = 4 * Math.ceil(PILOT_CMS_MAX_BYTES / 3) + 4096;
-const cmsBase64 = z.string().min(4).max(4 * Math.ceil(PILOT_CMS_MAX_BYTES / 3))
+export const detachedCmsBase64Schema = z.string().min(4).max(4 * Math.ceil(PILOT_CMS_MAX_BYTES / 3))
   .regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/)
   .refine(value => {
     const padding = value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0;
@@ -57,7 +57,7 @@ const cmsBase64 = z.string().min(4).max(4 * Math.ceil(PILOT_CMS_MAX_BYTES / 3))
   }, "CMS exceeds decoded size limit");
 export const submitPilotCmsSchema = z.strictObject({
   sessionId: z.uuid(), expectedSessionVersion: version,
-  cmsBase64, idempotencyKey: replayKey,
+  cmsBase64: detachedCmsBase64Schema, idempotencyKey: replayKey,
 });
 
 // Read projection for the current account; full IIN/certificates stay in protected evidence.

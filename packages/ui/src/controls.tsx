@@ -2,7 +2,7 @@
 
 import { Checkbox, Combobox, Dropdown, Field, Input, TabList, Textarea } from "@fluentui/react-components";
 import type { ComponentPropsWithRef } from "react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Eye20Regular } from "@fluentui/react-icons/svg/eye";
 import { EyeOff20Regular } from "@fluentui/react-icons/svg/eye-off";
 import { DmButton } from "./actions";
@@ -39,14 +39,8 @@ function InputControl({ className, density, quantity = false, style, ...props }:
   return <Input {...props} style={quantity ? { ...style, width: `calc(${digits}ch + var(--dm-space-6) + 2px)` } : style} data-dm-quantity={quantity || undefined} data-dm-density={densityFor(density, props.size)} className={classes("dm-control", "dm-input", quantity ? "dm-input-quantity" : undefined, props.readOnly && props.appearance === "filled-darker" ? "dm-input-readonly" : undefined, className)} />;
 }
 
-export function DmTextarea({ className, density, variant = "default", autoGrow = false, ...props }: ComponentPropsWithRef<typeof Textarea> & Density & { variant?: "default" | "composer"; autoGrow?: boolean }) {
-  const input = useRef<HTMLTextAreaElement>(null);
-  useLayoutEffect(() => {
-    if (!autoGrow || !input.current) return;
-    input.current.style.height = "auto";
-    input.current.style.height = `${input.current.scrollHeight}px`;
-  }, [autoGrow, props.value]);
-  return <Textarea {...props} textarea={autoGrow ? { ref: input, rows: 1 } : props.textarea} data-dm-density={densityFor(density, props.size)} className={classes("dm-control", "dm-textarea", variant === "composer" ? "dm-textarea-composer" : undefined, className)} />;
+export function DmTextarea({ className, density, variant = "default", ...props }: ComponentPropsWithRef<typeof Textarea> & Density & { variant?: "default" | "composer" }) {
+  return <Textarea rows={variant === "composer" ? 1 : undefined} {...props} data-dm-density={densityFor(density, props.size)} className={classes("dm-control", "dm-textarea", variant === "composer" ? "dm-textarea-composer" : undefined, className)} />;
 }
 
 export function DmFluentDropdown({ className, density, ...props }: ComponentPropsWithRef<typeof Dropdown> & Density) {

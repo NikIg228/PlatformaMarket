@@ -14,6 +14,9 @@ it("preserves URL filters and exact sale-unit prices without trusting an unvalid
   expect(query.has("buyerOrganizationId")).toBe(false);
   expect(query.has("cityId")).toBe(false);
   expect(publicCatalogQuery(state, "validated-city").get("cityId")).toBe("validated-city");
+  const nationwide = publicCatalogQuery({ ...state, inCity: false }, "validated-city");
+  expect(nationwide.get("deliveryCityId")).toBe("validated-city");
+  expect(nationwide.has("cityId")).toBe(false);
 });
 
 it("keeps missing filters absent and bounds the transport page independently of restored count", () => {

@@ -24,13 +24,14 @@ import { deferredOffer } from "./deferred-offer";
 import { offerAttention } from "./offer-summary";
 import local from "./offer-panel.module.css";
 
-type Mode = "overview" | "price" | "delivery" | "packaging" | "publication";
-const titles: Record<Mode, string> = { overview: "Предложение", price: "Изменение цены", delivery: "Доставка", packaging: "Упаковка предложения", publication: "Публикация" };
+type Mode = "overview" | "price" | "delivery" | "packaging" | "publication" | "shipping";
+const titles: Record<Mode, string> = { overview: "Предложение", price: "Изменение цены", delivery: "Доставка", packaging: "Упаковка предложения", publication: "Публикация", shipping: "Транспортная упаковка" };
 const sourceLabel = (source: string) => ({ MANUAL: "Ручной ввод", IMPORT: "Импорт", API: "API", ERP: "ERP" }[source] ?? formatStatus(source));
 export type OfferPanelProps = { offer: WorkspaceOffer | null; onClose: () => void; onChanged: () => Promise<void>; initiallyEditing?: boolean };
 const editorLoading = { label: "Загружаем редактор", cancel: (props: OfferEditorProps) => props.onCancel() };
 const OfferPriceEditor = deferredOffer(() => import("./offer-price-editor").then(module => module.OfferPriceEditor), editorLoading);
 const OfferDeliveryEditor = deferredOffer(() => import("./offer-delivery-editor").then(module => module.OfferDeliveryEditor), editorLoading);
+const OfferShippingEditor = deferredOffer(() => import('./offer-shipping-editor').then(module=>module.OfferShippingEditor),editorLoading);
 const OfferSettingsEditor = deferredOffer<OfferEditorProps & { mode: "packaging" | "publication" }>(() => import("./offer-settings-editor").then(module => module.OfferSettingsEditor), editorLoading);
 export function OfferPanel({ offer, onClose, onChanged, initiallyEditing = false }: OfferPanelProps) {
   const has = usePermissions();
@@ -65,6 +66,7 @@ export function OfferPanel({ offer, onClose, onChanged, initiallyEditing = false
       {offer ? <Menu><MenuTrigger disableButtonEnhancement><DmButton appearance="subtle" ref={menuButton} disabled={locked} aria-label="Действия с предложением" icon={<MoreHorizontal24Regular />} /></MenuTrigger><MenuPopover><MenuList>
         <MenuItemLink href={`/products/${offer.productVariant.product.id}`} target="_blank" rel="noopener noreferrer">Открыть карточку каталога ↗</MenuItemLink>
         <MenuItem onClick={() => edit("packaging")}>Упаковка предложения</MenuItem>
+        {has('catalog.offer.edit')&&<MenuItem onClick={()=>edit('shipping')}>Транспортная упаковка</MenuItem>}
         <MenuItem onClick={() => edit("publication")}>Публикация</MenuItem>
       </MenuList></MenuPopover></Menu> : null}
       <DmButton appearance="subtle" disabled={locked} aria-label="Закрыть предложение" icon={<Dismiss24Regular />} onClick={close} />
@@ -85,6 +87,7 @@ export function OfferPanel({ offer, onClose, onChanged, initiallyEditing = false
         <DmButton disabled={locked} appearance="subtle" onClick={() => edit("overview")}>← К предложению</DmButton>
         {mode === "price" ? <OfferPriceEditor key={offer.id + ":price"} offer={offer} footer={footer} onDirtyChange={setDirty} onLockChange={setLocked} onSaved={saved} onCancel={() => edit("overview")} />
           : mode === "delivery" ? <OfferDeliveryEditor key={offer.id + ":delivery"} offer={offer} footer={footer} onDirtyChange={setDirty} onLockChange={setLocked} onSaved={saved} onCancel={() => edit("overview")} />
+          : mode === "shipping" ? <OfferShippingEditor key={offer.id + ':shipping'} offer={offer} footer={footer} onDirtyChange={setDirty} onLockChange={setLocked} onSaved={saved} onCancel={()=>edit('overview')}/>
           : <OfferSettingsEditor key={offer.id + mode} mode={mode} offer={offer} footer={footer} onDirtyChange={setDirty} onLockChange={setLocked} onSaved={saved} onCancel={() => edit("overview")} />}
       </div> : <>
         {notice ? <ActionFeedback tone="success" description={notice} /> : null}

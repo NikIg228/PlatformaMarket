@@ -6,7 +6,7 @@ import { PrismaService } from "../../platform/prisma/prisma.service";
 import { SecurityCryptoService } from "../../platform/security/security-crypto.service";
 import { generateRecoveryCodes, generateTotpSecret, verifyTotp } from "../../platform/security/totp";
 
-type ActorContext = { actorId: string; organizationId: string };
+type ActorContext = { actorId: string; organizationId?: string };
 
 @Injectable()
 export class MfaService {

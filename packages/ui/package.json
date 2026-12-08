@@ -7,6 +7,7 @@
     ".": "./src/index.tsx",
     "./promotions": "./src/promotion-workspace.tsx",
     "./commerce-analytics": "./src/commerce-analytics.tsx",
+    "./commission-packages": "./src/commission-packages.tsx",
     "./styles.css": "./src/styles.css",
     "./provider": "./src/provider.tsx",
     "./controls": "./src/controls.tsx",

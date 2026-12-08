@@ -19,7 +19,6 @@
 | Результаты аудита и предложения | [Аудит архитектуры и frontend](../architecture/CODEBASE-AUDIT-2026-09-30.md) |
 | Запуск web / базы | [Unified frontend](../../../../runbooks/UNIFIED-FRONTEND.md), [Local DB](../../../../runbooks/LOCAL-DEV-DATABASE.md) |
 | Ролевые маршруты | [Клиника](../../../../applications/buyer-web.md), [поставщик](../../../../applications/supplier-web.md), [оператор](../../../../applications/admin-web.md) |
-| UI-инварианты | [UI/UX standard](../../../../ui-ux/UI_UX_IMPLEMENTATION_STANDARD.md) |
 | Production и внешние условия | [Deployment](../../../../operations/production-deployment.md), [live readiness](../../../../operations/live-provider-readiness.md), [connector registry](../../../../integrations/connector-readiness.md) |
 | Полный реестр рассмотренных документов | [Documentation index](../../../../DOCUMENTATION_INDEX.md) |
 

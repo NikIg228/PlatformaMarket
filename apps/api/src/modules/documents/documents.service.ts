@@ -10,7 +10,7 @@ import { membershipPermission } from "../access-control/access-mode";
 import { DocumentRendererService } from "./document-renderer.service";
 import { documentTaxTemplate, documentVat } from "./document-vat";
 import { calculateLineTotal } from "../commerce/commerce-rules";
-import { WAYBILL_PREVIEW, waybillPreviewVisibility } from "./shipment-waybill.rules";
+import { TEST_WAYBILL_ORIGINAL, WAYBILL_PREVIEW, testWaybillEnabled, waybillPreviewVisibility } from "./shipment-waybill.rules";
 import { RESUPPLY_PREVIEW } from "./resupply-document.rules";
 import { SignatureAdapterRegistry } from "./signature-adapter-registry.service";
 import { FileUploadPolicyService } from "../../platform/security/file-upload-policy.service";
@@ -322,6 +322,8 @@ export class DocumentsService {
     const document = await this.prisma.document.findUnique({ where: { id: documentId }, include: { ...documentReferenceInclude, invoicePreparation: { select: { confirmedAt: true } }, template: true, signatures: { orderBy: { createdAt: "asc" } }, participants: true, supplierOrder: true, shipment: { include: { supplierOrder: documentReferenceInclude.supplierOrder } }, buyerSupplierAgreement: true, marketplaceAgreement: true, previousVersion: true, nextVersions: true } });
     if (!document) throw new NotFoundException("Document not found");
     if (document.externalId?.startsWith(WAYBILL_PREVIEW) && document.ownerOrganizationId !== context.organizationId) throw new NotFoundException("Document not found");
+    if (document.externalId?.startsWith(TEST_WAYBILL_ORIGINAL) && (!document.supplierOrder || !testWaybillEnabled(document.supplierOrder) ||
+      ![document.supplierOrder.supplierOrganizationId, document.supplierOrder.buyerOrganizationId].includes(context.organizationId))) throw new NotFoundException("Document not found");
     if (document.invoicePreparation && !document.invoicePreparation.confirmedAt && document.ownerOrganizationId !== context.organizationId) throw new NotFoundException("Document not found");
     const isParty = document.ownerOrganizationId === context.organizationId
       || document.participants.some(({ organizationId }) => organizationId === context.organizationId)
@@ -589,7 +591,9 @@ export class DocumentsService {
     const shipment = order.shipments[0];
     if (!shipment) throw new BadRequestException("Shipment does not belong to this supplier order");
     if (shipment.resupplyDiscrepancyId) throw new ConflictException("Допоставка исполняет исходный заказ без нового счёта. Документальное урегулирование расхождения ещё не завершено.");
-    if (await this.prisma.document.findFirst({ where: { shipmentId: shipment.id, kind: "WAYBILL", externalId: { startsWith: WAYBILL_PREVIEW } } })) {
+    if (await this.prisma.document.findFirst({ where: { shipmentId: shipment.id, kind: "WAYBILL", OR: [
+      { externalId: { startsWith: WAYBILL_PREVIEW } }, { externalId: { startsWith: TEST_WAYBILL_ORIGINAL } },
+    ] } })) {
       throw new ConflictException("Для партии подготовлен предпросмотр накладной. Подписание и выпуск будут доступны после подключения ЭЦП");
     }
     if (!["DISPATCHED", "IN_TRANSIT", "PARTIALLY_DELIVERED", "DELIVERED"].includes(shipment.status)) {
@@ -698,6 +702,7 @@ export class DocumentsService {
     await this.assertMutationAccess(current.ownerOrganizationId, context);
     if (current.externalId?.startsWith(RESUPPLY_PREVIEW)) throw new ConflictException("Рабочий черновик допоставки формируется только из заявления");
     if (current.externalId?.startsWith(WAYBILL_PREVIEW)) throw new ConflictException("Новая версия предпросмотра формируется из актуальной партии");
+    if (current.externalId?.startsWith(TEST_WAYBILL_ORIGINAL)) throw new ConflictException("Выпущенную накладную нельзя изменить");
     if (current.invoicePreparation) throw new ConflictException("Новая версия счёта формируется в заказе поставщика");
     if (current.source !== "GENERATED") throw new ConflictException("Only generated documents can be regenerated as a new version");
     const templateId = input.templateId ?? current.templateId;
@@ -776,6 +781,7 @@ export class DocumentsService {
     const document = await this.get(documentId, context);
     if (document.externalId?.startsWith(RESUPPLY_PREVIEW)) throw new ConflictException("Форма и полномочия подписантов не утверждены. Подписание рабочего черновика недоступно");
     if (document.externalId?.startsWith(WAYBILL_PREVIEW)) throw new ConflictException("Подписание предпросмотра накладной ещё недоступно");
+    if (document.externalId?.startsWith(TEST_WAYBILL_ORIGINAL)) throw new ConflictException("Подписание доступно только в карточке партии");
     if (document.invoicePreparation) throw new ConflictException("Выставление этого счёта подтверждается в заказе, без ЭЦП");
     if (input.signerOrganizationId && input.signerOrganizationId !== context.organizationId) throw new ForbiddenException("Signer organization must be the active organization");
     if (input.signerUserId && input.signerUserId !== context.actorId) throw new ForbiddenException("Signer user must be the authenticated user");
@@ -813,6 +819,7 @@ export class DocumentsService {
     const document = await this.get(documentId, context);
     if (document.externalId?.startsWith(RESUPPLY_PREVIEW)) throw new ConflictException("Форма и полномочия подписантов не утверждены. Подписание рабочего черновика недоступно");
     if (document.externalId?.startsWith(WAYBILL_PREVIEW)) throw new ConflictException("Подписание предпросмотра накладной ещё недоступно");
+    if (document.externalId?.startsWith(TEST_WAYBILL_ORIGINAL)) throw new ConflictException("Подписание доступно только в карточке партии");
     if (input.signerOrganizationId && input.signerOrganizationId !== context.organizationId) throw new ForbiddenException("Signer organization must be the active organization");
     if (input.signerUserId && input.signerUserId !== context.actorId) throw new ForbiddenException("Signer user must be the authenticated user");
     const parties = document.marketplaceAgreement
@@ -844,7 +851,8 @@ export class DocumentsService {
   async completeSignature(signatureId: string, input: CompleteDocumentSignatureInput, context: SupplierActorContext, trustedExternalCallback = false) {
     const signature = await this.prisma.documentSignature.findUnique({ where: { id: signatureId }, include: { document: { include: { supplierOrder: true } } } });
     if (!signature) throw new NotFoundException("Document signature not found");
-    await this.get(signature.documentId, context);
+    const target = await this.get(signature.documentId, context);
+    if (target?.externalId?.startsWith(TEST_WAYBILL_ORIGINAL)) throw new ConflictException("Подписание доступно только в карточке партии");
     // Reading a document as a participant does not authorize completing another
     // participant's signature. Verified callbacks retain the recorded signer.
     if (signature.signerOrganizationId !== context.organizationId) throw new ForbiddenException("Signer organization must be the active organization");
@@ -905,6 +913,7 @@ export class DocumentsService {
   async archive(documentId: string, context: SupplierActorContext) {
     const document = await this.get(documentId, context);
     await this.assertMutationAccess(document.ownerOrganizationId, context);
+    if (document.externalId?.startsWith(TEST_WAYBILL_ORIGINAL)) throw new ConflictException("Тестовая накладная хранится в карточке партии");
     if (["GENERATING", "DRAFT"].includes(document.status)) throw new ConflictException("Unfinished document cannot be archived");
     const archived = await this.prisma.document.update({ where: { id: documentId }, data: { status: "ARCHIVED" } });
     await this.prisma.auditLog.create({ data: { ...context, action: "document.archived", entityType: "Document", entityId: document.id, before: { status: document.status }, after: { status: archived.status } } });
@@ -914,6 +923,11 @@ export class DocumentsService {
   async download(documentId: string, context: SupplierActorContext) {
     const document = await this.get(documentId, context);
     if (!document.storageKey || !document.contentType || !document.fileName) throw new ConflictException("Document file is not ready");
+    if (document.externalId?.startsWith(TEST_WAYBILL_ORIGINAL)) {
+      const body = await this.storage.get(document.storageKey);
+      if (createHash("sha256").update(body).digest("hex") !== document.checksumSha256) throw new ConflictException("Не удалось подтвердить целостность PDF");
+      return { document, signedUrl: null, body };
+    }
     const signedUrl = await this.storage.signedDownloadUrl(document.storageKey);
     if (signedUrl) return { document, signedUrl, body: null };
     return { document, signedUrl: null, body: await this.storage.get(document.storageKey) };

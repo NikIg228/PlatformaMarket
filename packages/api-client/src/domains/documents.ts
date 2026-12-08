@@ -1,6 +1,7 @@
 import type { ClientTransport } from "../transport-contract";
 import { withQuery } from "../query-path";
 import type { GenerateOrderDocumentPackRequest, OrderDocumentPackResponse, OrderDiscrepanciesResponse, ResupplyDocumentsResponse, PrepareResupplyDocumentInput, ResupplyDocumentView, OrderDiscrepancyCommand, OrderDiscrepancyResult, ShipmentWaybillsResponse, PrepareShipmentWaybillInput, ShipmentWaybillView, OrderInvoicesResponse, PrepareOrderInvoiceInput, OrderInvoiceView, PreparedOrderDocumentsResponse, DocumentArchiveQueryInput, DocumentArchivePageResponse, DocumentArchiveSummaryResponse, DocumentArchiveItem, UpdateDocumentAccountingStatusInput, UploadDocumentInput } from "@marketplace/schemas";
+import type { ShipmentWaybillTestCommand } from "@marketplace/schemas";
 
 export function generateOrderDocumentPack(transport: ClientTransport, orderId: string, input: GenerateOrderDocumentPackRequest) {
     return transport.post<OrderDocumentPackResponse>(
@@ -44,6 +45,14 @@ export function getShipmentWaybills(transport: ClientTransport, orderId: string,
 export function prepareShipmentWaybill(transport: ClientTransport, orderId: string, shipmentId: string, input: PrepareShipmentWaybillInput) {
     return transport.post<ShipmentWaybillView>(`/supplier-orders/${orderId}/shipments/${shipmentId}/waybills/prepare`, input);
   }
+
+export function executeTestShipmentWaybill(transport: ClientTransport, orderId: string, shipmentId: string, input: ShipmentWaybillTestCommand) {
+  return transport.post<ShipmentWaybillView>(`/supplier-orders/${orderId}/shipments/${shipmentId}/waybills/test-signing`, input);
+}
+
+export function downloadResupplyArchive(transport: ClientTransport, orderId: string, discrepancyId: string) {
+    return transport.download(`/supplier-orders/${orderId}/discrepancies/${discrepancyId}/documents/archive`);
+}
 
 export function getOrderInvoices(transport: ClientTransport, orderId: string) {
     return transport.get<OrderInvoicesResponse>(`/supplier-orders/${orderId}/invoices`);

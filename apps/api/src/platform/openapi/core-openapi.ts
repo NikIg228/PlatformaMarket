@@ -1,14 +1,21 @@
-import { cdekCityQuerySchema, cdekCitiesSchema, cdekSandboxQuoteInputSchema, cdekSandboxQuoteSchema, cdekSandboxStatusSchema } from "@marketplace/schemas";
+import { createPurchaseDraftSchema } from '@marketplace/schemas';
+import { deliveryLocationsSchema, updateGeoPointSchema } from '@marketplace/schemas';
+import { deliveryAddressSettingsSchema, saveDeliveryAddressSchema } from '@marketplace/schemas';
+import { yandexCartInputSchema, yandexCartEstimateSchema, yandexCartContextSchema } from '@marketplace/schemas';
+import {supplierDeliveryPolicyResultSchema,saveSupplierDeliveryPolicySchema,supplierDeliveryReadinessSchema} from '@marketplace/schemas';
+import {cartDeliveryAvailabilitySchema} from '@marketplace/schemas';
+import { shippingPackageResultSchema, saveShippingPackageSchema, cartDeliveryInputSchema, cartDeliveryQuoteSchema, cartDeliveryStatusSchema } from '@marketplace/schemas';
+import { orderCardPaymentSchema, orderCardPaymentResultSchema, orderPaymentOptionsSchema } from "@marketplace/schemas";
+import { cdekCityQuerySchema, cdekCitiesSchema, cdekSandboxQuoteInputSchema, cdekSandboxQuoteSchema, cdekSandboxStatusSchema, cdekPointsQuerySchema, cdekPointsSchema, cdekSandboxBookingInputSchema, cdekSandboxShipmentSchema, cdekSandboxShipmentResultSchema } from "@marketplace/schemas";
 import { janaPostLocalQuerySchema, janaPostLocalResultSchema } from "@marketplace/schemas";
 import { supplierStorefrontSchema, supplierStorefrontSettingsSchema, saveSupplierStorefrontSchema, uploadSupplierLogoSchema, supplierStorefrontQuerySchema } from "@marketplace/schemas";
-import { personalSessionSchema, personalCartSchema, personalCartCreateSchema, personalCartAddSchema, personalCartUpdateSchema, personalCartVersionSchema, personalCartRepriceSchema, personalCartValidationSchema } from "@marketplace/schemas";
 import { operatorOrdersQuerySchema, operatorOrdersSchema, operatorOrderDetailSchema, operatorDocumentExceptionSchema, operatorExceptionReviewSchema, operatorExceptionReviewResultSchema } from "@marketplace/schemas";
 import { operatorAuditQuerySchema, operatorAuditPageSchema } from "@marketplace/schemas";
 import { operatorTechnicalSchema } from "@marketplace/schemas";
 import { operatorTrustQuerySchema, operatorTrustSchema, operatorTrustEventsQuerySchema, operatorTrustEventsSchema, operatorTrustResolveSchema, operatorTrustResolvedSchema } from "@marketplace/schemas";
 import { orderDiscrepancyCommandSchema, orderDiscrepancyResultSchema, orderDiscrepanciesResponseSchema, discrepancyUploadSchema, discrepancyAttachmentSchema, discrepancyDownloadSchema } from "@marketplace/schemas";
 import { prepareResupplyDocumentSchema, resupplyDocumentViewSchema, resupplyDocumentsResponseSchema } from "@marketplace/schemas";
-import { prepareShipmentWaybillSchema, shipmentWaybillViewSchema, shipmentWaybillsResponseSchema } from "@marketplace/schemas";
+import { prepareShipmentWaybillSchema, shipmentWaybillTestCommandSchema, shipmentWaybillViewSchema, shipmentWaybillsResponseSchema } from "@marketplace/schemas";
 import { prepareOrderInvoiceSchema, orderInvoiceViewSchema, orderInvoicesResponseSchema } from "@marketplace/schemas";
 import { supplierVatSettingsSchema, saveSupplierVatSettingsSchema, previewOfferVatSchema, applyOfferVatSchema, offerVatPreviewSchema, offerVatApplyResultSchema, integrationTaxBindingsSchema, integrationTaxBindingSchema, updateIntegrationTaxSchema } from "@marketplace/schemas";
 import { supplierImportTaxPreviewInputSchema, supplierImportTaxPreviewSchema } from "@marketplace/schemas";
@@ -18,6 +25,9 @@ import { personalProfileSchema, updatePersonalProfileSchema, requestProfileEmail
 import { sessionLogoutRequestSchema, sessionLogoutResponseSchema } from "@marketplace/schemas";
 import { notificationInboxQuerySchema, notificationInboxSchema, notificationReadAllSchema, notificationReadAllResultSchema } from "@marketplace/schemas";
 import { commerceAnalyticsQuerySchema, commerceAnalyticsResponseSchema, supplierImportPreviewInputSchema, supplierImportPreviewSchema } from "@marketplace/schemas";
+import { commissionDownloadQuerySchema, commissionPackageListSchema, commissionPackageQuerySchema, commissionPackageViewSchema, correctCommissionPackageSchema, publishCommissionPackageSchema, reconcileCommissionPaymentSchema, uploadCommissionReceiptSchema } from "@marketplace/schemas";
+import { activateAgentProgramSchema, agentAccountProgramSchema, agentAgreementViewSchema, agentReconciliationSchema, createRegistrationIntentSchema, openAgentReconciliationDisputeSchema, prepareAgentAgreementSchema, registrationIntentResponseSchema, saveAgentReconciliationSchema, signAgentAgreementSchema } from "@marketplace/schemas";
+import { agentReconciliationSigningPreparationSchema, agentReconciliationTestReceiptSchema, verifyAgentReconciliationSignatureSchema } from "@marketplace/schemas";
 import { accessPolicySchema } from "@marketplace/schemas";
 import { internalNotificationSchema, internalNotificationListSchema, notificationQuerySchema } from "@marketplace/schemas";
 import { operationObjectSchema, operationWorkQueueQuerySchema, resolveReconciliationSchema, resolvedReconciliationSchema } from "@marketplace/schemas";
@@ -31,6 +41,7 @@ import { workspaceCorrectionOfferPageSchema, workspaceInventoryPageSchema, works
 import { createInvitationSchema, acceptInvitationSchema, invitationProofSchema, invitationDetailsSchema, invitationListSchema, invitationCreatedSchema, invitationDeliveredSchema, invitationAcceptedSchema, identityCommandResultSchema, identitySessionRevokedSchema, identityRolesSchema, identityMembersSchema, identitySessionsSchema } from "@marketplace/schemas";
 import { createOfferPromotionSchema, reviseOfferPromotionSchema, offerPromotionCommandSchema, offerPromotionSchema, promotionPageSchema, publicPromotionPageSchema, promotionListQuerySchema } from "@marketplace/schemas";
 import { orderWorkflowCommandSchema, orderWorkflowResponseSchema, orderWorkflowResultSchema } from "@marketplace/schemas";
+import { orderProposalCommandSchema, orderProposalsResponseSchema, orderProposalResultSchema } from "@marketplace/schemas";
 import { saveSupplierPaymentPolicySchema, supplierPaymentPolicyResponseSchema } from "@marketplace/schemas";
 import { saveSupplierCalendarSchema, supplierCalendarResponseSchema } from "@marketplace/schemas";
 import { workspaceOfferQuerySchema, workspaceInventoryQuerySchema, workspacePageQuerySchema, workspaceOrderQuerySchema, workspaceOrderPageSchema, workspaceOfferSchema, workspaceOfferPageSchema, workspaceCartPageSchema, workspaceSummarySchema } from "@marketplace/schemas";
@@ -143,9 +154,30 @@ const coreZodSchemas = {
   CdekCities: cdekCitiesSchema,
   JanaPostLocalQuery: janaPostLocalQuerySchema,
   JanaPostLocalResult: janaPostLocalResultSchema,
+  ShippingPackageResult: shippingPackageResultSchema,
+  SaveShippingPackage: saveShippingPackageSchema,
+  CartDeliveryInput: cartDeliveryInputSchema,
+  CartDeliveryQuote: cartDeliveryQuoteSchema,
+  YandexCartInput: yandexCartInputSchema,
+  YandexCartEstimate: yandexCartEstimateSchema,
+  YandexCartContext: yandexCartContextSchema,
+  DeliveryLocations: deliveryLocationsSchema,
+  DeliveryAddressSettings: deliveryAddressSettingsSchema,
+  SaveDeliveryAddress: saveDeliveryAddressSchema,
+  UpdateGeoPoint: updateGeoPointSchema,
+  CartDeliveryStatus: cartDeliveryStatusSchema,
+  CartDeliveryAvailability:cartDeliveryAvailabilitySchema,
+  SupplierDeliveryPolicyResult:supplierDeliveryPolicyResultSchema,
+  SaveSupplierDeliveryPolicy:saveSupplierDeliveryPolicySchema,
+  SupplierDeliveryReadiness:supplierDeliveryReadinessSchema,
   CdekSandboxQuoteInput: cdekSandboxQuoteInputSchema,
   CdekSandboxQuote: cdekSandboxQuoteSchema,
   CdekSandboxStatus: cdekSandboxStatusSchema,
+  CdekPointsQuery: cdekPointsQuerySchema,
+  CdekPoints: cdekPointsSchema,
+  CdekSandboxBookingInput: cdekSandboxBookingInputSchema,
+  CdekSandboxShipment: cdekSandboxShipmentSchema,
+  CdekSandboxShipmentResult: cdekSandboxShipmentResultSchema,
   CreateVerifiedReviewRequest: createVerifiedReviewSchema,
   VerifiedOrderReviewResponse: verifiedOrderReviewSchema,
   OrderReviewStateResponse: orderReviewStateSchema,
@@ -267,7 +299,23 @@ const coreZodSchemas = {
   AccessPolicy: accessPolicySchema,
   IdentityMembers: identityMembersSchema,
   IdentitySessions: identitySessionsSchema,
+  OrderCardPaymentRequest: orderCardPaymentSchema,
+  OrderCardPaymentResponse: orderCardPaymentResultSchema,
+  OrderPaymentOptionsResponse: orderPaymentOptionsSchema,
   PersonalProfile: personalProfileSchema,
+  AgentAccountProgram: agentAccountProgramSchema,
+  AgentReconciliation: agentReconciliationSchema,
+  AgentReconciliationSigningPreparation: agentReconciliationSigningPreparationSchema,
+  AgentReconciliationTestReceipt: agentReconciliationTestReceiptSchema,
+  VerifyAgentReconciliationSignature: verifyAgentReconciliationSignatureSchema,
+  SaveAgentReconciliation: saveAgentReconciliationSchema,
+  OpenAgentReconciliationDispute: openAgentReconciliationDisputeSchema,
+  AgentAgreementView: agentAgreementViewSchema,
+  PrepareAgentAgreementRequest: prepareAgentAgreementSchema,
+  SignAgentAgreementRequest: signAgentAgreementSchema,
+  ActivateAgentProgram: activateAgentProgramSchema,
+  CreateRegistrationIntentRequest: createRegistrationIntentSchema,
+  RegistrationIntentResponse: registrationIntentResponseSchema,
   SupplierStorefront: supplierStorefrontSchema,
   SupplierStorefrontSettings: supplierStorefrontSettingsSchema,
   SaveSupplierStorefront: saveSupplierStorefrontSchema,
@@ -283,6 +331,9 @@ const coreZodSchemas = {
   OrderWorkflowCommand: orderWorkflowCommandSchema,
   OrderWorkflowResponse: orderWorkflowResponseSchema,
   OrderWorkflowResult: orderWorkflowResultSchema,
+  OrderProposalCommand: orderProposalCommandSchema,
+  OrderProposalsResponse: orderProposalsResponseSchema,
+  OrderProposalResult: orderProposalResultSchema,
   SaveSupplierPaymentPolicy: saveSupplierPaymentPolicySchema,
   SupplierPaymentPolicyResponse: supplierPaymentPolicyResponseSchema,
   SaveSupplierCalendar: saveSupplierCalendarSchema,
@@ -297,16 +348,6 @@ const coreZodSchemas = {
   OrganizationRequisitesHistory: organizationRequisitesHistorySchema,
   OrganizationOnboardingResponse: organizationOnboardingSchema,
   CurrentSessionResponse: currentSessionSchema.nullable(),
-  PersonalSessionResponse: personalSessionSchema.nullable(),
-  PersonalCartResponse: personalCartSchema,
-  PersonalCartCurrentResponse: personalCartSchema.nullable(),
-  PersonalCartListResponse: personalCartSchema.array(),
-  PersonalCartCreateRequest: personalCartCreateSchema,
-  PersonalCartAddRequest: personalCartAddSchema,
-  PersonalCartUpdateRequest: personalCartUpdateSchema,
-  PersonalCartVersionRequest: personalCartVersionSchema,
-  PersonalCartRepriceRequest: personalCartRepriceSchema,
-  PersonalCartValidationResponse: personalCartValidationSchema,
   AcceptSupplierTermsRequest: acceptSupplierTermsSchema,
   ReviewSupplierAdmissionRequest: reviewSupplierAdmissionSchema,
   SupplierLegalBundleResponse: supplierLegalBundleSchema,
@@ -350,6 +391,7 @@ const coreZodSchemas = {
   AuthenticatedCompareOffersQuery: authenticatedCompareOffersQuerySchema,
   SupplierOrdersQuery: supplierOrdersQuerySchema,
   CreateCartRequest: createCartSchema,
+  CreatePurchaseDraftRequest: createPurchaseDraftSchema,
   RecoverCartRequest: recoverCartSchema,
   AddCartItemRequest: addCartItemSchema,
   UpdateCartItemRequest: updateCartItemSchema,
@@ -387,6 +429,14 @@ const coreZodSchemas = {
   WorkspaceCartPage: workspaceCartPageSchema,
   WorkspaceSummary: workspaceSummarySchema,
   CommerceAnalyticsQuery: commerceAnalyticsQuerySchema,
+  CommissionPackageQuery: commissionPackageQuerySchema,
+  CommissionDownloadQuery: commissionDownloadQuerySchema,
+  CommissionPackageList: commissionPackageListSchema,
+  CommissionPackageView: commissionPackageViewSchema,
+  PublishCommissionPackage: publishCommissionPackageSchema,
+  CorrectCommissionPackage: correctCommissionPackageSchema,
+  ReconcileCommissionPayment: reconcileCommissionPaymentSchema,
+  UploadCommissionReceipt: uploadCommissionReceiptSchema,
   CommerceAnalyticsResponse: commerceAnalyticsResponseSchema,
   CartValidationResponse: cartValidationResponseSchema,
   CartItemResponse: cartItemResponseSchema,
@@ -437,6 +487,7 @@ const coreZodSchemas = {
   ResupplyDocumentView: resupplyDocumentViewSchema,
   ResupplyDocumentsResponse: resupplyDocumentsResponseSchema,
   PrepareShipmentWaybillRequest: prepareShipmentWaybillSchema,
+  ShipmentWaybillTestCommand: shipmentWaybillTestCommandSchema,
   ShipmentWaybillView: shipmentWaybillViewSchema,
   ShipmentWaybillsResponse: shipmentWaybillsResponseSchema,
   PrepareOrderInvoiceRequest: prepareOrderInvoiceSchema,
