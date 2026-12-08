@@ -71,8 +71,11 @@ describe("Platforma carrier test admission", () => {
   });
   it("refuses a local working database even in test mode", async () => {
     const { db, order } = fixture();
+    vi.stubEnv("GITHUB_ACTIONS", undefined);
+    vi.stubEnv("RUNNER_ENVIRONMENT", undefined);
     vi.stubEnv("DATABASE_URL", "postgresql://fixture@127.0.0.1:5432/marketplace?schema=public");
     await expect(resolveTestPlatformaQuote(db as never, order, draft, now)).rejects.toThrow(/недоступна/);
+    expect(db.platformaTestDeliveryQuote.findFirst).not.toHaveBeenCalled();
   });
 
   it("refunds only the selected paid delivery before handoff", async () => {
