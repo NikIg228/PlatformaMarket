@@ -1,6 +1,6 @@
 import { ConflictException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
-import { orderPaidPartSchema, type OrderWorkflowCommand } from "@marketplace/schemas";
+import { closedReturnStatuses, orderPaidPartSchema, type OrderWorkflowCommand } from "@marketplace/schemas";
 import { manualInvoiceHoldEnd } from "../inventory/manual-invoice-reservation";
 import type { SupplierActorContext } from "../suppliers/supplier-access.service";
 import { canUseOrderStock, consumeOrderStock, unpaidOrderStock } from "./manual-order-stock";
@@ -60,7 +60,7 @@ export async function applyPaidPart(tx: Prisma.TransactionClient, order: Order, 
   }
   if (!paidPartAvailable(order, parts, now) || (!pending && input.action === "DECIDE_PAID_PART") ||
       await tx.orderPaymentReduction.count({ where: { supplierOrderId: order.id, status: "PENDING" } }) ||
-      await tx.orderManualReturn.count({ where: { supplierOrderId: order.id, OR: [{ kind: "CANCELLATION", status: { not: "REJECTED" } }, { status: { notIn: ["REJECTED", "REFUND_RECEIVED"] } }] } }))
+      await tx.orderManualReturn.count({ where: { supplierOrderId: order.id, OR: [{ kind: "CANCELLATION", status: { not: "REJECTED" } }, { status: { notIn: closedReturnStatuses } }] } }))
     return conflict("Согласование части доступно после сверки перевода, пока действует резерв и нет открытого изменения или возврата.");
 
   if (input.action === "PROPOSE_PAID_PART" && pending) return conflict("Клиника ещё рассматривает предложенную часть.");

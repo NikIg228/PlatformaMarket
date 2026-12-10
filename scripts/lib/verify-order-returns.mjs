@@ -145,17 +145,68 @@ export async function verifyOrderReturns({ prisma, workflow, cases, pickup, exec
     method: "PICKUP", recipientName: "Synthetic buyer", items: [{ supplierOrderItemId: pickup.item.id, quantity }], fulfillmentSteps: [] }, supplierContext);
   const original = await pickupShipment(3);
   await prepare(original);
-  const partialCancellation = await command(pickup, { action: "REQUEST_RETURN", kind: "PARTIAL_CANCELLATION", reason: "Reduce unissued pickup",
-    items: [{ orderItemId: pickup.item.id, quantity: "1", condition: "Unissued" }] });
+  const cancelOne = { action: "REQUEST_RETURN", kind: "PARTIAL_CANCELLATION", reason: "Reduce unissued pickup",
+    items: [{ orderItemId: pickup.item.id, quantity: "1", condition: "Unissued" }] };
+  const stock = () => prisma.inventoryBalance.findUniqueOrThrow({ where: { id: pickup.balanceId } });
+  const before = await stock();
+  const withdrawnHistory = [];
+  async function confirmWithdrawal(record) {
+    const resume = await command(pickup, { action: "CONFIRM_PICKUP_RESUMPTION", returnId: record.id });
+    await reject(() => workflow.execute(pickup.order.id, resume, pickup.buyerContext), 403, "Buyer confirmed supplier fulfillment");
+    await reject(() => transit(original, "DISPATCHED"), 409, "Withdrawal released hold before supplier confirmation");
+    const reservation = await prisma.inventoryReservation.findUniqueOrThrow({ where: { supplierOrderItemId: pickup.item.id } });
+    await prisma.inventoryReservation.update({ where: { id: reservation.id }, data: { status: "RELEASED" } });
+    try {
+      await reject(() => workflow.execute(pickup.order.id, resume, supplierContext), 409, "Pickup resumed without consumed stock");
+      assert((await latestReturn(pickup)).status === "WITHDRAWAL_REQUESTED", "Failed resumption closed the hold");
+    } finally {
+      await prisma.inventoryReservation.update({ where: { id: reservation.id }, data: { status: reservation.status } });
+    }
+    const reread = await read(pickup);
+    const confirmed = await Promise.all([workflow.execute(pickup.order.id, resume, supplierContext), workflow.execute(pickup.order.id, resume, supplierContext)]);
+    assert(confirmed[0].eventId === confirmed[1].eventId && (await latestReturn(pickup)).status === "WITHDRAWN", "Resumption did not replay/close");
+    const unchanged = await stock();
+    const resumed = await read(pickup);
+    assert(unchanged.quantityOnHand.eq(before.quantityOnHand) && unchanged.quantityAvailable.eq(before.quantityAvailable) &&
+      unchanged.quantityReserved.eq(before.quantityReserved) && resumed.order.items[0].acceptedQuantity.eq(3) &&
+      resumed.paymentSummary.confirmedAmountMinor === reread.paymentSummary.confirmedAmountMinor &&
+      resumed.paymentSummary.overpaidAmountMinor === "0" && (await readShipment(original)).status === "READY", "Withdrawal changed paid goods, money or the ready shipment");
+    withdrawnHistory.push(record.id);
+  }
+
+  await execute(pickup, cancelOne, pickup.buyerContext);
+  const firstRequest = await latestReturn(pickup);
+  const withdrawAction = record => ({ action: "WITHDRAW_PARTIAL_CANCELLATION", returnId: record.id });
+  const acceptAction = record => ({ action: "DECIDE_RETURN", returnId: record.id, accepted: true, reason: "One unit kept at warehouse" });
+  const withdraw = await command(pickup, withdrawAction(firstRequest));
+  await reject(() => workflow.execute(pickup.order.id, withdraw, supplierContext), 403, "Supplier withdrew clinic's request");
+  const withdrawn = await Promise.all([workflow.execute(pickup.order.id, withdraw, pickup.buyerContext), workflow.execute(pickup.order.id, withdraw, pickup.buyerContext)]);
+  assert(withdrawn[0].eventId === withdrawn[1].eventId && (await latestReturn(pickup)).status === "WITHDRAWAL_REQUESTED", "Withdrawal did not replay");
+  await reject(() => execute(pickup, acceptAction(firstRequest)), 409, "Supplier accepted already withdrawn request");
+  await confirmWithdrawal(firstRequest);
+
+  const partialCancellation = await command(pickup, cancelOne);
   const requests = await Promise.all([workflow.execute(pickup.order.id, partialCancellation, pickup.buyerContext), workflow.execute(pickup.order.id, partialCancellation, pickup.buyerContext)]);
   assert(requests[0].eventId === requests[1].eventId, "Partial cancellation request duplicated");
   await reject(() => transit(original, "DISPATCHED"), 409, "Partial cancellation failed to hold pickup");
-  const record = await latestReturn(pickup);
+  let record = await latestReturn(pickup);
   assert(record.amountMinor.eq(pickup.item.unitPriceMinor), "Partial cancellation refund is not one paid unit");
-  const stock = () => prisma.inventoryBalance.findUniqueOrThrow({ where: { id: pickup.balanceId } });
-  const before = await stock();
-  const decision = await command(pickup, { action: "DECIDE_RETURN", returnId: record.id, accepted: true, reason: "One unit kept at warehouse" });
+  const competingWithdrawal = await command(pickup, withdrawAction(record));
+  let decision = await command(pickup, acceptAction(record));
+  const [withdrawRace, acceptRace] = await Promise.allSettled([
+    workflow.execute(pickup.order.id, competingWithdrawal, pickup.buyerContext), workflow.execute(pickup.order.id, decision, supplierContext),
+  ]);
+  assert(withdrawRace.status !== acceptRace.status, "Withdrawal and acceptance both committed or both failed");
+  const raceLoser = withdrawRace.status === "rejected" ? withdrawRace : acceptRace;
+  assert(raceLoser.reason?.getStatus?.() === 409, "Losing withdrawal/acceptance did not return conflict");
+  if (withdrawRace.status === "fulfilled") {
+    await confirmWithdrawal(record);
+    await execute(pickup, cancelOne, pickup.buyerContext);
+    record = await latestReturn(pickup);
+    decision = await command(pickup, acceptAction(record));
+  }
   const decisions = await Promise.all([workflow.execute(pickup.order.id, decision, supplierContext), workflow.execute(pickup.order.id, decision, supplierContext)]);
+  await reject(() => execute(pickup, withdrawAction(record), pickup.buyerContext), 409, "Withdrawal reversed accepted cancellation");
   const restored = await stock();
   assert(decisions[0].eventId === decisions[1].eventId && restored.quantityOnHand.eq(before.quantityOnHand.plus(1)) &&
     restored.quantityAvailable.eq(before.quantityAvailable.plus(1)) && restored.quantityReserved.eq(before.quantityReserved), "Partial cancellation did not restore exactly one paid unit");
@@ -167,7 +218,11 @@ export async function verifyOrderReturns({ prisma, workflow, cases, pickup, exec
     items: [{ shipmentItemId: remainder.items[0].id, deliveredQuantity: "2" }] }, pickup.buyerContext);
   await refund(pickup, record);
   const final = await read(pickup);
-  assert(final.status === "DELIVERED" && final.paymentStatus === "PAID" && final.returns.length === 1 && final.returns[0].status === "REFUND_RECEIVED", "Partial cancellation changes final payment or returns twice");
+  assert(final.status === "DELIVERED" && final.paymentStatus === "PAID" && final.returns.length === withdrawnHistory.length + 1 &&
+    final.returns.filter(value => value.status === "REFUND_RECEIVED").length === 1 &&
+    final.returns.filter(value => withdrawnHistory.includes(value.id)).every(value => value.status === "WITHDRAWN" && !value.refundSentAt),
+    "Partial cancellation changed final payment, withdrawal history or returned money twice");
   await reject(() => execute(pickup, { action: "REQUEST_RETURN", kind: "OVERPAYMENT", reason: "Duplicate partial cancellation", items: [] }, pickup.buyerContext), 409, "Refunded cancellation entered overpayment");
   console.log("P08: cancel 1 of 3 paid pickup units, restore one, receive 2, and refund once under concurrent replay PASS");
+  console.log("P08 T10: withdraw, hold, stock recheck, role denial, concurrent withdrawal vs acceptance, unchanged paid quantities and refund history PASS");
 }

@@ -2,7 +2,7 @@ import { ConflictException, ForbiddenException, Injectable, NotFoundException } 
 import { Prisma } from "@prisma/client";
 import { createHash, randomUUID } from "node:crypto";
 import { orderProposalBaselineSchema, orderProposalCommandSchema, orderProposalSnapshotSchema, orderProposalsResponseSchema,
-  type OrderProposalCommand, type OrderProposalResult } from "@marketplace/schemas";
+  unagreedClosedReturnStatuses, type OrderProposalCommand, type OrderProposalResult } from "@marketplace/schemas";
 import { PrismaService } from "../../platform/prisma/prisma.service";
 import { AccessControlService } from "../access-control/access-control.service";
 import { MarketplaceAgreementsService } from "../agreements/marketplace-agreements.service";
@@ -117,7 +117,7 @@ export class OrderProposalsService {
         if (manualInvoiceHoldEnd(order)) throw new ConflictException("Действующий счёт сохраняет согласованные условия заказа.");
       } else {
         if (input.action === "CONFIRM_UNCHANGED") throw new ConflictException("Подготовьте предложение, которое явно примет клиника.");
-        if (await tx.orderManualReturn.count({ where: { supplierOrderId: order.id, status: { not: "REJECTED" } } }))
+        if (await tx.orderManualReturn.count({ where: { supplierOrderId: order.id, status: { notIn: unagreedClosedReturnStatuses } } }))
           throw new ConflictException("Возврат уже оформлен по этому заказу.");
       }
       if (order.checkout.status !== "COMPLETED") throw new ConflictException("Оформление заказа ещё не завершено");

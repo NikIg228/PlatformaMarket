@@ -29,6 +29,8 @@ export const orderWorkflowCommandSchema = z.discriminatedUnion("action", [
   z.object({ ...command, action: z.literal("DECIDE_PAID_PART"), partId: z.uuid(), accepted: z.boolean() }),
   z.object({ ...command, action: z.literal("REQUEST_RETURN"), kind: returnKindSchema, reason: z.string().trim().min(3).max(2000), items: z.array(returnLineSchema).max(500).default([]).describe("Required unique order lines for GOODS and PARTIAL_CANCELLATION. Empty for whole-order cancellation and overpayment.") }),
   z.object({ ...command, action: z.literal("DECIDE_RETURN"), returnId: z.uuid(), accepted: z.boolean(), reason: z.string().trim().min(3).max(2000) }),
+  z.object({ ...command, action: z.literal("WITHDRAW_PARTIAL_CANCELLATION"), returnId: z.uuid() }),
+  z.object({ ...command, action: z.literal("CONFIRM_PICKUP_RESUMPTION"), returnId: z.uuid() }),
   z.object({ ...command, action: z.literal("SEND_RETURN_GOODS"), returnId: z.uuid() }),
   z.object({ ...command, action: z.literal("RECEIVE_RETURN_GOODS"), returnId: z.uuid() }),
   z.object({ ...command, action: z.literal("SEND_MANUAL_REFUND"), returnId: z.uuid(), documentId: z.uuid() }),

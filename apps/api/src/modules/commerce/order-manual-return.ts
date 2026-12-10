@@ -1,17 +1,18 @@
 import { ConflictException } from "@nestjs/common";
 import { supplierOrderPayableMinor } from "./order-proposal-payment";
 import { Prisma } from "@prisma/client";
-import { agreedPickupAddress, returnLineSchema } from "@marketplace/schemas";
+import { agreedPickupAddress, returnLineSchema, unagreedClosedReturnStatuses } from "@marketplace/schemas";
 import { orderItemPromotion } from "@marketplace/schemas/promotion-snapshot";
 import type { OrderWorkflowCommand } from "@marketplace/schemas";
 import type { Order } from "./order-workflow.service";
 import type { SupplierActorContext } from "../suppliers/supplier-access.service";
 import { manualPaymentSummary, partialCancellationRefundMinor } from "./manual-payment-rules";
-import { lockInventoryBalances, lotIsUsable } from "../inventory/lot-eligibility";
+import { assertShipmentLotsUsable, lockInventoryBalances, lotIsUsable } from "../inventory/lot-eligibility";
 import { calculateLineTotal } from "./commerce-rules";
 import { refreshFulfillmentStatus } from "../logistics/order-fulfillment-state";
 
-export const manualReturnActions = ["REQUEST_RETURN", "DECLARE_LATE_REFUND", "DECIDE_RETURN", "SEND_RETURN_GOODS", "RECEIVE_RETURN_GOODS", "SEND_MANUAL_REFUND", "RECEIVE_MANUAL_REFUND"];
+export const manualReturnActions = ["REQUEST_RETURN", "DECLARE_LATE_REFUND", "DECIDE_RETURN", "WITHDRAW_PARTIAL_CANCELLATION", "CONFIRM_PICKUP_RESUMPTION",
+  "SEND_RETURN_GOODS", "RECEIVE_RETURN_GOODS", "SEND_MANUAL_REFUND", "RECEIVE_MANUAL_REFUND"];
 const lines = returnLineSchema.array();
 type ReturnLine = ReturnType<typeof returnLineSchema.parse>;
 type CancellationReservation = NonNullable<Order["items"][number]["reservation"]>;
@@ -124,11 +125,29 @@ async function approvePartialPickupCancellation(tx: Prisma.TransactionClient, or
   return { subtotalAmountMinor: order.subtotalAmountMinor.minus(amount), status: await refreshFulfillmentStatus(tx, order.id) };
 }
 
+async function assertPickupCanResume(tx: Prisma.TransactionClient, order: Order) {
+  const shipments = await tx.shipment.findMany({ where: { supplierOrderId: order.id }, select: { method: true, status: true, dispatchedAt: true } });
+  if (!canRequestPartialPickupCancellation({ ...order, shipments })) fail("Условия оплаченного самовывоза изменились. Обратитесь в поддержку.");
+  const items = order.items.filter(item => item.acceptedQuantity.gt(0));
+  const ids = items.flatMap(item => item.reservation ? [item.reservation.id] : []);
+  if (!items.length || ids.length !== items.length) fail("Не удалось подтвердить товар для выдачи. Обратитесь в поддержку.");
+  await lockInventoryBalances(tx, items.flatMap(item => item.reservation ? [item.reservation.inventoryBalanceId] : []));
+  const reservations = await tx.inventoryReservation.findMany({ where: { id: { in: ids }, status: "CONSUMED",
+    warehouse: { status: "ACTIVE", supplierOrganizationId: order.supplierOrganizationId }, externalReservation: { is: null } } });
+  const byItemId = new Map(reservations.map(reservation => [reservation.supplierOrderItemId, reservation]));
+  for (const item of items) {
+    const reservation = byItemId.get(item.id);
+    if (!reservation || !reservation.quantity.eq(item.acceptedQuantity) || reservation.warehouseId !== item.warehouseId)
+      fail("Не удалось подтвердить товар для выдачи. Обратитесь в поддержку.");
+  }
+  await assertShipmentLotsUsable(tx, order.supplierOrganizationId, reservations);
+}
+
 export async function manualReturn(tx: Prisma.TransactionClient, order: Order, input: OrderWorkflowCommand, context: SupplierActorContext, now: Date): Promise<Prisma.SupplierOrderUpdateInput> {
   if (order.paymentAllocation) fail("Возврат внешнего платёжного контура выполняется отдельно.");
   const returns = await tx.orderManualReturn.findMany({ where: { supplierOrderId: order.id }, orderBy: { createdAt: "asc" } });
   const summary = manualPaymentSummary(supplierOrderPayableMinor(order), order.transferClaims, partialCancellationRefundMinor(returns));
-  const committed = returns.filter(value => value.status !== "REJECTED");
+  const committed = returns.filter(value => !unagreedClosedReturnStatuses.includes(value.status));
   const refunded = committed.reduce((sum, value) => sum.plus(value.amountMinor), zero());
   const confirmed = new Prisma.Decimal(summary.confirmedAmountMinor);
   if (input.action === "DECLARE_LATE_REFUND") {
@@ -187,6 +206,19 @@ export async function manualReturn(tx: Prisma.TransactionClient, order: Order, i
   if (!("returnId" in input)) fail("Неизвестное действие возврата.");
   const current = returns.find(value => value.id === input.returnId);
   if (!current) fail("Возврат не найден в этом заказе.");
+  if (input.action === "WITHDRAW_PARTIAL_CANCELLATION") {
+    if (current.kind !== "PARTIAL_CANCELLATION" || current.status !== "REQUESTED")
+      fail("Отозвать можно только частичную отмену, которую поставщик ещё не рассмотрел.");
+    await tx.orderManualReturn.update({ where: { id: current.id }, data: { status: "WITHDRAWAL_REQUESTED" } });
+    return {};
+  }
+  if (input.action === "CONFIRM_PICKUP_RESUMPTION") {
+    if (current.kind !== "PARTIAL_CANCELLATION" || current.status !== "WITHDRAWAL_REQUESTED")
+      fail("Клиника ещё не отозвала запрос или поставщик уже подтвердил выдачу.");
+    await assertPickupCanResume(tx, order);
+    await tx.orderManualReturn.update({ where: { id: current.id }, data: { status: "WITHDRAWN", decidedAt: now } });
+    return {};
+  }
   if (input.action === "DECIDE_RETURN") {
     if (current.status !== "REQUESTED") fail("Заявка уже рассмотрена.");
     if (input.accepted && current.kind === "CANCELLATION") await stopUnshippedOrder(tx, order);

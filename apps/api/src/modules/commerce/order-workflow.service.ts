@@ -17,7 +17,7 @@ import { ensureManualReviewCase, manualInvoiceHoldEnd, releaseManualInvoiceHold 
 import { InventoryService } from "../inventory/inventory.service";
 import { supplierCalendarSnapshot } from "./supplier-calendar.service";
 import { supplierInvoiceDeadline, supplierReviewDeadline } from "./supplier-calendar-rules";
-import { supplierCalendarFieldsSchema } from "@marketplace/schemas";
+import { closedReturnStatuses, supplierCalendarFieldsSchema } from "@marketplace/schemas";
 import { manualPaymentSummary, maxMinorAmount, partialCancellationRefundMinor } from "./manual-payment-rules";
 import { paymentPolicy } from "./supplier-payment-policy.service";
 import { createPaymentDispute, notifyPaymentReview } from "./payment-review.service";
@@ -71,7 +71,7 @@ export class OrderWorkflowService {
       paymentSummary: paymentAllocation ? undefined : manualPaymentSummary(supplierOrderPayableMinor(order), transferClaims, partialCancellationRefundMinor(returns)), paymentReviewConfigured: Boolean(policy.policy),
       canRequestPartialCancellation: canRequestPartialPickupCancellation(order),
       canProposePaidPart: paidPartAvailable(order, paidParts, new Date()) && !paidParts.some(part => part.status === "PENDING") &&
-        !reductions.some(part => part.status === "PENDING") && !returns.some(value => !["REJECTED", "REFUND_RECEIVED"].includes(value.status)),
+        !reductions.some(part => part.status === "PENDING") && !returns.some(value => !closedReturnStatuses.includes(value.status)),
       paidParts: paidParts.map(({ id, status, amountMinor, deliveryAmountMinor, itemsSnapshot }) => ({ id, status, amountMinor, deliveryAmountMinor, items: itemsSnapshot })),
       platformaDelivery,
       ...(testWaybillEnabled(order) ? { testWaybillSigning: true } : {}),
@@ -84,7 +84,7 @@ export class OrderWorkflowService {
     const bilateral = ["OPEN_PAYMENT_DISPUTE", "PROPOSE_PAYMENT_REDUCTION", "DECIDE_PAYMENT_REDUCTION"].includes(input.action);
     const reconcileBooking = input.action === "RECONCILE_PLATFORMA_TEST_BOOKING";
     const shipmentAction = input.action === "READY_PLATFORM_DELIVERY" || input.action === "UPDATE_PLATFORMA_TEST_CARRIER" || reconcileBooking;
-    const supplierActions = ["ISSUE_INVOICE", "REQUEST_PAYMENT_DETAILS", "CONFIRM_TRANSFER", "RECORD_LATE_TRANSFER", "DECLARE_LATE_REFUND", "RECORD_TRANSFER_CHECK", "DECIDE_RETURN", "RECEIVE_RETURN_GOODS", "SEND_MANUAL_REFUND", "PROPOSE_PAID_PART"];
+    const supplierActions = ["ISSUE_INVOICE", "REQUEST_PAYMENT_DETAILS", "CONFIRM_TRANSFER", "RECORD_LATE_TRANSFER", "DECLARE_LATE_REFUND", "RECORD_TRANSFER_CHECK", "DECIDE_RETURN", "CONFIRM_PICKUP_RESUMPTION", "RECEIVE_RETURN_GOODS", "SEND_MANUAL_REFUND", "PROPOSE_PAID_PART"];
     const supplierAction = shipmentAction || supplierActions.includes(input.action);
     const permission = shipmentAction ? "shipment.manage" : ["CONFIRM_TRANSFER", "RECORD_LATE_TRANSFER", "DECLARE_LATE_REFUND", "SEND_MANUAL_REFUND"].includes(input.action) ? "payment.transfer.confirm" : input.action === "REORDER" ? "order.create" : supplierAction ? "order.confirm" : "order.approve";
     if (!bilateral && !await this.access.hasAll(context.actorId, context.organizationId, [permission])) throw new ForbiddenException("Недостаточно прав для действия с заказом");
@@ -161,7 +161,7 @@ export class OrderWorkflowService {
         agreedPlatformaPlan(order.agreedProposalSnapshot) && !platformaTestEnabled(order))
       throw new ConflictException("Тестовый график доставки доступен только на тестовой БД.");
     if (["CONFIRM_TRANSFER", "REPORT_TRANSFER", "PROPOSE_PAYMENT_REDUCTION", "DECIDE_PAYMENT_REDUCTION"].includes(input.action) &&
-        await tx.orderManualReturn.count({ where: { supplierOrderId: order.id, status: { notIn: ["REJECTED", "REFUND_RECEIVED"] } } })) throw new ConflictException("Сначала завершите согласованный возврат.");
+        await tx.orderManualReturn.count({ where: { supplierOrderId: order.id, status: { notIn: closedReturnStatuses } } })) throw new ConflictException("Сначала завершите согласованный возврат.");
     if (input.action === "PAY_PLATFORM_DELIVERY" || input.action === "READY_PLATFORM_DELIVERY") {
       await changePlatformaTrip(tx, order, input.tripNumber, input.action, now);
       return {};

@@ -1,4 +1,4 @@
-import type { OrderWorkflowResponse } from "@marketplace/schemas";
+import { closedReturnStatuses, type OrderWorkflowResponse } from "@marketplace/schemas";
 export type OrderTone = "neutral" | "info" | "success" | "warning" | "danger";
 const statuses: Record<string, string> = {
   DRAFT: "Черновик", AWAITING_CONFIRMATION: "На согласовании", CONFIRMED: "Согласован", PARTIALLY_CONFIRMED: "Состав изменён",
@@ -27,10 +27,11 @@ export function orderItemCount(count: number) { const tail = count % 100; return
 export type OrderDetailTab = "payment" | "shipments" | "documents" | "history" | "returns";
 export function orderOverview(data: OrderWorkflowResponse, supplier: boolean) {
   const terminal = ["CANCELLED", "REJECTED"].includes(data.status);
-  const openReturn = data.returns?.some(item => !["REJECTED", "REFUND_RECEIVED"].includes(item.status)) ?? false;
+  const openReturn = data.returns?.some(item => !closedReturnStatuses.includes(item.status)) ?? false;
+  const withdrawalPending = data.returns?.some(item => item.status === "WITHDRAWAL_REQUESTED") ?? false;
   const pending = data.claims.some(item => item.status !== "CONFIRMED");
   const partial = data.paymentStatus === "UNPAID" && BigInt(data.paymentSummary?.confirmedAmountMinor ?? "0") > BigInt(0);
-  const payment = orderPaymentPresentation({ ...data, hasOpenReturn: openReturn, paymentReviewPending: pending, partiallyPaid: partial });
+  const payment = orderPaymentPresentation({ ...data, hasOpenReturn: openReturn && !withdrawalPending, paymentReviewPending: pending, partiallyPaid: partial });
   const paid = ["PAID", "PARTIALLY_REFUNDED", "REFUNDED"].includes(data.paymentStatus);
   const shipped = ["SHIPPED", "IN_TRANSIT", "PARTIALLY_FULFILLED", "DELIVERED"].includes(data.status);
   const assembling = ["ASSEMBLING", "READY_TO_SHIP"].includes(data.status);
@@ -43,6 +44,13 @@ export function orderOverview(data: OrderWorkflowResponse, supplier: boolean) {
   let tab: OrderDetailTab = "payment";
   if (terminal) { title = data.status === "CANCELLED" ? "Заказ отменён" : "Заказ отклонён"; description = data.reservationState?.status === "EXPIRED" ? "Срок резерва истёк. Исполнение заказа остановлено." : "Исполнение заказа остановлено. Подробности сохранены в истории."; tab = "history"; }
   else if (data.status === "DELIVERED") { title = "Заказ выполнен"; description = "Получение товаров подтверждено. Документы и история доступны ниже."; tab = "documents"; }
+  else if (withdrawalPending) {
+    title = "Выдача приостановлена";
+    description = supplier ? "Клиника отозвала запрос. Подтвердите, что можете выдать заказ по прежним условиям."
+      : "Запрос отозван. Поставщик ещё проверяет, сможет ли выдать заказ по прежним условиям.";
+    tab = "returns";
+    action = "Открыть запрос";
+  }
   else if (data.status === "AWAITING_CONFIRMATION") { title = supplier ? "Подтвердите состав заказа" : "Ожидаем подтверждение поставщика"; description = supplier ? "Проверьте доступное количество и условия каждой позиции." : "Поставщик проверяет доступность товаров."; tab = "shipments"; }
   else if (data.status === "PARTIALLY_CONFIRMED") { title = supplier ? "Ожидаем согласование клиники" : "Согласуйте изменения заказа"; description = "Поставщик изменил состав. Новые условия требуют согласия клиники."; if (!supplier) action = "Посмотреть изменения"; }
   else if (data.reservationState?.status === "DUE" || data.reservationState?.status === "EXPIRED") { title = "Срок резерва истёк"; description = "Не используйте прежний счёт. Обновите заказ и проверьте его состояние."; }
@@ -51,5 +59,5 @@ export function orderOverview(data: OrderWorkflowResponse, supplier: boolean) {
   else if (!paid) { title = partial ? "Ожидается доплата" : "Ожидаем оплату клиники"; description = "Поступившие суммы и остаток к оплате указаны в расчёте."; action = supplier ? null : "Сообщить о переводе"; }
   else if (shipped) { title = data.status === "PARTIALLY_FULFILLED" ? "Заказ получен частично" : "Заказ отправлен"; description = "Следите за каждой отгрузкой. Получение подтверждает клиника."; tab = "shipments"; action = "Посмотреть отгрузки"; }
   else { title = assembling ? orderStatusLabel(data.status) : "Оплата подтверждена"; description = supplier ? "Подготовьте товары и укажите сведения об отгрузке." : "Поставщик готовит товары к отправке."; tab = "shipments"; action = supplier ? "Подготовить отгрузку" : "Посмотреть отгрузки"; }
-  return { terminal, openReturn, payment, steps, title, description, action, tab };
+  return { terminal, openReturn, withdrawalPending, payment, steps, title, description, action, tab };
 }

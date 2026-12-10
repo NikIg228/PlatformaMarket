@@ -1,0 +1,4 @@
+ALTER TABLE "OrderManualReturn"
+  DROP CONSTRAINT "OrderManualReturn_status_check",
+  ADD CONSTRAINT "OrderManualReturn_status_check"
+    CHECK ("status" IN ('REQUESTED', 'WITHDRAWAL_REQUESTED', 'WITHDRAWN', 'REJECTED', 'AGREED', 'GOODS_SENT', 'GOODS_RECEIVED', 'REFUND_SENT', 'REFUND_RECEIVED'));

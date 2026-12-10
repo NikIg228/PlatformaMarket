@@ -16,6 +16,14 @@ describe("order presentation invariants", () => {
     const result = orderOverview(data("DELIVERED", { paymentStatus: "PAID", returns: [{ status: "REFUND_SENT" }] }), true);
     expect(result.title).toBe("Заказ выполнен"); expect(result.openReturn).toBe(true); expect(result.payment.label).toBe("Возврат в процессе");
   });
+  it("shows the pickup hold and keeps the payment confirmed during withdrawal", () => {
+    const pending = data("READY_TO_SHIP", { paymentStatus: "PAID", returns: [{ status: "WITHDRAWAL_REQUESTED" }] });
+    for (const supplier of [true, false]) expect(orderOverview(pending, supplier)).toMatchObject({
+      title: "Выдача приостановлена", tab: "returns", openReturn: true, payment: { label: "Оплачено" },
+    });
+    const resumed = data("READY_TO_SHIP", { paymentStatus: "PAID", returns: [{ status: "WITHDRAWN" }] });
+    expect(orderOverview(resumed, true)).toMatchObject({ tab: "shipments", openReturn: false, payment: { label: "Оплачено" } });
+  });
   it("partial delivery never completes the roadmap", () => {
     const result = orderOverview(data("PARTIALLY_FULFILLED", { paymentStatus: "PAID" }), false);
     expect(result.steps.at(-1)?.state).not.toBe("done"); expect(result.title).toBe("Заказ получен частично");

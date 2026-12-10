@@ -1,6 +1,6 @@
 import { ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
-import { workspaceOrderQuerySchema, workspacePageQuerySchema, workspaceOfferQuerySchema } from "@marketplace/schemas";
+import { closedReturnStatuses, workspaceOrderQuerySchema, workspacePageQuerySchema, workspaceOfferQuerySchema } from "@marketplace/schemas";
 import { z } from "zod";
 import { PrismaService } from "../../platform/prisma/prisma.service";
 import { workspacePage, workspaceOrderBy } from "./workspace-page";
@@ -32,7 +32,7 @@ export class WorkspaceReadsService {
       select: { id: true, orderNumber: true, status: true, paymentStatus: true, subtotalAmountMinor: true, currency: true, createdAt: true,
         manualInvoiceDocumentId: true, proposalState: true,
         transferClaims: { select: { status: true }, take: 1, where: { status: { not: "CONFIRMED" } } },
-        manualReturns: { select: { id: true }, take: 1, where: { status: { notIn: ["REJECTED", "REFUND_RECEIVED"] } } },
+        manualReturns: { select: { id: true }, take: 1, where: { status: { notIn: closedReturnStatuses } } },
         supplier: { select: { id: true, displayName: true } }, buyer: { select: { id: true, displayName: true } }, _count: { select: { items: true, transferClaims: { where: { status: "CONFIRMED" } } } } } });
     const result = page.finish(rows, query.limit);
     return { ...result, items: result.items.map(({ _count, transferClaims, manualReturns, manualInvoiceDocumentId, proposalState, ...row }) => {

@@ -10,7 +10,7 @@ const allEvents = Object.values(notificationEvents).flat();
 const workflowCategories: Partial<Record<NotificationInboxItem["category"], string[]>> = {
   orders: ["ACCEPT_COMPOSITION", "CANCEL", "REORDER"],
   delivery: ["RECEIVE_SHIPMENT"],
-  payments: ["ISSUE_INVOICE", "REPORT_TRANSFER", "CONFIRM_TRANSFER", "RECORD_LATE_TRANSFER", "DECLARE_LATE_REFUND", "REQUEST_PAYMENT_DETAILS", "RECORD_TRANSFER_CHECK", "REQUEST_RETURN", "DECIDE_RETURN", "SEND_RETURN_GOODS", "RECEIVE_RETURN_GOODS", "SEND_MANUAL_REFUND", "RECEIVE_MANUAL_REFUND", "OPEN_PAYMENT_DISPUTE", "PROPOSE_PAYMENT_REDUCTION", "DECIDE_PAYMENT_REDUCTION"],
+  payments: ["ISSUE_INVOICE", "REPORT_TRANSFER", "CONFIRM_TRANSFER", "RECORD_LATE_TRANSFER", "DECLARE_LATE_REFUND", "REQUEST_PAYMENT_DETAILS", "RECORD_TRANSFER_CHECK", "REQUEST_RETURN", "DECIDE_RETURN", "WITHDRAW_PARTIAL_CANCELLATION", "CONFIRM_PICKUP_RESUMPTION", "SEND_RETURN_GOODS", "RECEIVE_RETURN_GOODS", "SEND_MANUAL_REFUND", "RECEIVE_MANUAL_REFUND", "OPEN_PAYMENT_DISPUTE", "PROPOSE_PAYMENT_REDUCTION", "DECIDE_PAYMENT_REDUCTION"],
 };
 function categoryWhere(category: NotificationInboxItem["category"]): Prisma.NotificationWhereInput {
   return { OR: [
@@ -64,6 +64,8 @@ const actions: Record<string, [string, string]> = {
   CANCEL: ["Заказ отменён", "Посмотрите причину отмены в заказе."],
   REQUEST_RETURN: ["Запрошен возврат по заказу", "Проверьте состав и причину обращения."],
   DECIDE_RETURN: ["Заявка на возврат рассмотрена", "Откройте заказ, чтобы посмотреть решение."],
+  WITHDRAW_PARTIAL_CANCELLATION: ["Запрос на частичную отмену отозван", "Выдача приостановлена до подтверждения поставщика."],
+  CONFIRM_PICKUP_RESUMPTION: ["Выдача по прежним условиям подтверждена", "Состав и оплата заказа сохранены."],
   SEND_RETURN_GOODS: ["Товар отправлен обратно", "Проверьте сведения о возврате товара."],
   RECEIVE_RETURN_GOODS: ["Возвращённый товар получен", "Поставщик подтвердил получение товара."],
   SEND_MANUAL_REFUND: ["Поставщик сообщил об отправке возврата", "Получение денег ещё требует подтверждения клиники."],

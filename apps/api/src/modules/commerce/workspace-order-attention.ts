@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 
 /** A work queue is scoped in SQL, before cursor pagination. */
 export function orderAttention(role: "buyer" | "supplier", organizationId: string): Prisma.SupplierOrderWhereInput {
-  const returns = role === "supplier" ? ["REQUESTED", "GOODS_SENT", "GOODS_RECEIVED"] : ["REFUND_SENT"];
+  const returns = role === "supplier" ? ["REQUESTED", "WITHDRAWAL_REQUESTED", "GOODS_SENT", "GOODS_RECEIVED"] : ["REFUND_SENT"];
   const shared: Prisma.SupplierOrderWhereInput[] = [
     { manualReturns: { some: { status: { in: returns } } } },
     { manualReturns: { some: { status: "AGREED", kind: role === "supplier" ? { not: "GOODS" } : "GOODS" } } },

@@ -1,7 +1,7 @@
 import { ConflictException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { randomUUID } from "node:crypto";
-import type { OrderDiscrepancyCommand } from "@marketplace/schemas";
+import { unagreedClosedReturnStatuses, type OrderDiscrepancyCommand } from "@marketplace/schemas";
 import type { SupplierActorContext } from "../suppliers/supplier-access.service";
 import { refreshFulfillmentStatus } from "../logistics/order-fulfillment-state";
 import { resupplyView, type ResupplySource } from "./order-resupply.rules";
@@ -16,7 +16,7 @@ export async function dispatchResupply(tx: Prisma.TransactionClient, order: Pris
     message: plan?.issues.join(" ") || "Допоставка доступна только по согласованной недостаче." });
   if (source.method === "CARRIER" && !command.trackingNumber)
     throw new ConflictException("Укажите новый трек-номер допоставки.");
-  if (await tx.orderManualReturn.count({ where: { supplierOrderId: order.id, status: { not: "REJECTED" } } }))
+  if (await tx.orderManualReturn.count({ where: { supplierOrderId: order.id, status: { notIn: unagreedClosedReturnStatuses } } }))
     throw new ConflictException("По заказу оформлен возврат. Сначала согласуйте единый способ урегулирования.");
   const id = randomUUID(), at = new Date();
   const items = await consumeResupplyInventory(tx, source, plan.lines, id, claim.id, context);

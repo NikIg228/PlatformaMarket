@@ -115,6 +115,8 @@ const labels: Record<string, string> = {
 Object.assign(labels, {
   REQUEST_RETURN: "Клиника запросила возврат",
   DECIDE_RETURN: "Поставщик рассмотрел возврат",
+  WITHDRAW_PARTIAL_CANCELLATION: "Клиника отозвала запрос на частичную отмену",
+  CONFIRM_PICKUP_RESUMPTION: "Поставщик подтвердил выдачу по прежним условиям",
   SEND_RETURN_GOODS: "Клиника отправила товар обратно",
   RECEIVE_RETURN_GOODS: "Поставщик получил возвращённый товар",
   SEND_MANUAL_REFUND: "Поставщик сообщил об отправке денег",
@@ -185,6 +187,7 @@ function OrderWorkflowSession({
                       "REQUEST_PAYMENT_DETAILS",
                       "RECORD_TRANSFER_CHECK",
                       "DECIDE_RETURN",
+                      "CONFIRM_PICKUP_RESUMPTION",
                       "RECEIVE_RETURN_GOODS",
                     ].includes(action) ||
                     ([

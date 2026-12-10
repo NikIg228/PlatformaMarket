@@ -2,7 +2,7 @@
 
 import { LoadingState } from "@marketplace/ui/loading-state";
 import type { MarketplaceApiClient, OrderDocumentResponse } from "@marketplace/api-client";
-import { agreedPickupAddress, orderProposalSnapshotSchema, supplierDeliveryTrips, type OrderReturn } from "@marketplace/schemas";
+import { agreedPickupAddress, cancellationHandoffHoldStatuses, orderProposalSnapshotSchema, supplierDeliveryTrips, type OrderReturn } from "@marketplace/schemas";
 import { formatShipmentStatus } from "@marketplace/ui/format";
 import {
   DmButton as Button,
@@ -106,7 +106,8 @@ export function ShipmentPanel({
   returns?: OrderReturn[];
 }) {
   const shipments = order.shipments ?? [];
-  const handoffHeld = returns?.some(value => ["CANCELLATION", "PARTIAL_CANCELLATION"].includes(value.kind) && value.status === "REQUESTED");
+  const handoffHeld = returns?.some(value => ["CANCELLATION", "PARTIAL_CANCELLATION"].includes(value.kind) && cancellationHandoffHoldStatuses.includes(value.status));
+  const withdrawalPending = returns?.some(value => value.status === "WITHDRAWAL_REQUESTED");
   const pickupAddress = agreedPickupAddress(order.agreedProposalSnapshot);
   const [selectedWarehouseId, setWarehouseId] = useState("");
   const legacy = shipmentPlanning(order, selectedWarehouseId);
@@ -193,7 +194,9 @@ export function ShipmentPanel({
       </header>
       {error ? <DmFeedback tone="danger" title="Отгрузка не обновлена" description={error} alert /> : null}
       {success ? <DmFeedback tone="success" title="Отгрузка обновлена" description={success} /> : null}
-      {handoffHeld ? <p className={styles.notice}>Передача приостановлена. Рассмотрите заявку клиники во вкладке «Возвраты».</p> : null}
+      {handoffHeld ? <p className={styles.notice}>{withdrawalPending
+        ? "Клиника отозвала запрос. Подтвердите прежние условия выдачи во вкладке «Возвраты»."
+        : "Передача приостановлена. Рассмотрите заявку клиники во вкладке «Возвраты»."}</p> : null}
       {shipments.length ? (
         <div className={styles.list}>
           {shipments.map((shipment) => {
