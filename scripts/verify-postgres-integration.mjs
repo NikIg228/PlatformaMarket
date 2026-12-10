@@ -408,12 +408,15 @@ async function cleanupFixtures() {
   await prisma.outboxEvent.deleteMany({ where: { aggregateType: "Cart", aggregateId: { in: ownedCartIds } } });
   if (fixture.supplierId) await prisma.idempotencyRecord.deleteMany({ where: { OR: ["commercial", "stock", "price"].map(mode => ({ scope: { startsWith: `offer-${mode}:${fixture.supplierId}:` } })) } });
   if (fixture.supplierId) await prisma.idempotencyRecord.deleteMany({ where: { scope: `supplier-payment-policy:${fixture.supplierId}` } });
-  const paymentTickets = await prisma.supportTicket.findMany({ where: { organizationId: { in: fixture.buyerIds }, category: { in: ["PAYMENT_REVIEW", "CONVERSATION"] } }, select: { id: true } });
-  const paymentTicketIds = paymentTickets.map(ticket => ticket.id);
-  await prisma.supportMessage.deleteMany({ where: { ticketId: { in: paymentTicketIds } } });
-  await prisma.supportLink.deleteMany({ where: { ticketId: { in: paymentTicketIds } } });
-  await prisma.supportTicket.deleteMany({ where: { id: { in: paymentTicketIds } } });
-  await prisma.outboxEvent.deleteMany({ where: { aggregateId: { in: paymentTicketIds } } });
+  const fixtureTickets = await prisma.supportTicket.findMany({ where: { OR: [
+    { organizationId: { in: fixture.buyerIds }, category: { in: ["PAYMENT_REVIEW", "CONVERSATION"] } },
+    ...(fixture.supplierId ? [{ organizationId: fixture.supplierId, category: "PICKUP_REPLACEMENT_EXPIRED" }] : []),
+  ] }, select: { id: true } });
+  const fixtureTicketIds = fixtureTickets.map(ticket => ticket.id);
+  await prisma.supportMessage.deleteMany({ where: { ticketId: { in: fixtureTicketIds } } });
+  await prisma.supportLink.deleteMany({ where: { ticketId: { in: fixtureTicketIds } } });
+  await prisma.supportTicket.deleteMany({ where: { id: { in: fixtureTicketIds } } });
+  await prisma.outboxEvent.deleteMany({ where: { aggregateId: { in: fixtureTicketIds } } });
   await prisma.notification.deleteMany({ where: { recipientOrganizationId: { in: [...fixture.buyerIds, ...(fixture.supplierId ? [fixture.supplierId] : [])] } } });
   await prisma.uploadAsset.deleteMany({ where: { organizationId: { in: fixture.buyerIds } } });
   if (

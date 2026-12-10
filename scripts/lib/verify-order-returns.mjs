@@ -332,6 +332,8 @@ export async function verifyOrderReturns({ prisma, workflow, cases, pickup, crea
 
   await verifyPickupReplacement({ prisma, read, createReplacementPickup, pickupShipment, prepare, send, readShipment, transit, command,
     buyer, supplierContext, logistics, replacementOffer, request, execute, reject, assert });
+  await verifyPickupReplacementExpiry({ prisma, read, createReplacementPickup, pickupShipment, prepare, transit, command,
+    supplierContext, replacementOffer, request, reject, assert });
 }
 
 async function verifyPickupReplacement({ prisma, read, createReplacementPickup, pickupShipment, prepare, send, readShipment, transit, command,
@@ -407,4 +409,82 @@ async function verifyPickupReplacement({ prisma, read, createReplacementPickup, 
   assert(reorderedCart.items.length === 2 && reorderedCart.items.find(item => item.offerId === replacementOffer.offerId)?.quantity.eq(1) &&
     reorderedCart.items.find(item => item.offerId === original.offerId)?.quantity.eq(2), "Reorder omitted the approved replacement or restored the defective unit");
   console.log("P08 T11 replacement: different offer, price and stock revalidation, lot traceability, tenant roles, concurrent consent, 2+1 receipt and unchanged invoice PASS");
+}
+
+async function verifyPickupReplacementExpiry({ prisma, read, createReplacementPickup, pickupShipment, prepare, transit, command,
+  supplierContext, replacementOffer, request, reject, assert }) {
+  const { OrderProposalTimersService } = require("../../apps/api/dist/src/modules/commerce/order-proposal-timers.service.js");
+  const timer = new OrderProposalTimersService(prisma);
+  const paid = await createReplacementPickup(69);
+  const shipment = await pickupShipment(paid, 3);
+  await prepare(shipment);
+  const orderId = paid.order.id, where = { supplierOrderId: orderId };
+  const path = `/supplier-orders/${orderId}/workflow`;
+  const seller = { userId: supplierContext.actorId, organizationId: supplierContext.organizationId };
+  const post = (identity, body) => request(path, { method: "POST", identity, body });
+  const original = await read(paid);
+  const originalStock = await prisma.inventoryBalance.findUniqueOrThrow({ where: { id: paid.balanceId } });
+  const alternateStock = await prisma.inventoryBalance.findUniqueOrThrow({ where: { id: replacementOffer.balanceId } });
+  const proposal = { action: "PROPOSE_PICKUP_DEFECT_REPLACEMENT", orderItemId: paid.item.id, replacementOfferId: replacementOffer.offerId,
+    reason: "Synthetic expired replacement", readyAt: new Date(Date.now() + 72 * 3_600_000).toISOString() };
+  const publishedAfter = Date.now();
+  assert((await post(seller, await command(paid, proposal))).status === 201, "Expiry fixture did not publish a replacement");
+  const active = await read(paid);
+  const first = active.pickupDefectWait.replacementResponse;
+  const deadline = Date.parse(first.deadlineAt);
+  assert(first.revision === 1 && deadline >= publishedAfter + 86_400_000 && deadline <= Date.now() + 86_400_000, "Replacement response window is not 24 continuous hours");
+  const tickets = () => prisma.supportTicket.findMany({ where: { number: { startsWith: `PICKUP-REPLACEMENT-${orderId}-` } } });
+  await timer.processPickupReplacement(orderId, new Date(deadline - 1));
+  assert((await tickets()).length === 0 && (await read(paid)).pickupDefectWait.status === "PROPOSED", "Replacement expired before its deadline");
+
+  // Make the API clock reach the same boundary as the timer without requiring wall-clock waits.
+  const elapsedDeadline = new Date(Date.now() - 1000);
+  await prisma.pickupDefectWait.update({ where, data: { replacementDeadlineAt: elapsedDeadline } });
+  const decide = await command(paid, { action: "DECIDE_PICKUP_DEFECT_REPLACEMENT", revision: 1, accepted: true });
+  const failingDb = { $transaction: callback => prisma.$transaction(tx => callback(new Proxy(tx, { get(target, key) {
+    if (key === "supportLink") return { create() { throw new Error("Synthetic expiry link failure"); } };
+    return Reflect.get(target, key);
+  } }))) };
+  let rolledBack;
+  try { await new OrderProposalTimersService(failingDb).processPickupReplacement(orderId, elapsedDeadline); }
+  catch (error) { rolledBack = error.message; }
+  assert(rolledBack === "Synthetic expiry link failure" && (await tickets()).length === 0 && (await read(paid)).version === active.version &&
+    (await read(paid)).pickupDefectWait.status === "PROPOSED", "Failed expiry persisted a partial operator task or updated the order");
+
+  const [late] = await Promise.all([post(paid.purchaser, decide), timer.processPickupReplacement(orderId, elapsedDeadline),
+    new OrderProposalTimersService(prisma).processPickupReplacement(orderId, new Date(+elapsedDeadline + 1))]);
+  assert(late.status === 409, "Clinic accepted an expired proposal concurrently with the worker");
+  await timer.tick(new Date());
+  const [ticket, duplicate] = await tickets();
+  assert(ticket?.status === "OPEN" && !duplicate && ticket.category === "PICKUP_REPLACEMENT_EXPIRED" &&
+    await prisma.supportLink.count({ where: { ticketId: ticket.id, entityId: orderId } }) === 1 &&
+    await prisma.outboxEvent.count({ where: { aggregateId: ticket.id, eventType: "SupportTicketCreated" } }) === 1,
+    "Expiry/restart did not retain a single linked operator task");
+  assert(await prisma.notification.count({ where: { aggregateId: orderId, eventType: "PickupDefectReplacementExpired" } }) === 2,
+    "Expiry did not notify both parties exactly once");
+  const expired = await read(paid);
+  assert(expired.pickupDefectWait.status === "EXPIRED" && expired.version === active.version + 1 && expired.status === original.status &&
+    expired.paymentStatus === "PAID" && expired.invoiceDocumentId === paid.invoiceId && expired.returns.length === 0 &&
+    expired.paymentSummary.confirmedAmountMinor === "450000" && expired.order.items.length === 1 && expired.order.items[0].acceptedQuantity.eq(3) &&
+    JSON.stringify(expired.order.agreedProposalSnapshot) === JSON.stringify(original.order.agreedProposalSnapshot), "Expiry changed the paid order");
+  assert((await prisma.inventoryBalance.findUniqueOrThrow({ where: { id: paid.balanceId } })).quantityAvailable.eq(originalStock.quantityAvailable) &&
+    (await prisma.inventoryBalance.findUniqueOrThrow({ where: { id: replacementOffer.balanceId } })).quantityAvailable.eq(alternateStock.quantityAvailable), "Expiry changed stock");
+  await reject(() => transit(shipment, "DISPATCHED"), 409, "Expiry released paid pickup handoff");
+
+  const republish = await command(paid, { ...proposal, reason: "Synthetic fresh replacement after expiry" });
+  const fresh = await post(seller, republish);
+  assert(fresh.status === 201 && (await post(seller, republish)).body.eventId === fresh.body.eventId, "Supplier could not recheck and republish after expiry");
+  const next = (await read(paid)).pickupDefectWait;
+  assert(next.status === "PROPOSED" && next.replacementResponse.revision === 2 && Date.parse(next.replacementResponse.deadlineAt) > +elapsedDeadline,
+    "Republished offer did not get a fresh response window");
+  assert((await post(paid.purchaser, await command(paid, { action: "DECIDE_PICKUP_DEFECT_REPLACEMENT", revision: 1, accepted: true }))).status === 409,
+    "Stale replacement revision accepted against the new order version");
+  const agreeNew = await command(paid, { action: "DECIDE_PICKUP_DEFECT_REPLACEMENT", revision: 2, accepted: true });
+  assert((await post(paid.purchaser, agreeNew)).status === 201, "Clinic could not accept the new replacement version");
+  await timer.processPickupReplacement(orderId, new Date(next.replacementResponse.deadlineAt));
+  assert((await read(paid)).pickupDefectWait.status === "STOCK_SECURED" && (await tickets()).length === 1,
+    "Timer changed an accepted replacement or opened a ticket for version 2");
+  const audit = await prisma.auditLog.findFirstOrThrow({ where: { entityId: orderId, action: "order.pickup_replacement.expired" } });
+  assert(audit.after.revision === 1 && audit.after.replacement.offerId === replacementOffer.offerId, "Republishing lost the expired terms");
+  console.log("P08 14A expiry: 24 h, boundary, rollback, concurrent/late consent, one operator case, paid hold, versioned republication PASS");
 }

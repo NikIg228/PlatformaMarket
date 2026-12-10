@@ -77,7 +77,9 @@ export class OrderWorkflowService {
       ...(wait ? { pickupDefectWait: { status: wait.status, orderItemId: wait.orderItemId, quantity: wait.quantity.toString(), reason: wait.reason,
         originalReadyAt: wait.originalReadyAt.toISOString(), proposedReadyAt: wait.proposedReadyAt.toISOString(),
         acceptedAt: wait.acceptedAt?.toISOString() ?? null, stockSecuredAt: wait.stockSecuredAt?.toISOString() ?? null,
-        ...(wait.replacement ? { replacement: pickupDefectReplacementSchema.parse(wait.replacement) } : {}) } } : {}),
+        ...(wait.replacement ? { replacement: pickupDefectReplacementSchema.parse(wait.replacement) } : {}),
+        ...(wait.replacementRevision && wait.replacementDeadlineAt ? { replacementResponse: { revision: wait.replacementRevision,
+          deadlineAt: wait.replacementDeadlineAt.toISOString() } } : {}) } } : {}),
       canProposePaidPart: paidPartAvailable(order, paidParts, new Date()) && !paidParts.some(part => part.status === "PENDING") &&
         !reductions.some(part => part.status === "PENDING") && !returns.some(value => !closedReturnStatuses.includes(value.status)),
       paidParts: paidParts.map(({ id, status, amountMinor, deliveryAmountMinor, itemsSnapshot }) => ({ id, status, amountMinor, deliveryAmountMinor, items: itemsSnapshot })),

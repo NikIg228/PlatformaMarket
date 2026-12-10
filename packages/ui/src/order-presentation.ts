@@ -54,7 +54,8 @@ export function orderOverview(data: OrderWorkflowResponse, supplier: boolean) {
   else if (data.status === "DELIVERED") { title = "Заказ выполнен"; description = "Получение товаров подтверждено. Документы и история доступны ниже."; tab = "documents"; }
   else if (waitingForPickup) {
     title = "Выдача приостановлена";
-    description = wait.replacement ? wait.status === "DECLINED" ? "Замена отклонена. Уточните дальнейшие действия в поддержке."
+    description = wait.status === "EXPIRED" ? "Клиника не ответила в срок. Оплата сохранена, Market подключился к решению."
+      : wait.replacement ? wait.status === "DECLINED" ? "Замена отклонена. Уточните дальнейшие действия в поддержке."
       : supplier ? "Ожидаем решения клиники по замене." : "Проверьте товар на замену, цену и срок самовывоза."
       : wait.status === "AWAITING_STOCK" ? "Новый срок согласован. Нужно закрепить годный товар."
       : wait.status === "DECLINED" ? "Новый срок отклонён. Уточните дальнейшие действия в поддержке."

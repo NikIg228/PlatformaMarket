@@ -39,7 +39,8 @@ export class WorkspaceReadsService {
     return { ...result, items: result.items.map(({ _count, transferClaims, manualReturns, manualInvoiceDocumentId, proposalState, pickupDefectWait: wait, ...row }) => {
       const terminal = ["CANCELLED", "REJECTED", "DELIVERED"].includes(row.status);
       const defectHold = manualReturns.some(value => value.kind === "PICKUP_DEFECT" && ["REQUESTED", "DEFECT_PROPOSAL_DECLINED"].includes(value.status));
-      const nextAction = wait && pickupDefectWaitHoldStatuses.includes(wait.status) ? wait.replacement ? "Посмотреть предложение замены" : "Посмотреть предложение о сроке выдачи"
+      const nextAction = wait?.status === "EXPIRED" ? "Посмотреть истёкшее предложение замены"
+        : wait && pickupDefectWaitHoldStatuses.includes(wait.status) ? wait.replacement ? "Посмотреть предложение замены" : "Посмотреть предложение о сроке выдачи"
         : defectHold ? "Посмотреть предложение по браку" : manualReturns.length ? "Посмотреть возврат" : terminal ? null
         : row.paymentStatus === "UNPAID" && proposalState === "REVIEW_REQUIRED" ? role === "supplier" ? "Актуализировать условия" : "Ожидаем актуализацию поставщика"
         : row.paymentStatus === "UNPAID" && proposalState === "PENDING" ? role === "buyer" ? "Согласовать условия" : "Ожидаем согласование клиники"

@@ -46,6 +46,15 @@ describe("order presentation invariants", () => {
     const result = orderOverview(data("PARTIALLY_FULFILLED", { paymentStatus: "PAID" }), false);
     expect(result.steps.at(-1)?.state).not.toBe("done"); expect(result.title).toBe("Заказ получен частично");
   });
+  it("keeps paid pickup held after a replacement offer expires", () => {
+    const readyAt = "2026-12-12T06:00:00.000Z";
+    const expired = data("READY_TO_SHIP", { paymentStatus: "PAID", pickupDefectWait: {
+      status: "EXPIRED", originalReadyAt: readyAt, proposedReadyAt: "2026-12-13T06:00:00.000Z", acceptedAt: null,
+    } });
+    for (const supplier of [true, false]) expect(orderOverview(expired, supplier)).toMatchObject({
+      title: "Выдача приостановлена", tab: "returns", handoffOnHold: true, pickupReadyAt: readyAt, payment: { label: "Оплачено" },
+    });
+  });
   it("handles Russian item counts", () => {
     expect([1, 2, 11, 21, 112].map(orderItemCount)).toEqual(["1 позиция", "2 позиции", "11 позиций", "21 позиция", "112 позиций"]);
   });

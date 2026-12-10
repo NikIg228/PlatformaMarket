@@ -13,9 +13,9 @@ import { DmFeedback } from "./primitives";
 export type ReplacementOfferLookup = (query: WorkspaceOfferQuery) => Promise<WorkspaceOfferPage>;
 type ActionProps = { data: OrderWorkflowResponse; busy: boolean; perform: (action: WorkflowAction) => Promise<void> };
 
-export function PickupReplacementForm({ data, busy, perform, lookup }: ActionProps & { lookup: ReplacementOfferLookup }) {
+export function PickupReplacementForm({ data, busy, perform, lookup, retryItemId }: ActionProps & { lookup: ReplacementOfferLookup; retryItemId?: string }) {
   const originals = data.order.items.filter(item => Number(item.acceptedQuantity) >= 1);
-  const [originalId, setOriginalId] = useState(originals.length === 1 ? originals[0].id : "");
+  const [originalId, setOriginalId] = useState(retryItemId ?? (originals.length === 1 ? originals[0].id : ""));
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<WorkspaceOffer[] | null>(null);
   const [selection, setSelection] = useState("");
@@ -55,7 +55,7 @@ export function PickupReplacementForm({ data, busy, perform, lookup }: ActionPro
   }
   return <>
     <DmField label={{ htmlFor: originalControl, children: "Какую позицию заменить" }} hint="Можно заменить одну единицу по той же цене.">
-      <DmSelect id={originalControl} value={originalId} disabled={busy} onChange={event => { setOriginalId(event.target.value); setSelection(""); }}>
+      <DmSelect id={originalControl} value={originalId} disabled={busy || Boolean(retryItemId)} onChange={event => { setOriginalId(event.target.value); setSelection(""); }}>
         <option value="">Выберите позицию</option>
         {originals.map(item => <option key={item.id} value={item.id}>{item.offer?.productVariant.product.canonicalName ?? "Товар"}</option>)}
       </DmSelect>
@@ -76,7 +76,9 @@ export function PickupReplacementForm({ data, busy, perform, lookup }: ActionPro
     <DmField label="Дата и время готовности аналога" hint="Время Казахстана (UTC+5)">
       <DmInput type="datetime-local" disabled={busy} value={readyAt} onChange={(_, field) => setReadyAt(field.value)} />
     </DmField>
-    <DmButton disabled={busy || !replacement || reason.trim().length < 3 || !date || !Number.isFinite(date.getTime())} onClick={submit}>Предложить замену</DmButton>
+    <DmButton disabled={busy || !replacement || reason.trim().length < 3 || !date || !Number.isFinite(date.getTime())} onClick={submit}>
+      {retryItemId ? "Отправить новое предложение" : "Предложить замену"}
+    </DmButton>
   </>;
 }
 
@@ -86,12 +88,14 @@ const replacementStatus: Record<DefectProposal["status"], string> = {
   DECLINED: "Клиника отклонила замену. Выдача остаётся приостановленной.",
   AWAITING_STOCK: "Выдача приостановлена до закрепления товара.",
   STOCK_SECURED: "Замена согласована, аналог закреплён.",
+  EXPIRED: "Предложение истекло. Выдача приостановлена, оплата сохранена. Market подключился к решению.",
 };
 
 export function PickupReplacementCard({ data, busy, perform, proposal, canDecide }: ActionProps & {
   proposal: DefectProposal & { replacement: NonNullable<DefectProposal["replacement"]> }; canDecide: boolean;
 }) {
   const replacement = proposal.replacement;
+  const response = proposal.replacementResponse;
   const original = data.order.items.find(item => item.id === proposal.orderItemId);
   return <article>
     <h3>Замена товара из-за брака</h3>
@@ -105,11 +109,14 @@ export function PickupReplacementCard({ data, busy, perform, proposal, canDecide
       <dt>Прежний срок готовности</dt><dd><time dateTime={proposal.originalReadyAt}>{formatPickupReadyAt(proposal.originalReadyAt)}</time></dd>
       <dt>{proposal.acceptedAt ? "Согласованный срок готовности" : "Предложенный срок готовности"}</dt>
       <dd><time dateTime={proposal.proposedReadyAt}>{formatPickupReadyAt(proposal.proposedReadyAt)}</time></dd>
+      {response ? <>
+        <dt>Срок ответа на предложение</dt><dd><time dateTime={response.deadlineAt}>{formatPickupReadyAt(response.deadlineAt)}</time></dd>
+      </> : null}
     </dl>
     {proposal.acceptedAt && original ? <p>Исходный товар к выдаче: {original.acceptedQuantity} ед.</p> : null}
     {canDecide && proposal.status === "PROPOSED" ? <div className="dm-order-actions">
-      <DmButton appearance="primary" disabled={busy} onClick={() => void perform({ action: "DECIDE_PICKUP_DEFECT_REPLACEMENT", accepted: true })}>Согласовать замену</DmButton>
-      <DmButton disabled={busy} onClick={() => void perform({ action: "DECIDE_PICKUP_DEFECT_REPLACEMENT", accepted: false })}>Отклонить замену</DmButton>
+      <DmButton appearance="primary" disabled={busy} onClick={() => void perform({ action: "DECIDE_PICKUP_DEFECT_REPLACEMENT", accepted: true, revision: response?.revision })}>Согласовать замену</DmButton>
+      <DmButton disabled={busy} onClick={() => void perform({ action: "DECIDE_PICKUP_DEFECT_REPLACEMENT", accepted: false, revision: response?.revision })}>Отклонить замену</DmButton>
     </div> : null}
     {proposal.status === "DECLINED" ? <p>Чтобы согласовать дальнейшие действия, обратитесь в поддержку.</p> : null}
   </article>;

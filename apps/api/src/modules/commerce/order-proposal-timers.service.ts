@@ -3,11 +3,13 @@ import { Cron } from "@nestjs/schedule";
 import { PrismaService } from "../../platform/prisma/prisma.service";
 import { BackgroundQueueService } from "../../platform/jobs/background-queue.service";
 import { proposalReminderDue } from "./order-proposal-rules";
+import { expirePickupReplacement } from "./order-pickup-replacement-expiry";
 
 @Injectable()
 export class OrderProposalTimersService implements OnModuleInit {
   private running = false;
   private afterId: string | null = null;
+  private afterReplacementId: string | null = null;
   private readonly logger = new Logger(OrderProposalTimersService.name);
   constructor(private readonly prisma: PrismaService, private readonly queue: BackgroundQueueService) {}
   onModuleInit() { this.queue.register("orders.proposals", async () => this.tick()); }
@@ -19,6 +21,16 @@ export class OrderProposalTimersService implements OnModuleInit {
     if (this.running) return;
     this.running = true;
     try {
+      const dueReplacements = () => this.prisma.pickupDefectWait.findMany({ where: { status: "PROPOSED", replacementDeadlineAt: { lte: now },
+        ...(this.afterReplacementId ? { supplierOrderId: { gt: this.afterReplacementId } } : {}) },
+        orderBy: { supplierOrderId: "asc" }, take: 100, select: { supplierOrderId: true } });
+      let replacements = await dueReplacements();
+      if (!replacements.length && this.afterReplacementId) { this.afterReplacementId = null; replacements = await dueReplacements(); }
+      for (const { supplierOrderId } of replacements) {
+        try { await this.processPickupReplacement(supplierOrderId, now); }
+        catch (error) { this.logger.error(`Pickup replacement timer failed: ${error instanceof Error ? error.name : "Error"}`); }
+        this.afterReplacementId = supplierOrderId;
+      }
       const batch = () => this.prisma.orderProposal.findMany({ where: { status: "PENDING", ...(this.afterId ? { id: { gt: this.afterId } } : {}) }, orderBy: { id: "asc" }, take: 100, select: { id: true, supplierOrderId: true } });
       let proposals = await batch();
       if (!proposals.length && this.afterId) { this.afterId = null; proposals = await batch(); }
@@ -28,6 +40,14 @@ export class OrderProposalTimersService implements OnModuleInit {
         this.afterId = proposal.id;
       }
     } finally { this.running = false; }
+  }
+  async processPickupReplacement(orderId: string, now: Date) {
+    return this.prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM "SupplierOrder" WHERE id = ${orderId}::uuid FOR UPDATE`;
+      const order = await tx.supplierOrder.findUnique({ where: { id: orderId }, include: { pickupDefectWait: true } });
+      if (order?.pickupDefectWait && !["CANCELLED", "REJECTED", "DELIVERED"].includes(order.status))
+        await expirePickupReplacement(tx, order, order.pickupDefectWait, now);
+    });
   }
   async processOrder(orderId: string, now = new Date()) {
     return this.prisma.$transaction(async tx => {

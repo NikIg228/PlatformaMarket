@@ -5,8 +5,8 @@ import { paymentReviewStatusSchema, paymentSummarySchema, paymentReductionLineSc
 import { defectProposalLineSchema, orderReturnSchema, returnKindSchema, returnLineSchema } from "./order-returns.js";
 
 const command = { expectedVersion: z.number().int().positive(), idempotencyKey: z.string().uuid() };
-const pickupDefectWaitStatus = z.enum(["PROPOSED", "DECLINED", "AWAITING_STOCK", "STOCK_SECURED"]);
-export const pickupDefectWaitHoldStatuses: string[] = ["PROPOSED", "DECLINED", "AWAITING_STOCK"];
+const pickupDefectWaitStatus = z.enum(["PROPOSED", "DECLINED", "AWAITING_STOCK", "STOCK_SECURED", "EXPIRED"]);
+export const pickupDefectWaitHoldStatuses: string[] = ["PROPOSED", "DECLINED", "AWAITING_STOCK", "EXPIRED"];
 export const pickupDefectReplacementSchema = z.object({
   offerId: z.uuid(), productVariantId: z.uuid(), offerVersion: z.number().int().positive(),
   originalName: z.string(), name: z.string(), sku: z.string().nullable(), unit: z.string().nullable(),
@@ -16,6 +16,7 @@ const pickupDefectWaitSchema = defectProposalLineSchema.extend({
   status: pickupDefectWaitStatus, reason: z.string(), originalReadyAt: z.iso.datetime(), proposedReadyAt: z.iso.datetime(),
   acceptedAt: z.iso.datetime().nullable(), stockSecuredAt: z.iso.datetime().nullable(),
   replacement: pickupDefectReplacementSchema.optional(),
+  replacementResponse: z.object({ revision: z.number().int().positive(), deadlineAt: z.iso.datetime() }).optional(),
 });
 const tripNumber = z.union([z.literal(1), z.literal(2)]);
 const platformaCarrierStatus = z.enum(["BOOKED", "IN_TRANSIT", "HANDED_OVER", "CANCELLED"]);
@@ -50,7 +51,7 @@ export const orderWorkflowCommandSchema = z.discriminatedUnion("action", [
   z.object({ ...command, action: z.literal("SECURE_PICKUP_DEFECT_STOCK") }),
   z.object({ ...command, action: z.literal("PROPOSE_PICKUP_DEFECT_REPLACEMENT"), orderItemId: z.uuid(),
     replacementOfferId: z.uuid(), reason: z.string().trim().min(3).max(2000), readyAt: z.iso.datetime() }),
-  z.object({ ...command, action: z.literal("DECIDE_PICKUP_DEFECT_REPLACEMENT"), accepted: z.boolean() }),
+  z.object({ ...command, action: z.literal("DECIDE_PICKUP_DEFECT_REPLACEMENT"), accepted: z.boolean(), revision: z.number().int().positive().optional() }),
   z.object({ ...command, action: z.literal("SEND_RETURN_GOODS"), returnId: z.uuid() }),
   z.object({ ...command, action: z.literal("RECEIVE_RETURN_GOODS"), returnId: z.uuid() }),
   z.object({ ...command, action: z.literal("SEND_MANUAL_REFUND"), returnId: z.uuid(), documentId: z.uuid() }),

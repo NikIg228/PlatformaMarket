@@ -15,6 +15,7 @@ import { resolveCartOffer } from "./resolve-cart-offer";
 type Command = Extract<OrderWorkflowCommand, { action: "PROPOSE_PICKUP_DEFECT_REPLACEMENT" | "DECIDE_PICKUP_DEFECT_REPLACEMENT" }>;
 type Dependencies = { agreements: Pick<MarketplaceAgreementsService, "assertActive">; compliance: Pick<ComplianceService, "assertOfferAllowed"> };
 const quantity = new Prisma.Decimal(1);
+const responseWindowMs = 24 * 60 * 60 * 1000;
 
 function conflict(message: string): never {
   throw new ConflictException({ code: "PICKUP_DEFECT_REPLACEMENT_CONFLICT", message });
@@ -59,18 +60,27 @@ export async function pickupDefectReplacement(tx: Prisma.TransactionClient, orde
   context: SupplierActorContext, now: Date, dependencies: Dependencies): Promise<Prisma.SupplierOrderUpdateInput> {
   const proposal = order.pickupDefectWait;
   if (input.action === "PROPOSE_PICKUP_DEFECT_REPLACEMENT") {
-    if (proposal || await tx.orderManualReturn.count({ where: { supplierOrderId: order.id, status: { notIn: closedReturnStatuses } } }))
+    if ((proposal && proposal.status !== "EXPIRED") || await tx.orderManualReturn.count({ where: { supplierOrderId: order.id, status: { notIn: closedReturnStatuses } } }))
       conflict("По заказу уже есть предложение по браку или открытое обращение.");
+    if (proposal && proposal.orderItemId !== input.orderItemId) conflict("Опубликуйте новое предложение по той же бракованной позиции.");
     const originalReadyAt = await assertPaidDefectPickup(tx, order);
     const proposedReadyAt = new Date(input.readyAt);
     if (proposedReadyAt < originalReadyAt || proposedReadyAt <= now) conflict("Укажите будущий срок готовности не раньше исходного.");
     const { item } = paidDefectItem(order, input.orderItemId, quantity);
     const { terms } = await loadReplacement(tx, order, item, input.replacementOfferId, proposedReadyAt, context, dependencies);
-    await tx.pickupDefectWait.create({ data: { supplierOrderId: order.id, orderItemId: item.id, reason: input.reason,
-      quantity, originalReadyAt, proposedReadyAt, replacement: terms } });
+    const publishedAt = new Date();
+    const replacementRevision = (proposal?.replacementRevision ?? 0) + 1;
+    const replacementDeadlineAt = new Date(publishedAt.getTime() + responseWindowMs);
+    const publication = { reason: input.reason, originalReadyAt, proposedReadyAt, replacement: terms,
+      replacementRevision, replacementDeadlineAt, replacementPublishedById: context.actorId!, status: "PROPOSED" };
+    if (proposal) await tx.pickupDefectWait.update({ where: { supplierOrderId: order.id }, data: publication });
+    else await tx.pickupDefectWait.create({ data: { ...publication, supplierOrderId: order.id, orderItemId: item.id, quantity } });
     return {};
   }
+  if (proposal?.replacementDeadlineAt && now >= proposal.replacementDeadlineAt && ["PROPOSED", "EXPIRED"].includes(proposal.status))
+    conflict("Срок ответа на предложение истёк. Дождитесь актуальных условий.");
   if (!proposal?.replacement || proposal.status !== "PROPOSED") conflict("Открытое предложение замены не найдено.");
+  if ((input.revision ?? 1) !== (proposal.replacementRevision ?? 1)) conflict("Предложение замены обновилось. Проверьте актуальные условия.");
   if (!input.accepted) {
     await tx.pickupDefectWait.update({ where: { supplierOrderId: order.id }, data: { status: "DECLINED" } });
     return {};

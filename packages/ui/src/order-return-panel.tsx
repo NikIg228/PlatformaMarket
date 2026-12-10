@@ -4,7 +4,7 @@ import { DmSelect, DmFileInput, DmCheckbox } from "./controls";
 import { useId, useRef, useState } from "react";
 import type { OrderReturn, OrderWorkflowResponse, UploadDocumentInput } from "@marketplace/schemas";
 import type { WorkflowAction } from "./order-workflow-command";
-import { DmButton } from "./actions";
+import { DmButton, DmDisclosureSummary } from "./actions";
 import { DmFeedback, Section } from "./primitives";
 import { DmField, DmInput } from "./controls";
 import { formatMoney } from "./money";
@@ -56,6 +56,14 @@ export function OrderReturnPanel(props: Props) {
     <p>Деньги возвращает поставщик. Получение подтверждает клиника.</p>
     {wait?.replacement ? <PickupReplacementCard {...props} proposal={{ ...wait, replacement: wait.replacement }}
       canDecide={buyer && canAct("DECIDE_PICKUP_DEFECT_REPLACEMENT")} /> : wait ? <PickupDefectWaitCard {...props} wait={wait} /> : null}
+    {supplier && wait?.status === "EXPIRED" && data.canRequestPartialCancellation && !open && props.api.workspaceOffers && canAct("PROPOSE_PICKUP_DEFECT_REPLACEMENT") ? (
+      <details>
+        <DmDisclosureSummary>Подготовить новое предложение</DmDisclosureSummary>
+        <div style={{ display: "grid", gap: "var(--dm-space-3)" }}>
+          <PickupReplacementForm data={data} busy={busy} perform={perform} lookup={query => props.api.workspaceOffers!(query)} retryItemId={wait.orderItemId} />
+        </div>
+      </details>
+    ) : null}
     {data.returns?.length ? data.returns.map(value => <ReturnCard key={value.id} {...props} value={value} />) : <p>Обращений по возврату пока нет.</p>}
     {supplier && !open && !waitHoldsPickup && data.canRequestPartialCancellation && canAct("PROPOSE_PICKUP_DEFECT_REDUCTION") ?
       <PickupDefectProposal data={data} busy={busy} perform={perform}
@@ -131,6 +139,7 @@ const pickupWaitLabels: Record<PickupWait["status"], string> = {
   DECLINED: "Клиника отклонила новый срок. Выдача остаётся приостановленной.",
   AWAITING_STOCK: "Срок согласован. Выдача приостановлена до закрепления годного товара.",
   STOCK_SECURED: "Годный товар закреплён. Заказ можно выдать в полном объёме.",
+  EXPIRED: "Предложение истекло. Выдача приостановлена.",
 };
 
 function PickupDefectWaitCard({ wait, data, busy, canAct, perform, organizationId }: Props & { wait: PickupWait }) {

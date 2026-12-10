@@ -1,8 +1,7 @@
 import { ConflictException } from "@nestjs/common";
 import { supplierOrderPayableMinor } from "./order-proposal-payment";
 import { Prisma } from "@prisma/client";
-import { agreedPickupAddress, defectReturnLineSchema, returnLineSchema, unagreedClosedReturnStatuses } from "@marketplace/schemas";
-import { orderItemPromotion } from "@marketplace/schemas/promotion-snapshot";
+import { agreedPickupAddress, defectReturnLineSchema, orderItemPromotion, returnLineSchema, unagreedClosedReturnStatuses } from "@marketplace/schemas";
 import type { OrderWorkflowCommand } from "@marketplace/schemas";
 import type { Order } from "./order-workflow.service";
 import type { SupplierActorContext } from "../suppliers/supplier-access.service";

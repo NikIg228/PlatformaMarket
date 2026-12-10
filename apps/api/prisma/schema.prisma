@@ -2999,10 +2999,14 @@ model PickupDefectWait {
   acceptedAt      DateTime?
   stockSecuredAt  DateTime?
   replacement     Json?
+  replacementRevision   Int?
+  replacementDeadlineAt DateTime?
+  replacementPublishedById String? @db.Uuid
   supplierOrder   SupplierOrder     @relation(fields: [supplierOrderId], references: [id], onDelete: Cascade)
   orderItem       SupplierOrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
 
   @@index([orderItemId])
+  @@index([status, replacementDeadlineAt, supplierOrderId], map: "PickupDefectWait_replacement_deadline_idx")
 }
 
 model CommerceMetricEvent {
