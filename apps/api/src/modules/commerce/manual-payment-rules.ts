@@ -4,8 +4,13 @@ type Money = { toString(): string };
 type Claim = { status: string; amountMinor: Money; receivedAmountMinor?: Money | null };
 export const maxMinorAmount = BigInt("99999999999999999999");
 
-export function manualPaymentSummary(total: Money, claims: readonly Claim[]): PaymentSummary {
-  const expected = BigInt(total.toString());
+export function partialCancellationRefundMinor(returns: readonly { kind: string; status: string; amountMinor: Money }[]) {
+  return returns.reduce((sum, record) => record.kind === "PARTIAL_CANCELLATION" &&
+    ["AGREED", "REFUND_SENT", "REFUND_RECEIVED"].includes(record.status) ? sum + BigInt(record.amountMinor.toString()) : sum, 0n);
+}
+
+export function manualPaymentSummary(total: Money, claims: readonly Claim[], partialCancellationMinor = 0n): PaymentSummary {
+  const expected = BigInt(total.toString()) + partialCancellationMinor;
   const confirmed = claims.filter(claim => claim.status === "CONFIRMED")
     .reduce((sum, claim) => sum + BigInt((claim.receivedAmountMinor ?? claim.amountMinor).toString()), BigInt(0));
   const remaining = expected > confirmed ? expected - confirmed : BigInt(0);

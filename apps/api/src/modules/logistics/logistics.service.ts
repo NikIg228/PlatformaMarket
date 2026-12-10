@@ -298,7 +298,7 @@ export class LogisticsService {
       if (currentShipment.resupplyDiscrepancyId && input.status !== "IN_TRANSIT") throw new ConflictException("Для допоставки доступна передача в пути; получение подтверждает клиника.");
       if (!shipmentCovered(currentOrder, currentShipment) || ["CANCELLED", "REJECTED", "DELIVERED", "RETURN_DISPUTE"].includes(currentOrder.status)) throw new ConflictException("Order can no longer be shipped");
       if (input.status === "DISPATCHED" && await tx.orderManualReturn.findFirst({
-        where: { supplierOrderId: currentOrder.id, kind: "CANCELLATION", status: "REQUESTED" },
+        where: { supplierOrderId: currentOrder.id, kind: { in: ["CANCELLATION", "PARTIAL_CANCELLATION"] }, status: "REQUESTED" },
         select: { id: true },
       })) throw new ConflictException("Передача приостановлена. Рассмотрите заявку клиники на отмену заказа.");
       if (["PLANNED", "PACKING", "READY", "DISPATCHED"].includes(input.status)) {

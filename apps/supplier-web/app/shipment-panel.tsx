@@ -106,7 +106,7 @@ export function ShipmentPanel({
   returns?: OrderReturn[];
 }) {
   const shipments = order.shipments ?? [];
-  const handoffHeld = returns?.some(value => value.kind === "CANCELLATION" && value.status === "REQUESTED");
+  const handoffHeld = returns?.some(value => ["CANCELLATION", "PARTIAL_CANCELLATION"].includes(value.kind) && value.status === "REQUESTED");
   const pickupAddress = agreedPickupAddress(order.agreedProposalSnapshot);
   const [selectedWarehouseId, setWarehouseId] = useState("");
   const legacy = shipmentPlanning(order, selectedWarehouseId);

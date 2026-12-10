@@ -27,7 +27,7 @@ export const orderWorkflowCommandSchema = z.discriminatedUnion("action", [
   z.object({ ...command, action: z.literal("CANCEL_PLATFORMA_DELIVERY"), tripNumber }),
   z.object({ ...command, action: z.literal("PROPOSE_PAID_PART"), items: z.array(paidPartLineSchema).min(1).max(500) }),
   z.object({ ...command, action: z.literal("DECIDE_PAID_PART"), partId: z.uuid(), accepted: z.boolean() }),
-  z.object({ ...command, action: z.literal("REQUEST_RETURN"), kind: returnKindSchema, reason: z.string().trim().min(3).max(2000), items: z.array(returnLineSchema).max(500).default([]) }),
+  z.object({ ...command, action: z.literal("REQUEST_RETURN"), kind: returnKindSchema, reason: z.string().trim().min(3).max(2000), items: z.array(returnLineSchema).max(500).default([]).describe("Required unique order lines for GOODS and PARTIAL_CANCELLATION. Empty for whole-order cancellation and overpayment.") }),
   z.object({ ...command, action: z.literal("DECIDE_RETURN"), returnId: z.uuid(), accepted: z.boolean(), reason: z.string().trim().min(3).max(2000) }),
   z.object({ ...command, action: z.literal("SEND_RETURN_GOODS"), returnId: z.uuid() }),
   z.object({ ...command, action: z.literal("RECEIVE_RETURN_GOODS"), returnId: z.uuid() }),
@@ -54,6 +54,7 @@ export const orderReservationStateSchema = z.object({ status: z.enum(["NONE", "A
 export const manualInvoiceReservationSchema = z.object({ dueAt: z.iso.datetime(), reviewUntil: z.iso.datetime().nullable(), releasedAt: z.iso.datetime().nullable(), timezone: z.string().optional() });
 export const orderWorkflowResponseSchema = z.object({ orderId: z.string().uuid(), order: supplierOrderResponseSchema, supplierContacts: supplierOrderContactsSchema.optional(), version: z.number().int(), status: z.string(), paymentStatus: z.string(), paymentChannel: z.enum(["CARD", "BANK_TRANSFER"]).optional(), invoiceDocumentId: z.string().uuid().nullable(), claims: z.array(orderTransferClaimSchema), events: z.array(orderWorkflowEventSchema), reservationState: orderReservationStateSchema.optional(), manualInvoiceReservation: manualInvoiceReservationSchema.optional(), paymentSummary: paymentSummarySchema.optional(), reductions: z.array(paymentReductionSchema).optional(), paymentReviewConfigured: z.boolean().optional(), returns: z.array(orderReturnSchema).optional(), paidParts: z.array(orderPaidPartSchema).optional(), canProposePaidPart: z.boolean().optional(),
   testWaybillSigning: z.literal(true).optional(),
+  canRequestPartialCancellation: z.boolean().optional().describe("A fully paid bank-transfer pickup is eligible for a pre-handoff partial cancellation request."),
   platformaDelivery: z.object({ recipientName: z.string(), enabled: z.boolean(), trips: z.array(platformaDeliveryProgressSchema) }).optional() });
 export const orderWorkflowResultSchema = z.object({ orderId: z.string().uuid(), version: z.number().int(), status: z.string(), paymentStatus: z.string(), eventId: z.string().uuid(), cartId: z.uuid().optional() });
 export type OrderWorkflowCommand = z.infer<typeof orderWorkflowCommandSchema>;

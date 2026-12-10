@@ -4,11 +4,11 @@ import { commerce } from "./verify-checkout-snapshot.mjs";
 import { verifyCommerceAnalytics } from "./verify-commerce-analytics.mjs";
 const require = createRequire(import.meta.url);
 
-export async function verifyOrderReturns({ prisma, workflow, cases, execute, proof, buyerContext, supplierContext, reject, assert, request, buyer }) {
+export async function verifyOrderReturns({ prisma, workflow, cases, pickup, execute, proof, buyerContext, supplierContext, reject, assert, request, buyer }) {
   const Logistics = require("../../apps/api/dist/src/modules/logistics/logistics.service.js").LogisticsService;
   const logistics = new Logistics(prisma);
   const [paid, cancellation, , , rejected, race] = cases;
-  const read = value => workflow.get(value.order.id, buyerContext);
+  const read = value => workflow.get(value.order.id, value.buyerContext ?? buyerContext);
   const latestReturn = async value => (await read(value)).returns.at(-1);
   const command = async (value, action) => ({ ...action, expectedVersion: (await read(value)).version, idempotencyKey: randomUUID() });
   const create = async (value, quantity, installation = false) => logistics.createShipment(value.order.id, { warehouseId: value.order.items[0].warehouseId,
@@ -21,15 +21,16 @@ export async function verifyOrderReturns({ prisma, workflow, cases, execute, pro
   const prepare = async shipment => { for (const state of ["PLANNED", "PACKING", "READY"]) await transit(shipment, state); };
   const send = async shipment => { await prepare(shipment); await transit(shipment, "DISPATCHED"); };
   const refund = async (value, record) => {
-    await reject(() => execute(value, { action: "RECEIVE_MANUAL_REFUND", returnId: record.id }, buyerContext), 409, "Receipt before sent");
-    const badProof = await proof(value, record.amountMinor.toString());
+    const recipient = value.buyerContext ?? buyerContext;
+    await reject(() => execute(value, { action: "RECEIVE_MANUAL_REFUND", returnId: record.id }, recipient), 409, "Receipt before sent");
+    const badProof = await proof(value, record.amountMinor.toString(), recipient.organizationId);
     await reject(() => execute(value, { action: "SEND_MANUAL_REFUND", returnId: record.id, documentId: badProof.id }), 409, "Buyer receipt used for refund");
     const doc = await proof(value, record.amountMinor.toString(), supplierContext.organizationId);
     await execute(value, { action: "SEND_MANUAL_REFUND", returnId: record.id, documentId: doc.id });
     assert((await latestReturn(value)).status === "REFUND_SENT", "Supplier fabricated refund receipt");
     await reject(() => execute(value, { action: "RECEIVE_MANUAL_REFUND", returnId: record.id }), 403, "Supplier received own refund");
     const receive = await command(value, { action: "RECEIVE_MANUAL_REFUND", returnId: record.id });
-    const results = await Promise.all([workflow.execute(value.order.id, receive, buyerContext), workflow.execute(value.order.id, receive, buyerContext)]);
+    const results = await Promise.all([workflow.execute(value.order.id, receive, recipient), workflow.execute(value.order.id, receive, recipient)]);
     assert(results[0].eventId === results[1].eventId && (await latestReturn(value)).status === "REFUND_RECEIVED", "Refund receipt replay failed");
   };
   await execute(paid, { action: "REQUEST_RETURN", kind: "OVERPAYMENT", reason: "Synthetic overpayment", items: [] }, buyerContext);
@@ -139,4 +140,34 @@ export async function verifyOrderReturns({ prisma, workflow, cases, execute, pro
   }
   console.log("CORE03: split/partial receipt, installation closure, refund stages/authority/exact amounts/replay, paid cancellation hold/stock/race, revalidated reorder PASS");
   await verifyCommerceAnalytics({ prisma, paid, cases, buyer, supplierContext, request, assert });
+
+  const pickupShipment = quantity => logistics.createShipment(pickup.order.id, { warehouseId: pickup.item.warehouseId,
+    method: "PICKUP", recipientName: "Synthetic buyer", items: [{ supplierOrderItemId: pickup.item.id, quantity }], fulfillmentSteps: [] }, supplierContext);
+  const original = await pickupShipment(3);
+  await prepare(original);
+  const partialCancellation = await command(pickup, { action: "REQUEST_RETURN", kind: "PARTIAL_CANCELLATION", reason: "Reduce unissued pickup",
+    items: [{ orderItemId: pickup.item.id, quantity: "1", condition: "Unissued" }] });
+  const requests = await Promise.all([workflow.execute(pickup.order.id, partialCancellation, pickup.buyerContext), workflow.execute(pickup.order.id, partialCancellation, pickup.buyerContext)]);
+  assert(requests[0].eventId === requests[1].eventId, "Partial cancellation request duplicated");
+  await reject(() => transit(original, "DISPATCHED"), 409, "Partial cancellation failed to hold pickup");
+  const record = await latestReturn(pickup);
+  assert(record.amountMinor.eq(pickup.item.unitPriceMinor), "Partial cancellation refund is not one paid unit");
+  const stock = () => prisma.inventoryBalance.findUniqueOrThrow({ where: { id: pickup.balanceId } });
+  const before = await stock();
+  const decision = await command(pickup, { action: "DECIDE_RETURN", returnId: record.id, accepted: true, reason: "One unit kept at warehouse" });
+  const decisions = await Promise.all([workflow.execute(pickup.order.id, decision, supplierContext), workflow.execute(pickup.order.id, decision, supplierContext)]);
+  const restored = await stock();
+  assert(decisions[0].eventId === decisions[1].eventId && restored.quantityOnHand.eq(before.quantityOnHand.plus(1)) &&
+    restored.quantityAvailable.eq(before.quantityAvailable.plus(1)) && restored.quantityReserved.eq(before.quantityReserved), "Partial cancellation did not restore exactly one paid unit");
+  assert((await readShipment(original)).status === "CANCELLED" && (await read(pickup)).paymentSummary.overpaidAmountMinor === "0", "Partial cancellation left the original shipment or duplicated the refund as overpayment");
+  await reject(() => pickupShipment(3), 409, "Overship after partial cancellation");
+  const remainder = await pickupShipment(2);
+  await send(remainder);
+  await execute(pickup, { action: "RECEIVE_SHIPMENT", shipmentId: remainder.id,
+    items: [{ shipmentItemId: remainder.items[0].id, deliveredQuantity: "2" }] }, pickup.buyerContext);
+  await refund(pickup, record);
+  const final = await read(pickup);
+  assert(final.status === "DELIVERED" && final.paymentStatus === "PAID" && final.returns.length === 1 && final.returns[0].status === "REFUND_RECEIVED", "Partial cancellation changes final payment or returns twice");
+  await reject(() => execute(pickup, { action: "REQUEST_RETURN", kind: "OVERPAYMENT", reason: "Duplicate partial cancellation", items: [] }, pickup.buyerContext), 409, "Refunded cancellation entered overpayment");
+  console.log("P08: cancel 1 of 3 paid pickup units, restore one, receive 2, and refund once under concurrent replay PASS");
 }

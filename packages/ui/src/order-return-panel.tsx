@@ -14,8 +14,14 @@ type Props = { data: OrderWorkflowResponse; organizationId: string; busy: boolea
   perform: (action: WorkflowAction) => Promise<void>; download: (id: string) => Promise<void>;
   api: { uploadDocument: (input: UploadDocumentInput) => Promise<{ id: string }> } };
 const statusLabels: Record<OrderReturn["status"], string> = { REQUESTED: "Ожидает решения поставщика", REJECTED: "Отклонён", AGREED: "Согласован", GOODS_SENT: "Товар отправлен обратно", GOODS_RECEIVED: "Поставщик получил товар", REFUND_SENT: "Деньги отправлены — ожидается подтверждение клиники", REFUND_RECEIVED: "Клиника подтвердила получение денег" };
-const kindLabels = { CANCELLATION: "Отмена после оплаты", GOODS: "Возврат товара", OVERPAYMENT: "Возврат переплаты", UNALLOCATED_TRANSFER: "Возврат нераспределённого перевода" };
-const requestKinds = ["CANCELLATION", "GOODS", "OVERPAYMENT"] as const;
+const kindLabels = { CANCELLATION: "Отмена после оплаты", PARTIAL_CANCELLATION: "Частичная отмена до выдачи", GOODS: "Возврат товара", OVERPAYMENT: "Возврат переплаты", UNALLOCATED_TRANSFER: "Возврат нераспределённого перевода" };
+const requestKinds = ["CANCELLATION", "PARTIAL_CANCELLATION", "GOODS", "OVERPAYMENT"] as const;
+const requestHints = {
+  CANCELLATION: "До отправки поставщик должен подтвердить остановку всего заказа. После отправки выберите возврат товара.",
+  PARTIAL_CANCELLATION: "Укажите количество для отмены. Поставщик согласует возврат денег, затем выдаст оставшийся товар.",
+  GOODS: "Укажите количество и состояние возвращаемых позиций. Поставщик согласует эти сведения и сумму по ценам заказа.",
+  OVERPAYMENT: "Сумма определяется остатком подтверждённой переплаты с учётом предыдущих возвратов.",
+};
 
 export function OrderReturnPanel(props: Props) {
   const { data, organizationId, busy, canAct, perform } = props;
@@ -26,21 +32,30 @@ export function OrderReturnPanel(props: Props) {
   const [conditions, setConditions] = useState<Record<string, string>>({});
   const kindId = useId();
   const open = data.returns?.some(value => !["REJECTED", "REFUND_RECEIVED"].includes(value.status));
-  const items = data.order.items.filter(item => quantities[item.id]?.trim() && quantities[item.id].trim() !== "0").map(item => ({ orderItemId: item.id, quantity: quantities[item.id].replace(",", "."), condition: conditions[item.id] ?? "" }));
-  const invalidLines = kind === "GOODS" && (!items.length || items.some(item => parseFulfillmentQuantity(item.quantity, data.order.items.find(line => line.id === item.orderItemId)?.acceptedQuantity ?? "0", false) === null || Number(item.quantity) > Number(data.order.items.find(line => line.id === item.orderItemId)?.acceptedQuantity ?? 0) || item.condition.trim().length < 3));
+  const partial = kind === "PARTIAL_CANCELLATION";
+  const needsLines = partial || kind === "GOODS";
+  const requestItems = needsLines ? data.order.items.flatMap(item => {
+    const quantity = quantities[item.id]?.trim().replace(",", ".");
+    if (!quantity || quantity === "0") return [];
+    return [{ orderItemId: item.id, quantity, condition: partial ? "Товар не выдан" : conditions[item.id] ?? "", limit: item.acceptedQuantity ?? "0" }];
+  }) : [];
+  const invalidLines = needsLines && (!requestItems.length || requestItems.some(item => parseFulfillmentQuantity(item.quantity, item.limit, false) === null || Number(item.quantity) > Number(item.limit) || item.condition.trim().length < 3));
+  const partialUnavailable = partial && !data.canRequestPartialCancellation;
+  const availableKinds = requestKinds.filter(key => key !== "PARTIAL_CANCELLATION" || data.canRequestPartialCancellation || partial);
   return <Section title="Отмена и возвраты">
     <p>Деньги возвращает поставщик. Получение подтверждает клиника.</p>
     {data.returns?.length ? data.returns.map(value => <ReturnCard key={value.id} {...props} value={value} />) : <p>Обращений по возврату пока нет.</p>}
     {buyer && !open && data.paymentSummary && data.paymentSummary.confirmedAmountMinor !== "0" && data.paymentStatus !== "REFUNDED" ? <div style={{ display: "grid", gap: "var(--dm-space-3)" }}>
-      <DmField label={{ htmlFor: kindId, children: "Причина обращения" }}><DmSelect id={kindId} disabled={busy} value={kind} onChange={event => setKind(event.target.value as typeof kind)}>{requestKinds.map(key => <option key={key} value={key}>{kindLabels[key]}</option>)}</DmSelect></DmField>
-      <p>{kind === "CANCELLATION" ? "До отправки поставщик должен подтвердить остановку всего заказа. После отправки выберите возврат товара." : kind === "GOODS" ? "Укажите количество и состояние возвращаемых позиций. Поставщик согласует эти сведения и сумму по ценам заказа." : "Сумма определяется остатком подтверждённой переплаты с учётом предыдущих возвратов."}</p>
-      {kind === "GOODS" ? data.order.items.map((item, index) => <div key={item.id}><p>{item.offer?.productVariant.product.canonicalName ?? `Позиция ${index + 1}`} · согласовано {item.acceptedQuantity}</p>
-        <DmField label={`Количество возврата, позиция ${index + 1}`}><DmInput disabled={busy} inputMode="decimal" maxLength={19} value={quantities[item.id] ?? ""} onChange={(_, value) => setQuantities(current => ({ ...current, [item.id]: value.value }))} /></DmField>
-        <DmField label={`Состояние товара, позиция ${index + 1}`}><DmInput disabled={busy} value={conditions[item.id] ?? ""} onChange={(_, value) => setConditions(current => ({ ...current, [item.id]: value.value }))} /></DmField>
+      <DmField label={{ htmlFor: kindId, children: "Причина обращения" }}><DmSelect id={kindId} disabled={busy} value={kind} onChange={event => setKind(event.target.value as typeof kind)}>{availableKinds.map(key => <option key={key} value={key}>{kindLabels[key]}</option>)}</DmSelect></DmField>
+      <p>{partialUnavailable ? "Условия заказа изменились. Выберите другое обращение." : requestHints[kind]}</p>
+      {needsLines ? data.order.items.map((item, index) => <div key={item.id}><p>{item.offer?.productVariant.product.canonicalName ?? `Позиция ${index + 1}`} · согласовано {item.acceptedQuantity}</p>
+        <DmField label={`Количество ${partial ? "для отмены" : "возврата"}, позиция ${index + 1}`}><DmInput disabled={busy || partialUnavailable} inputMode="decimal" maxLength={19} value={quantities[item.id] ?? ""} onChange={(_, value) => setQuantities(current => ({ ...current, [item.id]: value.value }))} /></DmField>
+        {!partial ? <DmField label={`Состояние товара, позиция ${index + 1}`}><DmInput disabled={busy} value={conditions[item.id] ?? ""} onChange={(_, value) => setConditions(current => ({ ...current, [item.id]: value.value }))} /></DmField> : null}
       </div>) : null}
       <DmField label="Причина и комментарий к возврату"><DmInput disabled={busy} value={reason} onChange={(_, value) => setReason(value.value)} /></DmField>
-      {invalidLines ? <p>Для каждой выбранной позиции укажите количество больше 0, не более согласованного, и состояние товара (не менее 3 символов).</p> : null}
-      <DmButton appearance="primary" disabled={busy || !canAct("REQUEST_RETURN") || reason.trim().length < 3 || invalidLines} onClick={() => void perform({ action: "REQUEST_RETURN", kind, reason, items: kind === "GOODS" ? items : [] })}>Отправить заявку на возврат</DmButton>
+      {invalidLines ? <p>{partial ? "Укажите количество больше 0 в пределах согласованного остатка по позиции." : "Для каждой выбранной позиции укажите количество больше 0, не более согласованного, и состояние товара (не менее 3 символов)."}</p> : null}
+      <DmButton appearance="primary" disabled={busy || !canAct("REQUEST_RETURN") || reason.trim().length < 3 || invalidLines || partialUnavailable}
+        onClick={() => void perform({ action: "REQUEST_RETURN", kind, reason, items: requestItems.map(({ orderItemId, quantity, condition }) => ({ orderItemId, quantity, condition })) })}>{partial ? "Запросить частичную отмену" : "Отправить заявку на возврат"}</DmButton>
     </div> : null}
   </Section>;
 }
@@ -58,8 +73,11 @@ function ReturnCard(props: Props & { value: OrderReturn }) {
   const fileId = useId();
   const lock = useRef(false);
   const hasRefundAction = supplier && value.status === (value.kind === "GOODS" ? "GOODS_RECEIVED" : "AGREED");
-  const awaitingCancellation = value.kind === "CANCELLATION" && value.status === "REQUESTED";
-  const awaitingRefund = value.kind === "CANCELLATION" && value.status === "AGREED";
+  const cancellation = ["CANCELLATION", "PARTIAL_CANCELLATION"].includes(value.kind);
+  const awaitingCancellation = cancellation && value.status === "REQUESTED";
+  const awaitingRefund = cancellation && value.status === "AGREED";
+  const acceptLabel = value.kind === "PARTIAL_CANCELLATION" ? "Согласовать частичную отмену и возврат"
+    : value.kind === "CANCELLATION" ? "Подтвердить остановку заказа и возврат" : "Согласовать условия и сумму";
   const send = async () => {
     if (!file || busy || lock.current || !canAct("SEND_MANUAL_REFUND")) return;
     const invalid = documentUploadFileError(file);
@@ -83,7 +101,7 @@ function ReturnCard(props: Props & { value: OrderReturn }) {
     {value.refundDocumentId ? <DmButton appearance="subtle" onClick={() => void props.download(value.refundDocumentId!)}>Скачать квитанцию возврата</DmButton> : null}
     {error ? <DmFeedback tone="danger" title="Квитанция не отправлена" description={error} /> : null}
     {supplier && value.status === "REQUESTED" ? <><DmField label="Комментарий к решению о возврате"><DmInput value={reason} disabled={busy} onChange={(_, field) => setReason(field.value)} /></DmField>
-      <DmButton appearance="primary" disabled={busy || !canAct("DECIDE_RETURN") || reason.trim().length < 3} onClick={() => void perform({ action: "DECIDE_RETURN", returnId: value.id, accepted: true, reason })}>{value.kind === "CANCELLATION" ? "Подтвердить остановку заказа и возврат" : "Согласовать условия и сумму"}</DmButton>
+      <DmButton appearance="primary" disabled={busy || !canAct("DECIDE_RETURN") || reason.trim().length < 3} onClick={() => void perform({ action: "DECIDE_RETURN", returnId: value.id, accepted: true, reason })}>{acceptLabel}</DmButton>
       <DmButton disabled={busy || !canAct("DECIDE_RETURN") || reason.trim().length < 3} onClick={() => void perform({ action: "DECIDE_RETURN", returnId: value.id, accepted: false, reason })}>Отклонить заявку</DmButton></> : null}
     {buyer && value.kind === "GOODS" && value.status === "AGREED" ? <DmButton disabled={busy || !canAct("SEND_RETURN_GOODS")} onClick={() => void perform({ action: "SEND_RETURN_GOODS", returnId: value.id })}>Подтвердить отправку товара обратно</DmButton> : null}
     {supplier && value.status === "GOODS_SENT" ? <><p>Подтверждайте получение только при совпадении количества и состояния с согласованным. При расхождении обратитесь в поддержку. Товар не возвращается в продажу автоматически.</p><DmButton disabled={busy || !canAct("RECEIVE_RETURN_GOODS")} onClick={() => void perform({ action: "RECEIVE_RETURN_GOODS", returnId: value.id })}>Подтвердить получение согласованного товара</DmButton></> : null}

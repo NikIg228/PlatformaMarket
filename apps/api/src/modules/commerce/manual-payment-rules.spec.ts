@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { manualPaymentSummary, workingMinutesElapsed } from "./manual-payment-rules";
+import { manualPaymentSummary, partialCancellationRefundMinor, workingMinutesElapsed } from "./manual-payment-rules";
 import type { SupplierPaymentPolicyFields } from "@marketplace/schemas";
 
 describe("manual payment ledger", () => {
@@ -14,6 +14,17 @@ describe("manual payment ledger", () => {
     expect(manualPaymentSummary("100", [{ status: "CONFIRMED", amountMinor: "100" }]).status).toBe("PAID");
     expect(manualPaymentSummary("100", [{ status: "NOT_RECEIVED", amountMinor: "100" }]).confirmedAmountMinor).toBe("0");
     expect(manualPaymentSummary("100", [{ status: "DISPUTED", amountMinor: "100" }]).status).toBe("DISPUTED");
+  });
+  it.each(["AGREED", "REFUND_SENT", "REFUND_RECEIVED"])("keeps partial cancellation in its own refund at %s", status => {
+    const refunds = partialCancellationRefundMinor([
+      { kind: "PARTIAL_CANCELLATION", status, amountMinor: "150000" },
+      { kind: "PARTIAL_CANCELLATION", status: "REJECTED", amountMinor: "50000" },
+      { kind: "PARTIAL_CANCELLATION", status: "REQUESTED", amountMinor: "20000" },
+    ]);
+    const summary = manualPaymentSummary("300000", [{ status: "CONFIRMED", amountMinor: "450000" }], refunds);
+    expect(summary).toEqual({ confirmedAmountMinor: "450000", remainingAmountMinor: "0", overpaidAmountMinor: "0", status: "PAID" });
+    const overpaid = manualPaymentSummary("300000", [{ status: "CONFIRMED", amountMinor: "460000" }], refunds);
+    expect(overpaid.overpaidAmountMinor).toBe("10000");
   });
 });
 

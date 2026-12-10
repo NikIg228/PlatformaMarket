@@ -18,13 +18,13 @@ import { InventoryService } from "../inventory/inventory.service";
 import { supplierCalendarSnapshot } from "./supplier-calendar.service";
 import { supplierInvoiceDeadline, supplierReviewDeadline } from "./supplier-calendar-rules";
 import { supplierCalendarFieldsSchema } from "@marketplace/schemas";
-import { manualPaymentSummary, maxMinorAmount } from "./manual-payment-rules";
+import { manualPaymentSummary, maxMinorAmount, partialCancellationRefundMinor } from "./manual-payment-rules";
 import { paymentPolicy } from "./supplier-payment-policy.service";
 import { createPaymentDispute, notifyPaymentReview } from "./payment-review.service";
 import { paymentReduction } from "./order-payment-reduction";
 import { refreshFulfillmentStatus } from "../logistics/order-fulfillment-state";
 import { shipmentCovered } from "../logistics/shipment-payment-coverage";
-import { manualReturn, manualReturnActions } from "./order-manual-return";
+import { canRequestPartialPickupCancellation, manualReturn, manualReturnActions } from "./order-manual-return";
 import { reorder } from "./order-reorder";
 import { metricFact, receivedGoodsSnapshot, recordReceiptMetrics } from "./commerce-metric-facts";
 import { recordAgentFirstReceipt } from "../onboarding/agent-receipt-window";
@@ -68,7 +68,8 @@ export class OrderWorkflowService {
         releasedAt: order.manualReserveReleasedAt?.toISOString() ?? null,
         timezone: supplierCalendarFieldsSchema.safeParse(order.manualInvoiceCalendar).data?.timezone,
       } : undefined,
-      paymentSummary: paymentAllocation ? undefined : manualPaymentSummary(supplierOrderPayableMinor(order), transferClaims), paymentReviewConfigured: Boolean(policy.policy),
+      paymentSummary: paymentAllocation ? undefined : manualPaymentSummary(supplierOrderPayableMinor(order), transferClaims, partialCancellationRefundMinor(returns)), paymentReviewConfigured: Boolean(policy.policy),
+      canRequestPartialCancellation: canRequestPartialPickupCancellation(order),
       canProposePaidPart: paidPartAvailable(order, paidParts, new Date()) && !paidParts.some(part => part.status === "PENDING") &&
         !reductions.some(part => part.status === "PENDING") && !returns.some(value => !["REJECTED", "REFUND_RECEIVED"].includes(value.status)),
       paidParts: paidParts.map(({ id, status, amountMinor, deliveryAmountMinor, itemsSnapshot }) => ({ id, status, amountMinor, deliveryAmountMinor, items: itemsSnapshot })),

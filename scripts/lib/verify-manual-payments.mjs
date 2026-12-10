@@ -15,7 +15,8 @@ export async function verifyManualPayments({ prisma, offers, supplierId, createB
   const buyerContext = { actorId: buyer.userId, organizationId: buyer.organizationId };
   const supplierContext = { actorId: primary.userId, organizationId: supplierId };
   const buyerRole = await prisma.role.findFirstOrThrow({ where: { organizationId: buyer.organizationId } });
-  await prisma.rolePermission.create({ data: { roleId: buyerRole.id, permissionId: (await prisma.permission.findUniqueOrThrow({ where: { code: "order.approve" } })).id } });
+  const approvePermission = await prisma.permission.findUniqueOrThrow({ where: { code: "order.approve" } });
+  await prisma.rolePermission.create({ data: { roleId: buyerRole.id, permissionId: approvePermission.id } });
   const supplierRole = await prisma.role.create({ data: { organizationId: supplierId, code: `${runId}-payment`, name: "Synthetic payment review",
     permissions: { create: ["order.confirm", "payment.transfer.confirm", "supplier.profile.manage"].map(code => ({ permission: { connect: { code } } })) } } });
   for (const person of [primary, backup]) await prisma.organizationMembership.create({ data: { organizationId: supplierId, userId: person.userId, status: "ACTIVE", roles: { create: { roleId: supplierRole.id } } } });
@@ -52,9 +53,9 @@ export async function verifyManualPayments({ prisma, offers, supplierId, createB
     await prisma.uploadAsset.create({ data: { organizationId: ownerId, purpose: "DOCUMENT", storageKey, originalName: "synthetic.pdf", safeName: "synthetic.pdf", declaredMime: "application/pdf", detectedMime: "application/pdf", sizeBytes: 1, checksumSha256, status: "CLEAN" } });
     return prisma.document.create({ data: { ownerOrganizationId: ownerId, supplierOrderId: value.order.id, kind: "PAYMENT_PROOF", format: "PDF", source: "UPLOADED", status: "GENERATED", title: "Synthetic payment proof", documentNumber: randomUUID(), amountMinor: amount, currency: "KZT", storageKey, checksumSha256, immutableAt: new Date() } });
   };
-  const report = async (value, amount) => {
-    const document = await proof(value, amount);
-    await execute(value, { action: "REPORT_TRANSFER", documentId: document.id, invoiceDocumentId: value.invoiceId, amountMinor: amount, paidAt: new Date().toISOString(), comment: "Synthetic transfer" }, buyerContext);
+  const report = async (value, amount, context = buyerContext) => {
+    const document = await proof(value, amount, context.organizationId);
+    await execute(value, { action: "REPORT_TRANSFER", documentId: document.id, invoiceDocumentId: value.invoiceId, amountMinor: amount, paidAt: new Date().toISOString(), comment: "Synthetic transfer" }, context);
     return prisma.orderTransferClaim.findFirstOrThrow({ where: { documentId: document.id } });
   };
   const summary = async value => (await workflow.get(value.order.id, buyerContext)).paymentSummary;
@@ -155,5 +156,26 @@ export async function verifyManualPayments({ prisma, offers, supplierId, createB
   const foreign = await request(`/supplier-orders/${racing.order.id}/workflow`, { identity: backup });
   assert(foreign.status === 404, "Foreign tenant read another order's ledger");
   console.log("Manual payments: policy permissions/CAS/replay, exact partial/extra amounts, bilateral reduction/history, dispute/hold, 15/30/60 dedup, rollback, optional transfer proof and concurrent confirmation PASS");
-  await verifyOrderReturns({ prisma, workflow, cases, execute, proof, buyerContext, supplierContext, reject, assert, request, buyer });
+
+  const pickupOffer = offers[2];
+  const pickupBuyer = await createBuyer(64);
+  const pickupBuyerContext = { actorId: pickupBuyer.userId, organizationId: pickupBuyer.organizationId };
+  const pickupBuyerRole = await prisma.role.findFirstOrThrow({ where: { organizationId: pickupBuyer.organizationId } });
+  await prisma.rolePermission.create({ data: { roleId: pickupBuyerRole.id, permissionId: approvePermission.id } });
+  const pickupCart = await createCartWithItem(pickupBuyer, pickupOffer.offerId, 3);
+  const pickupCheckout = await commerce(prisma).checkout(pickupCart.id, { idempotencyKey: `${runId}-partial-pickup`, deliveryRequest: { method: "PICKUP" } }, pickupBuyerContext);
+  const pickupOrder = pickupCheckout.supplierOrders[0], pickupItem = pickupOrder.items[0];
+  const pickup = { ...pickupOffer, order: pickupOrder, item: pickupItem, invoiceId: randomUUID(), buyerContext: pickupBuyerContext };
+  const readyAt = new Date(Date.now() + 3600000).toISOString();
+  const total = pickupItem.totalPriceMinor.toString();
+  await prisma.supplierOrderItem.update({ where: { id: pickupItem.id }, data: { acceptedQuantity: 3, status: "CONFIRMED" } });
+  await prisma.supplierOrder.update({ where: { id: pickupOrder.id }, data: { status: "AWAITING_PAYMENT", proposalState: "AGREED", manualInvoiceDocumentId: pickup.invoiceId,
+    agreedProposalSnapshot: { proposal: { lines: [{ lineId: pickupItem.id, sourceItemId: pickupItem.id, offerId: pickupItem.offerId, warehouseId: pickupItem.warehouseId,
+      quantity: "3", unitPriceMinor: pickupItem.unitPriceMinor.toString(), giftForLineId: null, priceTerms: "", readyAt }],
+      delivery: { method: "PICKUP", address: "Synthetic pickup warehouse", readyAt }, terms: "Synthetic pickup" },
+      money: { currency: "KZT", goodsAmountMinor: total, deliveryAmountMinor: "0", totalAmountMinor: total, deliveryRecipient: "NONE" },
+      deliveryValidUntil: null, deliveryGuaranteeReference: null } } });
+  const pickupClaim = await report(pickup, total, pickupBuyerContext);
+  await execute(pickup, { action: "CONFIRM_TRANSFER", claimId: pickupClaim.id });
+  await verifyOrderReturns({ prisma, workflow, cases, pickup, execute, proof, buyerContext, supplierContext, reject, assert, request, buyer });
 }
