@@ -2645,6 +2645,7 @@ model SupplierOrder {
   paymentReductions        OrderPaymentReduction[]
   paidParts                OrderPaidPart[]
   manualReturns            OrderManualReturn[]
+  pickupDefectWait          PickupDefectWait?
   discrepancies            OrderDiscrepancy[]
   workflowEvents           OrderWorkflowEvent[]
   checkout                 Checkout                @relation(fields: [checkoutId], references: [id], onDelete: Restrict)
@@ -2974,6 +2975,7 @@ model SupplierOrderItem {
   warehouse         Warehouse               @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
   inventoryLot      InventoryLot?           @relation(fields: [inventoryLotId], references: [id], onDelete: SetNull)
   reservation       InventoryReservation?
+  pickupDefectWaits PickupDefectWait[]
   refunds           Refund[]
   shipmentItems     ShipmentItem[]
   createdAt         DateTime                @default(now())
@@ -2981,6 +2983,22 @@ model SupplierOrderItem {
 
   @@index([supplierOrderId, status])
   @@index([offerId])
+}
+
+model PickupDefectWait {
+  supplierOrderId String            @id @db.Uuid
+  orderItemId     String            @db.Uuid
+  quantity        Decimal           @db.Decimal(18, 6)
+  reason          String
+  status          String            @default("PROPOSED")
+  originalReadyAt DateTime
+  proposedReadyAt DateTime
+  acceptedAt      DateTime?
+  stockSecuredAt  DateTime?
+  supplierOrder   SupplierOrder     @relation(fields: [supplierOrderId], references: [id], onDelete: Cascade)
+  orderItem       SupplierOrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+
+  @@index([orderItemId])
 }
 
 model CommerceMetricEvent {

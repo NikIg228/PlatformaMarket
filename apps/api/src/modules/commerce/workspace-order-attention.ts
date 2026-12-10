@@ -6,6 +6,7 @@ export function orderAttention(role: "buyer" | "supplier", organizationId: strin
   const shared: Prisma.SupplierOrderWhereInput[] = [
     { manualReturns: { some: { kind: { not: "PICKUP_DEFECT" }, status: { in: returns } } } },
     { manualReturns: { some: { kind: "PICKUP_DEFECT", status: { in: role === "supplier" ? ["DEFECT_PROPOSAL_DECLINED"] : ["REQUESTED", "REFUND_SENT"] } } } },
+    { pickupDefectWait: { is: { status: { in: role === "supplier" ? ["AWAITING_STOCK", "DECLINED"] : ["PROPOSED"] } } } },
     { manualReturns: { some: { status: "AGREED", kind: role === "supplier" ? { not: "GOODS" } : "GOODS" } } },
     { paymentReductions: { some: { status: "PENDING", proposedByOrganizationId: { not: organizationId } } } },
   ];

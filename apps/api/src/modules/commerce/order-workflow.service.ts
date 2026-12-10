@@ -17,7 +17,7 @@ import { ensureManualReviewCase, manualInvoiceHoldEnd, releaseManualInvoiceHold 
 import { InventoryService } from "../inventory/inventory.service";
 import { supplierCalendarSnapshot } from "./supplier-calendar.service";
 import { supplierInvoiceDeadline, supplierReviewDeadline } from "./supplier-calendar-rules";
-import { closedReturnStatuses, supplierCalendarFieldsSchema } from "@marketplace/schemas";
+import { closedReturnStatuses, pickupDefectWaitHoldStatuses, supplierCalendarFieldsSchema } from "@marketplace/schemas";
 import { manualPaymentSummary, maxMinorAmount, partialCancellationRefundMinor } from "./manual-payment-rules";
 import { paymentPolicy } from "./supplier-payment-policy.service";
 import { createPaymentDispute, notifyPaymentReview } from "./payment-review.service";
@@ -25,6 +25,7 @@ import { paymentReduction } from "./order-payment-reduction";
 import { refreshFulfillmentStatus } from "../logistics/order-fulfillment-state";
 import { shipmentCovered } from "../logistics/shipment-payment-coverage";
 import { canRequestPartialPickupCancellation, manualReturn, manualReturnActions } from "./order-manual-return";
+import { pickupDefectWait } from "./order-pickup-defect-wait";
 import { reorder } from "./order-reorder";
 import { metricFact, receivedGoodsSnapshot, recordReceiptMetrics } from "./commerce-metric-facts";
 import { recordAgentFirstReceipt } from "../onboarding/agent-receipt-window";
@@ -32,7 +33,7 @@ import { publicContactSelect, supplierOrderContacts } from "../organizations/con
 import { OrderInvoiceService } from "../documents/order-invoice.service";
 import { assertProposalPaymentAllowed, supplierOrderPayableMinor } from "./order-proposal-payment";
 
-const include = { items: { include: { reservation: { include: { externalReservation: true, inventoryLot: true } } } }, transferClaims: { orderBy: { createdAt: "asc" as const } }, paymentAllocation: true };
+const include = { items: { include: { reservation: { include: { externalReservation: true, inventoryLot: true } } } }, transferClaims: { orderBy: { createdAt: "asc" as const } }, paymentAllocation: true, pickupDefectWait: true };
 export type Order = Prisma.SupplierOrderGetPayload<{ include: typeof include }>;
 const manualPaymentStatuses: string[] = ["AWAITING_PAYMENT", "PAID", "ASSEMBLING", "READY_TO_SHIP", "SHIPPED", "IN_TRANSIT", "PARTIALLY_FULFILLED", "DELIVERED"];
 
@@ -52,8 +53,8 @@ export class OrderWorkflowService {
 
   async get(orderId: string, context: SupplierActorContext) {
     await this.visible(orderId, context, true);
-    const order = await this.prisma.supplierOrder.findUniqueOrThrow({ where: { id: orderId }, include: { paymentAllocation: true, items: { include: { reservation: { include: { externalReservation: true } }, offer: { include: { productVariant: { include: { product: true } } } }, warehouse: true } }, buyer: true, supplier: true, shipments: { include: { items: true, fulfillmentSteps: true, warehouse: true } }, transferClaims: { orderBy: { createdAt: "asc" } }, workflowEvents: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true, action: true, actorId: true, organizationId: true, createdAt: true, details: true } } } });
-    const { transferClaims, workflowEvents, paymentAllocation, items, ...detail } = order;
+    const order = await this.prisma.supplierOrder.findUniqueOrThrow({ where: { id: orderId }, include: { paymentAllocation: true, pickupDefectWait: true, items: { include: { reservation: { include: { externalReservation: true } }, offer: { include: { productVariant: { include: { product: true } } } }, warehouse: true } }, buyer: true, supplier: true, shipments: { include: { items: true, fulfillmentSteps: true, warehouse: true } }, transferClaims: { orderBy: { createdAt: "asc" } }, workflowEvents: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true, action: true, actorId: true, organizationId: true, createdAt: true, details: true } } } });
+    const { transferClaims, workflowEvents, paymentAllocation, pickupDefectWait: wait, items, ...detail } = order;
     const [policy, reductions, returns, paidParts, platformaDelivery] = await Promise.all([paymentPolicy(this.prisma, order.supplierOrganizationId),
       this.prisma.orderPaymentReduction.findMany({ where: { supplierOrderId: order.id }, orderBy: { createdAt: "asc" } }),
       this.prisma.orderManualReturn.findMany({ where: { supplierOrderId: order.id }, orderBy: { createdAt: "asc" } }),
@@ -70,6 +71,9 @@ export class OrderWorkflowService {
       } : undefined,
       paymentSummary: paymentAllocation ? undefined : manualPaymentSummary(supplierOrderPayableMinor(order), transferClaims, partialCancellationRefundMinor(returns)), paymentReviewConfigured: Boolean(policy.policy),
       canRequestPartialCancellation: canRequestPartialPickupCancellation(order),
+      ...(wait ? { pickupDefectWait: { status: wait.status, orderItemId: wait.orderItemId, quantity: wait.quantity.toString(), reason: wait.reason,
+        originalReadyAt: wait.originalReadyAt.toISOString(), proposedReadyAt: wait.proposedReadyAt.toISOString(),
+        acceptedAt: wait.acceptedAt?.toISOString() ?? null, stockSecuredAt: wait.stockSecuredAt?.toISOString() ?? null } } : {}),
       canProposePaidPart: paidPartAvailable(order, paidParts, new Date()) && !paidParts.some(part => part.status === "PENDING") &&
         !reductions.some(part => part.status === "PENDING") && !returns.some(value => !closedReturnStatuses.includes(value.status)),
       paidParts: paidParts.map(({ id, status, amountMinor, deliveryAmountMinor, itemsSnapshot }) => ({ id, status, amountMinor, deliveryAmountMinor, items: itemsSnapshot })),
@@ -84,7 +88,7 @@ export class OrderWorkflowService {
     const bilateral = ["OPEN_PAYMENT_DISPUTE", "PROPOSE_PAYMENT_REDUCTION", "DECIDE_PAYMENT_REDUCTION"].includes(input.action);
     const reconcileBooking = input.action === "RECONCILE_PLATFORMA_TEST_BOOKING";
     const shipmentAction = input.action === "READY_PLATFORM_DELIVERY" || input.action === "UPDATE_PLATFORMA_TEST_CARRIER" || reconcileBooking;
-    const supplierActions = ["ISSUE_INVOICE", "REQUEST_PAYMENT_DETAILS", "CONFIRM_TRANSFER", "RECORD_LATE_TRANSFER", "DECLARE_LATE_REFUND", "RECORD_TRANSFER_CHECK", "DECIDE_RETURN", "CONFIRM_PICKUP_RESUMPTION", "PROPOSE_PICKUP_DEFECT_REDUCTION", "RECEIVE_RETURN_GOODS", "SEND_MANUAL_REFUND", "PROPOSE_PAID_PART"];
+    const supplierActions = ["ISSUE_INVOICE", "REQUEST_PAYMENT_DETAILS", "CONFIRM_TRANSFER", "RECORD_LATE_TRANSFER", "DECLARE_LATE_REFUND", "RECORD_TRANSFER_CHECK", "DECIDE_RETURN", "CONFIRM_PICKUP_RESUMPTION", "PROPOSE_PICKUP_DEFECT_REDUCTION", "PROPOSE_PICKUP_DEFECT_WAIT", "SECURE_PICKUP_DEFECT_STOCK", "RECEIVE_RETURN_GOODS", "SEND_MANUAL_REFUND", "PROPOSE_PAID_PART"];
     const supplierAction = shipmentAction || supplierActions.includes(input.action);
     const permission = shipmentAction ? "shipment.manage" : ["CONFIRM_TRANSFER", "RECORD_LATE_TRANSFER", "DECLARE_LATE_REFUND", "SEND_MANUAL_REFUND"].includes(input.action) ? "payment.transfer.confirm" : input.action === "REORDER" ? "order.create" : supplierAction ? "order.confirm" : "order.approve";
     if (!bilateral && !await this.access.hasAll(context.actorId, context.organizationId, [permission])) throw new ForbiddenException("Недостаточно прав для действия с заказом");
@@ -154,7 +158,15 @@ export class OrderWorkflowService {
   }
 
   private async apply(tx: Prisma.TransactionClient, order: Order, input: OrderWorkflowCommand, context: SupplierActorContext, now: Date): Promise<Prisma.SupplierOrderUpdateInput> {
-    if (manualReturnActions.includes(input.action)) return manualReturn(tx, order, input, context, now);
+    if (input.action === "PROPOSE_PICKUP_DEFECT_WAIT" || input.action === "DECIDE_PICKUP_DEFECT_WAIT" || input.action === "SECURE_PICKUP_DEFECT_STOCK") {
+      await pickupDefectWait(tx, order, input, context, now);
+      return {};
+    }
+    if (manualReturnActions.includes(input.action)) {
+      if (order.pickupDefectWait && pickupDefectWaitHoldStatuses.includes(order.pickupDefectWait.status))
+        throw new ConflictException("Сначала урегулируйте открытое предложение по сроку самовывоза.");
+      return manualReturn(tx, order, input, context, now);
+    }
     const holdEnd = manualInvoiceHoldEnd(order);
     const newInvoice = Boolean(holdEnd);
     if (["ISSUE_INVOICE", "REPORT_TRANSFER", "CONFIRM_TRANSFER"].includes(input.action) &&

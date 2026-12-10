@@ -30,6 +30,18 @@ describe("order presentation invariants", () => {
       title: "Выдача приостановлена", tab: "returns", handoffOnHold: true, payment: { label: "Оплачено" },
     });
   });
+  it("keeps the previous pickup date until consent, and the hold until the stock is secured", () => {
+    const originalReadyAt = "2026-12-12T06:00:00.000Z";
+    const proposedReadyAt = "2026-12-13T06:00:00.000Z";
+    const state = (status: string, acceptedAt: string | null) => data("READY_TO_SHIP", {
+      paymentStatus: "PAID", pickupDefectWait: { status, acceptedAt, originalReadyAt, proposedReadyAt },
+    });
+    for (const status of ["PROPOSED", "DECLINED"]) expect(orderOverview(state(status, null), false)).toMatchObject({
+      pickupReadyAt: originalReadyAt, handoffOnHold: true, tab: "returns",
+    });
+    expect(orderOverview(state("AWAITING_STOCK", originalReadyAt), true)).toMatchObject({ pickupReadyAt: proposedReadyAt, handoffOnHold: true });
+    expect(orderOverview(state("STOCK_SECURED", originalReadyAt), true)).toMatchObject({ pickupReadyAt: proposedReadyAt, handoffOnHold: false });
+  });
   it("partial delivery never completes the roadmap", () => {
     const result = orderOverview(data("PARTIALLY_FULFILLED", { paymentStatus: "PAID" }), false);
     expect(result.steps.at(-1)?.state).not.toBe("done"); expect(result.title).toBe("Заказ получен частично");

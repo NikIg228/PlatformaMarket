@@ -11,6 +11,7 @@ function setup() {
   const db: any = { $queryRaw: vi.fn(async () => []),
     shipment: { findFirst: vi.fn(async () => shipment), findFirstOrThrow: vi.fn(async () => shipment) },
     orderManualReturn: { count: vi.fn(async () => 0) },
+    pickupDefectWait: { findUnique: vi.fn(async () => null) },
     document: {
       findFirst: vi.fn(async ({ where }: any) => {
         if (where.id) return documents.get(where.id);
@@ -123,6 +124,13 @@ describe("shipment waybill preparation", () => {
     await expect(f.service.testCommand(id(10), id(60), { action: "ISSUE", documentId: preview.documentId,
       version: preview.version, checksum: preview.checksum! }, context)).rejects.toThrow("Выпуск приостановлен");
     expect(f.documents.get(preview.documentId).immutableAt).toBeNull();
+    f.db.orderManualReturn.count.mockResolvedValue(0);
+    f.db.pickupDefectWait.findUnique.mockResolvedValue({ status: "AWAITING_STOCK" });
+    expect((await f.service.list(id(10), id(60), context)).canIssueTest).toBeUndefined();
+    await expect(f.service.testCommand(id(10), id(60), { action: "ISSUE", documentId: preview.documentId,
+      version: preview.version, checksum: preview.checksum! }, context)).rejects.toThrow("Выпуск приостановлен");
+    f.db.pickupDefectWait.findUnique.mockResolvedValue({ status: "STOCK_SECURED" });
+    expect((await f.service.list(id(10), id(60), context)).canIssueTest).toBe(true);
   });
 
   it.each(["working database", "production", "remote storage"])("keeps test issuance closed on %s", async scene => {

@@ -1,7 +1,7 @@
 import { ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import { Prisma, type Document, type DocumentSignature } from "@prisma/client";
 import { createHash } from "node:crypto";
-import { cancellationHandoffHoldStatuses, shipmentWaybillSnapshotSchema, type PrepareShipmentWaybillInput, type ShipmentWaybillSnapshot, type ShipmentWaybillTestCommand, type ShipmentWaybillView, type ShipmentWaybillsResponse } from "@marketplace/schemas";
+import { cancellationHandoffHoldStatuses, pickupDefectWaitHoldStatuses, shipmentWaybillSnapshotSchema, type PrepareShipmentWaybillInput, type ShipmentWaybillSnapshot, type ShipmentWaybillTestCommand, type ShipmentWaybillView, type ShipmentWaybillsResponse } from "@marketplace/schemas";
 import { PrismaService } from "../../platform/prisma/prisma.service";
 import { ObjectStorageService } from "../../platform/storage/object-storage.service";
 import { AccessControlService } from "../access-control/access-control.service";
@@ -15,7 +15,9 @@ const hash = (value: string | Buffer) => createHash("sha256").update(value).dige
 const issuePermissions = ["shipment.manage", "document.issue"];
 
 async function pickupDefectHoldsIssue(tx: Prisma.TransactionClient, orderId: string) {
-  return await tx.orderManualReturn.count({ where: { supplierOrderId: orderId, kind: "PICKUP_DEFECT", status: { in: cancellationHandoffHoldStatuses } } }) > 0;
+  const wait = await tx.pickupDefectWait.findUnique({ where: { supplierOrderId: orderId }, select: { status: true } });
+  return Boolean(wait && pickupDefectWaitHoldStatuses.includes(wait.status)) ||
+    await tx.orderManualReturn.count({ where: { supplierOrderId: orderId, kind: "PICKUP_DEFECT", status: { in: cancellationHandoffHoldStatuses } } }) > 0;
 }
 
 function receivedExactly(shipment: WaybillShipment, snapshot: ShipmentWaybillSnapshot) {

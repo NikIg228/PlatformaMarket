@@ -2,7 +2,7 @@
 
 import { LoadingState } from "@marketplace/ui/loading-state";
 import type { MarketplaceApiClient, OrderDocumentResponse } from "@marketplace/api-client";
-import { agreedPickupAddress, cancellationHandoffHoldKinds, cancellationHandoffHoldStatuses, orderProposalSnapshotSchema, supplierDeliveryTrips, type OrderReturn } from "@marketplace/schemas";
+import { agreedPickupAddress, cancellationHandoffHoldKinds, cancellationHandoffHoldStatuses, orderProposalSnapshotSchema, pickupDefectWaitHoldStatuses, supplierDeliveryTrips, type OrderReturn, type OrderWorkflowResponse } from "@marketplace/schemas";
 import { formatShipmentStatus } from "@marketplace/ui/format";
 import {
   DmButton as Button,
@@ -99,15 +99,18 @@ export function ShipmentPanel({
   api,
   onChanged,
   returns,
+  pickupDefectWait,
 }: {
   order: ShipmentOrder;
   api: MarketplaceApiClient;
   onChanged: () => Promise<void>;
   returns?: OrderReturn[];
+  pickupDefectWait?: OrderWorkflowResponse["pickupDefectWait"];
 }) {
   const shipments = order.shipments ?? [];
   const handoffHold = returns?.find(value => cancellationHandoffHoldKinds.includes(value.kind) && cancellationHandoffHoldStatuses.includes(value.status));
-  const handoffHeld = Boolean(handoffHold);
+  const waitingForPickup = Boolean(pickupDefectWait && pickupDefectWaitHoldStatuses.includes(pickupDefectWait.status));
+  const handoffHeld = Boolean(handoffHold) || waitingForPickup;
   const pickupAddress = agreedPickupAddress(order.agreedProposalSnapshot);
   const [selectedWarehouseId, setWarehouseId] = useState("");
   const legacy = shipmentPlanning(order, selectedWarehouseId);
@@ -194,6 +197,7 @@ export function ShipmentPanel({
       </header>
       {error ? <DmFeedback tone="danger" title="Отгрузка не обновлена" description={error} alert /> : null}
       {success ? <DmFeedback tone="success" title="Отгрузка обновлена" description={success} /> : null}
+      {waitingForPickup ? <p className={styles.notice}>Выдача приостановлена. Проверьте согласование срока и наличие товара во вкладке «Возвраты».</p> : null}
       {handoffHold ? <p className={styles.notice}>{handoffHold.kind === "PICKUP_DEFECT"
         ? "Выдача из-за брака приостановлена. Проверьте предложение во вкладке «Возвраты»."
         : handoffHold.status === "WITHDRAWAL_REQUESTED"

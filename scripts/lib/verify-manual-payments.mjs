@@ -157,8 +157,7 @@ export async function verifyManualPayments({ prisma, offers, supplierId, createB
   assert(foreign.status === 404, "Foreign tenant read another order's ledger");
   console.log("Manual payments: policy permissions/CAS/replay, exact partial/extra amounts, bilateral reduction/history, dispute/hold, 15/30/60 dedup, rollback, optional transfer proof and concurrent confirmation PASS");
 
-  const createPaidPickup = async index => {
-    const offer = offers[2];
+  const createPaidPickup = async (index, offer = offers[2]) => {
     const purchaser = await createBuyer(index);
     const context = { actorId: purchaser.userId, organizationId: purchaser.organizationId };
     const role = await prisma.role.findFirstOrThrow({ where: { organizationId: purchaser.organizationId } });
@@ -181,5 +180,6 @@ export async function verifyManualPayments({ prisma, offers, supplierId, createB
     return pickup;
   };
   const pickup = await createPaidPickup(64);
-  await verifyOrderReturns({ prisma, workflow, cases, pickup, createPaidPickup, execute, proof, buyerContext, supplierContext, reject, assert, request, buyer });
+  const createWaitPickup = index => createPaidPickup(index, offers[1]);
+  await verifyOrderReturns({ prisma, workflow, cases, pickup, createPaidPickup, createWaitPickup, execute, proof, buyerContext, supplierContext, reject, assert, request, buyer });
 }

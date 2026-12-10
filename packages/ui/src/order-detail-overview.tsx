@@ -6,7 +6,7 @@ import { VatLineAmount, VatBreakdown } from "./vat-breakdown";
 import { DmButton } from "./actions";
 import { formatDate } from "./format";
 import { formatMoney } from "./money";
-import { orderItemCount, orderOverview, type OrderDetailTab } from "./order-presentation";
+import { formatPickupReadyAt, orderItemCount, orderOverview, type OrderDetailTab } from "./order-presentation";
 
 export function OrderDetailOverview({ data, supplier, activeTab, onTab, confirmation, conversation }: {
   data: OrderWorkflowResponse; supplier: boolean; activeTab?: OrderDetailTab; onTab: (tab: OrderDetailTab) => void; confirmation?: ReactNode; conversation?: ReactNode;
@@ -23,6 +23,7 @@ export function OrderDetailOverview({ data, supplier, activeTab, onTab, confirma
     <div className="dm-order-overview-main" data-attention={Boolean(view.action) || data.status === "AWAITING_CONFIRMATION" && supplier}><div><span className="dm-order-eyebrow">Текущий этап</span><h2>{view.title}</h2><p>{view.description}</p></div>
       <div className="dm-order-actions">{view.action && activeTab !== view.tab ? <DmButton appearance="subtle" onClick={openCurrentStep}>{view.action}</DmButton> : null}{conversation}</div>
     </div>
+    {view.pickupReadyAt ? <p>Согласованный срок готовности: <time dateTime={view.pickupReadyAt}>{formatPickupReadyAt(view.pickupReadyAt)}</time></p> : null}
     {confirmation && !view.handoffOnHold ? <div className="dm-order-confirmation">{confirmation}</div> : null}
     {!view.terminal && data.status !== "DELIVERED" ? <ol className="dm-order-stages" aria-label="Этапы заказа">{view.steps.map((step, index) => <li key={step.label} data-state={step.state} aria-current={step.state === "current" ? "step" : undefined}><span aria-hidden="true">{step.state === "done" ? "✓" : index + 1}</span>{step.label}</li>)}</ol> : null}
     {view.openReturn && !view.handoffOnHold ? <div className="dm-order-return-note">Есть незавершённый возврат <DmButton appearance="subtle" onClick={() => onTab("returns")}>Открыть возврат</DmButton></div> : null}

@@ -4,7 +4,7 @@ import { commerce } from "./verify-checkout-snapshot.mjs";
 import { verifyCommerceAnalytics } from "./verify-commerce-analytics.mjs";
 const require = createRequire(import.meta.url);
 
-export async function verifyOrderReturns({ prisma, workflow, cases, pickup, createPaidPickup, execute, proof, buyerContext, supplierContext, reject, assert, request, buyer }) {
+export async function verifyOrderReturns({ prisma, workflow, cases, pickup, createPaidPickup, createWaitPickup, execute, proof, buyerContext, supplierContext, reject, assert, request, buyer }) {
   const Logistics = require("../../apps/api/dist/src/modules/logistics/logistics.service.js").LogisticsService;
   const logistics = new Logistics(prisma);
   const [paid, cancellation, , , rejected, race] = cases;
@@ -274,4 +274,59 @@ export async function verifyOrderReturns({ prisma, workflow, cases, pickup, crea
       afterDefect.quantityReserved.eq(beforeDefect.quantityReserved), "Defective goods were put back into inventory");
   }
   console.log("P08 T11: supplier defect proposal, buyer preview/accept/refuse, stock kept out, handoff hold, role/tenant and refund replay PASS");
+
+  const waiting = await createWaitPickup(67);
+  const ready = await pickupShipment(waiting, 3);
+  await prepare(ready);
+  const originalStock = await prisma.inventoryBalance.findUniqueOrThrow({ where: { id: waiting.balanceId } });
+  const originalReservation = await prisma.inventoryReservation.findUniqueOrThrow({ where: { supplierOrderItemId: waiting.item.id } });
+  const initial = await read(waiting);
+  const originalDate = initial.order.agreedProposalSnapshot.proposal.delivery.readyAt;
+  const proposedDate = new Date(Date.parse(originalDate) + 86_400_000).toISOString();
+  const offerWait = { action: "PROPOSE_PICKUP_DEFECT_WAIT", reason: "Synthetic damaged unit", orderItemId: waiting.item.id, quantity: "1", readyAt: proposedDate };
+  const agreeWait = { action: "DECIDE_PICKUP_DEFECT_WAIT", accepted: true };
+  const secureWait = { action: "SECURE_PICKUP_DEFECT_STOCK" };
+  const replacement = { referenceType: "PICKUP_DEFECT_WAIT", referenceId: waiting.order.id };
+  await reject(() => execute(waiting, offerWait, waiting.buyerContext), 403, "Buyer proposed a supplier deadline");
+  await reject(() => execute(waiting, { ...offerWait, readyAt: originalDate }), 409, "Replacement date did not move forward");
+  const proposeWait = await command(waiting, offerWait);
+  const proposals = await Promise.all([workflow.execute(waiting.order.id, proposeWait, supplierContext), workflow.execute(waiting.order.id, proposeWait, supplierContext)]);
+  assert(proposals[0].eventId === proposals[1].eventId && (await read(waiting)).pickupDefectWait.acceptedAt === null, "Unaccepted wait changed the agreed date or duplicated");
+  await reject(() => transit(ready, "DISPATCHED"), 409, "Handoff before the clinic agreed");
+  await reject(() => execute(waiting, agreeWait, supplierContext), 403, "Supplier approved its own deadline");
+  await reject(() => execute(waiting, secureWait), 409, "Reserved a replacement without agreement");
+  const agree = await command(waiting, agreeWait);
+  const agreed = await Promise.all([workflow.execute(waiting.order.id, agree, waiting.buyerContext), workflow.execute(waiting.order.id, agree, waiting.buyerContext)]);
+  const waitingStock = await read(waiting);
+  assert(agreed[0].eventId === agreed[1].eventId && waitingStock.pickupDefectWait.status === "AWAITING_STOCK" &&
+    waitingStock.pickupDefectWait.proposedReadyAt === proposedDate && waitingStock.order.agreedProposalSnapshot.proposal.delivery.readyAt === originalDate &&
+    await prisma.inventoryReservation.count({ where: replacement }) === 0, "Wait agreement modified the original invoice schedule or took stock");
+  await reject(() => transit(ready, "DISPATCHED"), 409, "Handoff before securing stock");
+  await reject(() => execute(waiting, { action: "REQUEST_RETURN", kind: "CANCELLATION", reason: "Synthetic conflicting request", items: [] }, waiting.buyerContext), 409, "Concurrent cancellation opened during wait");
+  await reject(() => execute(waiting, secureWait, waiting.buyerContext), 403, "Buyer allocated seller stock");
+  await prisma.inventoryBalance.update({ where: { id: waiting.balanceId }, data: { quantityAvailable: 0, safetyStock: originalStock.quantityOnHand.minus(originalStock.quantityReserved) } });
+  try {
+    await reject(() => execute(waiting, secureWait), 409, "Secured unavailable replacement stock");
+    assert((await read(waiting)).pickupDefectWait.status === "AWAITING_STOCK" && await prisma.inventoryReservation.count({ where: replacement }) === 0,
+      "Failed stock verification released the paid wait or left a reservation");
+  } finally {
+    await prisma.inventoryBalance.update({ where: { id: waiting.balanceId }, data: { quantityAvailable: originalStock.quantityAvailable, safetyStock: originalStock.safetyStock } });
+  }
+  const secure = await command(waiting, secureWait);
+  const secured = await Promise.all([workflow.execute(waiting.order.id, secure, supplierContext), workflow.execute(waiting.order.id, secure, supplierContext)]);
+  const records = await prisma.inventoryReservation.findMany({ where: replacement });
+  const after = await prisma.inventoryBalance.findUniqueOrThrow({ where: { id: waiting.balanceId } });
+  assert(secured[0].eventId === secured[1].eventId && records.length === 1 && records[0].quantity.eq(1) && records[0].status === "CONSUMED" &&
+    records[0].inventoryLotId === originalReservation.inventoryLotId &&
+    after.quantityOnHand.eq(originalStock.quantityOnHand.minus(1)) && after.quantityAvailable.eq(originalStock.quantityAvailable.minus(1)) &&
+    after.quantityReserved.eq(originalStock.quantityReserved), "Replacement did not consume exactly one usable unit");
+  await reject(() => execute(waiting, secureWait), 409, "Duplicate replacement allocation");
+  await transit(ready, "DISPATCHED");
+  await execute(waiting, { action: "RECEIVE_SHIPMENT", shipmentId: ready.id,
+    items: [{ shipmentItemId: ready.items[0].id, deliveredQuantity: "3" }] }, waiting.buyerContext);
+  const full = await read(waiting);
+  assert(full.status === "DELIVERED" && full.order.items[0].acceptedQuantity.eq(3) && full.invoiceDocumentId === waiting.invoiceId &&
+    full.paymentSummary.remainingAmountMinor === "0" && full.paymentSummary.overpaidAmountMinor === "0" &&
+    full.returns.length === 0 && full.pickupDefectWait.proposedReadyAt === proposedDate, "Waiting altered payment, quantity or date at receipt");
+  console.log("P08 T11 wait: hold before and after consent, dated snapshot, unavailable stock, exact same-lot replacement, replay and full paid receipt PASS");
 }

@@ -119,6 +119,9 @@ Object.assign(labels, {
   CONFIRM_PICKUP_RESUMPTION: "Поставщик подтвердил выдачу по прежним условиям",
   PROPOSE_PICKUP_DEFECT_REDUCTION: "Поставщик предложил уменьшить заказ из-за брака",
   DECIDE_PICKUP_DEFECT_REDUCTION: "Клиника рассмотрела уменьшение заказа из-за брака",
+  PROPOSE_PICKUP_DEFECT_WAIT: "Поставщик предложил новый срок готовности",
+  DECIDE_PICKUP_DEFECT_WAIT: "Клиника рассмотрела новый срок готовности",
+  SECURE_PICKUP_DEFECT_STOCK: "Поставщик закрепил годный товар",
   SEND_RETURN_GOODS: "Клиника отправила товар обратно",
   RECEIVE_RETURN_GOODS: "Поставщик получил возвращённый товар",
   SEND_MANUAL_REFUND: "Поставщик сообщил об отправке денег",
@@ -191,6 +194,8 @@ function OrderWorkflowSession({
                       "DECIDE_RETURN",
                       "CONFIRM_PICKUP_RESUMPTION",
                       "PROPOSE_PICKUP_DEFECT_REDUCTION",
+                      "PROPOSE_PICKUP_DEFECT_WAIT",
+                      "SECURE_PICKUP_DEFECT_STOCK",
                       "RECEIVE_RETURN_GOODS",
                     ].includes(action) ||
                     ([

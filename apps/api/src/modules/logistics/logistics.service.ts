@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import type { CreateDeliveryRuleInput, CreateDeliveryZoneInput, CreateOfferDeliveryOptionInput, CreateShipmentInput, DeliveryQuoteInput, TransitionFulfillmentStepInput, TransitionShipmentInput, UpdateDeliveryRuleInput } from "@marketplace/schemas";
-import { agreedPickupAddress, cancellationHandoffHoldKinds, cancellationHandoffHoldStatuses } from "@marketplace/schemas";
+import { agreedPickupAddress, cancellationHandoffHoldKinds, cancellationHandoffHoldStatuses, pickupDefectWaitHoldStatuses } from "@marketplace/schemas";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../../platform/prisma/prisma.service";
 import { SupplierAccessService, type SupplierActorContext } from "../suppliers/supplier-access.service";
@@ -291,16 +291,16 @@ export class LogisticsService {
     if (input.status === "DELIVERED" && shipment.fulfillmentSteps.some(({ status }) => !["COMPLETED", "CANCELLED"].includes(status))) throw new ConflictException("All fulfillment steps must be completed before delivery closes");
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "SupplierOrder" WHERE id = ${shipment.supplierOrderId}::uuid FOR UPDATE`;
-      const currentOrder = await tx.supplierOrder.findUniqueOrThrow({ where: { id: shipment.supplierOrderId }, include: { items: true } });
+      const currentOrder = await tx.supplierOrder.findUniqueOrThrow({ where: { id: shipment.supplierOrderId }, include: { items: true, pickupDefectWait: true } });
       const currentShipment = await tx.shipment.findUniqueOrThrow({ where: { id: shipmentId }, include: { items: true } });
       if (isPlatformaTestShipment(currentOrder, currentShipment)) throw new ConflictException("Статус доставки Platforma обновляет тестовый перевозчик.");
       if (currentShipment.items.some(item => item.resupplyQuantity.gt(0))) throw new ConflictException("Исходная отгрузка сохранена с недостачей; используйте связанную допоставку.");
       if (currentShipment.resupplyDiscrepancyId && input.status !== "IN_TRANSIT") throw new ConflictException("Для допоставки доступна передача в пути; получение подтверждает клиника.");
       if (!shipmentCovered(currentOrder, currentShipment) || ["CANCELLED", "REJECTED", "DELIVERED", "RETURN_DISPUTE"].includes(currentOrder.status)) throw new ConflictException("Order can no longer be shipped");
-      if (input.status === "DISPATCHED" && await tx.orderManualReturn.findFirst({
+      if (input.status === "DISPATCHED" && ((currentOrder.pickupDefectWait && pickupDefectWaitHoldStatuses.includes(currentOrder.pickupDefectWait.status)) || await tx.orderManualReturn.findFirst({
         where: { supplierOrderId: currentOrder.id, kind: { in: cancellationHandoffHoldKinds }, status: { in: cancellationHandoffHoldStatuses } },
         select: { id: true },
-      })) throw new ConflictException("Передача приостановлена. Проверьте обращение в заказе.");
+      }))) throw new ConflictException("Передача приостановлена. Проверьте обращение в заказе.");
       if (["PLANNED", "PACKING", "READY", "DISPATCHED"].includes(input.status)) {
         const items = await tx.supplierOrderItem.findMany({ where: { supplierOrderId: shipment.supplierOrderId,
           id: { in: shipment.items.map(item => item.supplierOrderItemId) } } });

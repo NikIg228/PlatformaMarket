@@ -1,5 +1,5 @@
 "use client";
-import { closedReturnStatuses, parseFulfillmentQuantity } from "@marketplace/schemas";
+import { closedReturnStatuses, parseFulfillmentQuantity, pickupDefectWaitHoldStatuses } from "@marketplace/schemas";
 import { DmSelect, DmFileInput, DmCheckbox } from "./controls";
 import { useId, useRef, useState } from "react";
 import type { OrderReturn, OrderWorkflowResponse, UploadDocumentInput } from "@marketplace/schemas";
@@ -9,6 +9,7 @@ import { DmFeedback, Section } from "./primitives";
 import { DmField, DmInput } from "./controls";
 import { formatMoney } from "./money";
 import { documentUploadFileError } from "./document-upload-model";
+import { formatPickupReadyAt } from "./order-presentation";
 
 type Props = { data: OrderWorkflowResponse; organizationId: string; busy: boolean; canAct: (action: WorkflowAction["action"]) => boolean;
   perform: (action: WorkflowAction) => Promise<void>; download: (id: string) => Promise<void>;
@@ -38,6 +39,8 @@ export function OrderReturnPanel(props: Props) {
   const [conditions, setConditions] = useState<Record<string, string>>({});
   const kindId = useId();
   const open = data.returns?.some(value => !closedReturnStatuses.includes(value.status));
+  const wait = data.pickupDefectWait;
+  const waitHoldsPickup = wait && pickupDefectWaitHoldStatuses.includes(wait.status);
   const partial = kind === "PARTIAL_CANCELLATION";
   const needsLines = partial || kind === "GOODS";
   const requestItems = needsLines ? data.order.items.flatMap(item => {
@@ -50,10 +53,11 @@ export function OrderReturnPanel(props: Props) {
   const availableKinds = requestKinds.filter(key => key !== "PARTIAL_CANCELLATION" || data.canRequestPartialCancellation || partial);
   return <Section title="Отмена и возвраты">
     <p>Деньги возвращает поставщик. Получение подтверждает клиника.</p>
+    {wait ? <PickupDefectWaitCard {...props} wait={wait} /> : null}
     {data.returns?.length ? data.returns.map(value => <ReturnCard key={value.id} {...props} value={value} />) : <p>Обращений по возврату пока нет.</p>}
-    {supplier && !open && data.canRequestPartialCancellation && canAct("PROPOSE_PICKUP_DEFECT_REDUCTION") ?
+    {supplier && !open && !waitHoldsPickup && data.canRequestPartialCancellation && canAct("PROPOSE_PICKUP_DEFECT_REDUCTION") ?
       <PickupDefectProposal data={data} busy={busy} perform={perform} /> : null}
-    {buyer && !open && data.paymentSummary && data.paymentSummary.confirmedAmountMinor !== "0" && data.paymentStatus !== "REFUNDED" ? <div style={{ display: "grid", gap: "var(--dm-space-3)" }}>
+    {buyer && !open && !waitHoldsPickup && data.paymentSummary && data.paymentSummary.confirmedAmountMinor !== "0" && data.paymentStatus !== "REFUNDED" ? <div style={{ display: "grid", gap: "var(--dm-space-3)" }}>
       <DmField label={{ htmlFor: kindId, children: "Причина обращения" }}><DmSelect id={kindId} disabled={busy} value={kind} onChange={event => setKind(event.target.value as typeof kind)}>{availableKinds.map(key => <option key={key} value={key}>{kindLabels[key]}</option>)}</DmSelect></DmField>
       <p>{partialUnavailable ? "Условия заказа изменились. Выберите другое обращение." : requestHints[kind]}</p>
       {needsLines ? data.order.items.map((item, index) => <div key={item.id}><p>{item.offer?.productVariant.product.canonicalName ?? `Позиция ${index + 1}`} · согласовано {item.acceptedQuantity}</p>
@@ -71,25 +75,78 @@ export function OrderReturnPanel(props: Props) {
 function PickupDefectProposal({ data, busy, perform }: Pick<Props, "data" | "busy" | "perform">) {
   const [reason, setReason] = useState("");
   const [quantities, setQuantities] = useState<Record<string, string>>({});
+  const [wait, setWait] = useState(false);
+  const [localReadyAt, setLocalReadyAt] = useState("");
+  const modeId = useId();
   const eligible = data.order.items.filter(item => Number(item.acceptedQuantity) > 0);
   const selections = eligible.flatMap(item => {
     const quantity = quantities[item.id]?.trim().replace(",", ".");
     return quantity ? [{ orderItemId: item.id, quantity, maximum: item.acceptedQuantity ?? "0" }] : [];
   });
   const valid = selections.length > 0 && selections.every(({ quantity, maximum }) => parseFulfillmentQuantity(quantity, maximum, false) !== null);
+  const readyAt = localReadyAt ? new Date(`${localReadyAt}+05:00`) : null;
+  const canSend = valid && reason.trim().length >= 3 && (!wait || selections.length === 1 && readyAt && Number.isFinite(+readyAt));
+  const submit = () => {
+    if (wait && readyAt && selections.length === 1) {
+      const [{ orderItemId, quantity }] = selections;
+      void perform({ action: "PROPOSE_PICKUP_DEFECT_WAIT", reason, orderItemId, quantity, readyAt: readyAt.toISOString() });
+    } else if (!wait) {
+      void perform({ action: "PROPOSE_PICKUP_DEFECT_REDUCTION", reason, items: selections.map(({ orderItemId, quantity }) => ({ orderItemId, quantity })) });
+    }
+  };
   return <div style={{ display: "grid", gap: "var(--dm-space-3)" }}>
     <h3>Обнаружили брак до выдачи?</h3>
-    <p>Укажите бракованное количество. Клиника проверит новый состав и сумму возврата.</p>
+    {!data.pickupDefectWait ? <DmField label={{ htmlFor: modeId, children: "Что предложить клинике" }}>
+      <DmSelect id={modeId} value={wait ? "wait" : "reduce"} disabled={busy} onChange={event => setWait(event.target.value === "wait")}>
+        <option value="reduce">Уменьшить заказ и вернуть разницу</option>
+        <option value="wait">Подождать такой же товар</option>
+      </DmSelect>
+    </DmField> : null}
+    <p>{wait ? "Укажите бракованное количество по одной позиции. Цена и состав сохранятся." : "Укажите бракованное количество. Клиника проверит новый состав и сумму возврата."}</p>
     {eligible.map((item, index) => <DmField key={item.id} label={`Бракованное количество, позиция ${index + 1}`}
       hint={`${item.offer?.productVariant.product.canonicalName ?? "Товар"} · оплачено ${item.acceptedQuantity}`}>
       <DmInput inputMode="decimal" maxLength={19} disabled={busy} value={quantities[item.id] ?? ""}
         onChange={(_, field) => setQuantities(current => ({ ...current, [item.id]: field.value }))} />
     </DmField>)}
     <DmField label="Опишите брак"><DmInput disabled={busy} maxLength={2000} value={reason} onChange={(_, field) => setReason(field.value)} /></DmField>
-    <DmButton disabled={busy || !valid || reason.trim().length < 3} onClick={() => void perform({
-      action: "PROPOSE_PICKUP_DEFECT_REDUCTION", reason, items: selections.map(({ orderItemId, quantity }) => ({ orderItemId, quantity })),
-    })}>Предложить уменьшение заказа</DmButton>
+    {wait ? <DmField label="Новые дата и время готовности" hint="Время Казахстана (UTC+5)">
+      <DmInput type="datetime-local" disabled={busy} value={localReadyAt} onChange={(_, field) => setLocalReadyAt(field.value)} />
+    </DmField> : null}
+    <DmButton disabled={busy || !canSend} onClick={submit}>{wait ? "Предложить новый срок готовности" : "Предложить уменьшение заказа"}</DmButton>
   </div>;
+}
+
+type PickupWait = NonNullable<OrderWorkflowResponse["pickupDefectWait"]>;
+const pickupWaitLabels: Record<PickupWait["status"], string> = {
+  PROPOSED: "Клиника ещё не согласовала новый срок.",
+  DECLINED: "Клиника отклонила новый срок. Выдача остаётся приостановленной.",
+  AWAITING_STOCK: "Срок согласован. Выдача приостановлена до закрепления годного товара.",
+  STOCK_SECURED: "Годный товар закреплён. Заказ можно выдать в полном объёме.",
+};
+
+function PickupDefectWaitCard({ wait, data, busy, canAct, perform, organizationId }: Props & { wait: PickupWait }) {
+  const item = data.order.items.find(line => line.id === wait.orderItemId);
+  const buyer = organizationId === data.order.buyerOrganizationId;
+  const supplier = organizationId === data.order.supplierOrganizationId;
+  return <article style={{ borderBottom: "1px solid var(--colorNeutralStroke2)", paddingBottom: "var(--dm-space-4)", marginBottom: "var(--dm-space-4)" }}>
+    <h3>Ожидание товара из-за брака</h3>
+    <p>{pickupWaitLabels[wait.status]}</p>
+    <p>{wait.reason}</p>
+    <p>{item?.offer?.productVariant.product.canonicalName ?? "Товар"} · {wait.status === "STOCK_SECURED"
+      ? `закреплено ${wait.quantity}` : `оплачено ${item?.acceptedQuantity ?? "—"}, требуется закрепить ${wait.quantity}`}</p>
+    <p>Прежний срок готовности: <time dateTime={wait.originalReadyAt}>{formatPickupReadyAt(wait.originalReadyAt)}</time></p>
+    <p>{wait.acceptedAt ? "Согласованный срок готовности" : "Предложенный срок готовности"}: <time dateTime={wait.proposedReadyAt}>{formatPickupReadyAt(wait.proposedReadyAt)}</time></p>
+    <p>Сумма заказа: <strong>{formatMoney(data.order.subtotalAmountMinor, data.order.currency)}</strong></p>
+    {buyer && wait.status === "PROPOSED" && canAct("DECIDE_PICKUP_DEFECT_WAIT") ? <div className="dm-order-actions">
+      <DmButton appearance="primary" disabled={busy} onClick={() => void perform({ action: "DECIDE_PICKUP_DEFECT_WAIT", accepted: true })}>Согласовать новый срок</DmButton>
+      <DmButton disabled={busy} onClick={() => void perform({ action: "DECIDE_PICKUP_DEFECT_WAIT", accepted: false })}>Отклонить новый срок</DmButton>
+    </div> : null}
+    {supplier && wait.status === "AWAITING_STOCK" && canAct("SECURE_PICKUP_DEFECT_STOCK") ? <>
+      <p>Подтвердите, когда годный товар есть на исходном складе.</p>
+      <DmButton appearance="primary" disabled={busy} onClick={() => void perform({ action: "SECURE_PICKUP_DEFECT_STOCK" })}>Закрепить годный товар</DmButton>
+    </> : null}
+    {wait.status === "DECLINED" ? <p>Чтобы согласовать дальнейшие действия, обратитесь в поддержку.</p> : null}
+  </article>;
 }
 
 function ReturnCard(props: Props & { value: OrderReturn }) {

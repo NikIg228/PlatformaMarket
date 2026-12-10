@@ -90,6 +90,7 @@ export default function OrderDetail() {
                     api={api}
                     onChanged={refresh}
                     returns={data.returns}
+                    pickupDefectWait={data.pickupDefectWait}
                   />
                   </PermissionFields>
                 </>

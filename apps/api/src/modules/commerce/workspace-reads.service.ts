@@ -1,6 +1,6 @@
 import { ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
-import { closedReturnStatuses, workspaceOrderQuerySchema, workspacePageQuerySchema, workspaceOfferQuerySchema } from "@marketplace/schemas";
+import { closedReturnStatuses, pickupDefectWaitHoldStatuses, workspaceOrderQuerySchema, workspacePageQuerySchema, workspaceOfferQuerySchema } from "@marketplace/schemas";
 import { z } from "zod";
 import { PrismaService } from "../../platform/prisma/prisma.service";
 import { workspacePage, workspaceOrderBy } from "./workspace-page";
@@ -33,12 +33,14 @@ export class WorkspaceReadsService {
         manualInvoiceDocumentId: true, proposalState: true,
         transferClaims: { select: { status: true }, take: 1, where: { status: { not: "CONFIRMED" } } },
         manualReturns: { select: { kind: true, status: true }, take: 1, where: { status: { notIn: closedReturnStatuses } } },
+        pickupDefectWait: { select: { status: true } },
         supplier: { select: { id: true, displayName: true } }, buyer: { select: { id: true, displayName: true } }, _count: { select: { items: true, transferClaims: { where: { status: "CONFIRMED" } } } } } });
     const result = page.finish(rows, query.limit);
-    return { ...result, items: result.items.map(({ _count, transferClaims, manualReturns, manualInvoiceDocumentId, proposalState, ...row }) => {
+    return { ...result, items: result.items.map(({ _count, transferClaims, manualReturns, manualInvoiceDocumentId, proposalState, pickupDefectWait: wait, ...row }) => {
       const terminal = ["CANCELLED", "REJECTED", "DELIVERED"].includes(row.status);
       const defectHold = manualReturns.some(value => value.kind === "PICKUP_DEFECT" && ["REQUESTED", "DEFECT_PROPOSAL_DECLINED"].includes(value.status));
-      const nextAction = defectHold ? "Посмотреть предложение по браку" : manualReturns.length ? "Посмотреть возврат" : terminal ? null
+      const nextAction = wait && pickupDefectWaitHoldStatuses.includes(wait.status) ? "Посмотреть предложение о сроке выдачи"
+        : defectHold ? "Посмотреть предложение по браку" : manualReturns.length ? "Посмотреть возврат" : terminal ? null
         : row.paymentStatus === "UNPAID" && proposalState === "REVIEW_REQUIRED" ? role === "supplier" ? "Актуализировать условия" : "Ожидаем актуализацию поставщика"
         : row.paymentStatus === "UNPAID" && proposalState === "PENDING" ? role === "buyer" ? "Согласовать условия" : "Ожидаем согласование клиники"
         : role === "supplier" ? row.status === "AWAITING_CONFIRMATION" ? "Подтвердить состав"

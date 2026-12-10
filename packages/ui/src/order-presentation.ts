@@ -1,4 +1,4 @@
-import { closedReturnStatuses, type OrderWorkflowResponse } from "@marketplace/schemas";
+import { closedReturnStatuses, pickupDefectWaitHoldStatuses, type OrderWorkflowResponse } from "@marketplace/schemas";
 export type OrderTone = "neutral" | "info" | "success" | "warning" | "danger";
 const statuses: Record<string, string> = {
   DRAFT: "Черновик", AWAITING_CONFIRMATION: "На согласовании", CONFIRMED: "Согласован", PARTIALLY_CONFIRMED: "Состав изменён",
@@ -25,12 +25,18 @@ export function orderPaymentPresentation(order: { status: string; paymentStatus:
 }
 export function orderItemCount(count: number) { const tail = count % 100; return `${count} ${tail >= 11 && tail <= 14 ? "позиций" : count % 10 === 1 ? "позиция" : count % 10 >= 2 && count % 10 <= 4 ? "позиции" : "позиций"}`; }
 export type OrderDetailTab = "payment" | "shipments" | "documents" | "history" | "returns";
+const pickupDate = new Intl.DateTimeFormat("ru-KZ", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Almaty" });
+export function formatPickupReadyAt(readyAt: string) { return `${pickupDate.format(new Date(readyAt))} (UTC+5)`; }
+
 export function orderOverview(data: OrderWorkflowResponse, supplier: boolean) {
   const terminal = ["CANCELLED", "REJECTED"].includes(data.status);
   const openReturn = data.returns?.some(item => !closedReturnStatuses.includes(item.status)) ?? false;
   const withdrawalPending = data.returns?.some(item => item.status === "WITHDRAWAL_REQUESTED") ?? false;
   const defectHold = data.returns?.find(item => item.kind === "PICKUP_DEFECT" && ["REQUESTED", "DEFECT_PROPOSAL_DECLINED"].includes(item.status));
-  const handoffOnHold = withdrawalPending || Boolean(defectHold);
+  const wait = data.pickupDefectWait;
+  const waitingForPickup = wait && pickupDefectWaitHoldStatuses.includes(wait.status);
+  const pickupReadyAt = wait ? wait.acceptedAt ? wait.proposedReadyAt : wait.originalReadyAt : null;
+  const handoffOnHold = withdrawalPending || Boolean(defectHold || waitingForPickup);
   const pending = data.claims.some(item => item.status !== "CONFIRMED");
   const partial = data.paymentStatus === "UNPAID" && BigInt(data.paymentSummary?.confirmedAmountMinor ?? "0") > BigInt(0);
   const payment = orderPaymentPresentation({ ...data, hasOpenReturn: openReturn && !handoffOnHold, paymentReviewPending: pending, partiallyPaid: partial });
@@ -46,6 +52,14 @@ export function orderOverview(data: OrderWorkflowResponse, supplier: boolean) {
   let tab: OrderDetailTab = "payment";
   if (terminal) { title = data.status === "CANCELLED" ? "Заказ отменён" : "Заказ отклонён"; description = data.reservationState?.status === "EXPIRED" ? "Срок резерва истёк. Исполнение заказа остановлено." : "Исполнение заказа остановлено. Подробности сохранены в истории."; tab = "history"; }
   else if (data.status === "DELIVERED") { title = "Заказ выполнен"; description = "Получение товаров подтверждено. Документы и история доступны ниже."; tab = "documents"; }
+  else if (waitingForPickup) {
+    title = "Выдача приостановлена";
+    description = wait.status === "AWAITING_STOCK" ? "Новый срок согласован. Нужно закрепить годный товар."
+      : wait.status === "DECLINED" ? "Новый срок отклонён. Уточните дальнейшие действия в поддержке."
+      : supplier ? "Ожидаем решения клиники по новому сроку." : "Проверьте предложенный срок и условия самовывоза.";
+    tab = "returns";
+    action = "Открыть предложение";
+  }
   else if (defectHold) {
     title = "Выдача приостановлена";
     description = defectHold.status === "DEFECT_PROPOSAL_DECLINED" ? "Предложение отклонено. Уточните дальнейшие действия в поддержке."
@@ -68,5 +82,5 @@ export function orderOverview(data: OrderWorkflowResponse, supplier: boolean) {
   else if (!paid) { title = partial ? "Ожидается доплата" : "Ожидаем оплату клиники"; description = "Поступившие суммы и остаток к оплате указаны в расчёте."; action = supplier ? null : "Сообщить о переводе"; }
   else if (shipped) { title = data.status === "PARTIALLY_FULFILLED" ? "Заказ получен частично" : "Заказ отправлен"; description = "Следите за каждой отгрузкой. Получение подтверждает клиника."; tab = "shipments"; action = "Посмотреть отгрузки"; }
   else { title = assembling ? orderStatusLabel(data.status) : "Оплата подтверждена"; description = supplier ? "Подготовьте товары и укажите сведения об отгрузке." : "Поставщик готовит товары к отправке."; tab = "shipments"; action = supplier ? "Подготовить отгрузку" : "Посмотреть отгрузки"; }
-  return { terminal, openReturn, handoffOnHold, payment, steps, title, description, action, tab };
+  return { terminal, openReturn, handoffOnHold, payment, steps, title, description, action, tab, pickupReadyAt };
 }

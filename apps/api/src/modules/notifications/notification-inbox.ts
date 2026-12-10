@@ -8,7 +8,7 @@ import { workspacePage, workspaceOrderBy } from "../commerce/workspace-page";
 
 const allEvents = Object.values(notificationEvents).flat();
 const workflowCategories: Partial<Record<NotificationInboxItem["category"], string[]>> = {
-  orders: ["ACCEPT_COMPOSITION", "CANCEL", "REORDER", "PROPOSE_PICKUP_DEFECT_REDUCTION", "DECIDE_PICKUP_DEFECT_REDUCTION"],
+  orders: ["ACCEPT_COMPOSITION", "CANCEL", "REORDER", "PROPOSE_PICKUP_DEFECT_REDUCTION", "DECIDE_PICKUP_DEFECT_REDUCTION", "PROPOSE_PICKUP_DEFECT_WAIT", "DECIDE_PICKUP_DEFECT_WAIT", "SECURE_PICKUP_DEFECT_STOCK"],
   delivery: ["RECEIVE_SHIPMENT"],
   payments: ["ISSUE_INVOICE", "REPORT_TRANSFER", "CONFIRM_TRANSFER", "RECORD_LATE_TRANSFER", "DECLARE_LATE_REFUND", "REQUEST_PAYMENT_DETAILS", "RECORD_TRANSFER_CHECK", "REQUEST_RETURN", "DECIDE_RETURN", "WITHDRAW_PARTIAL_CANCELLATION", "CONFIRM_PICKUP_RESUMPTION", "SEND_RETURN_GOODS", "RECEIVE_RETURN_GOODS", "SEND_MANUAL_REFUND", "RECEIVE_MANUAL_REFUND", "OPEN_PAYMENT_DISPUTE", "PROPOSE_PAYMENT_REDUCTION", "DECIDE_PAYMENT_REDUCTION"],
 };
@@ -68,6 +68,9 @@ const actions: Record<string, [string, string]> = {
   CONFIRM_PICKUP_RESUMPTION: ["Выдача по прежним условиям подтверждена", "Состав и оплата заказа сохранены."],
   PROPOSE_PICKUP_DEFECT_REDUCTION: ["Поставщик предложил уменьшить заказ из-за брака", "Проверьте состав и сумму возврата до согласия."],
   DECIDE_PICKUP_DEFECT_REDUCTION: ["Клиника рассмотрела предложение по браку", "Проверьте решение и состояние выдачи в заказе."],
+  PROPOSE_PICKUP_DEFECT_WAIT: ["Поставщик предложил новый срок готовности", "Проверьте дату и условия самовывоза."],
+  DECIDE_PICKUP_DEFECT_WAIT: ["Клиника рассмотрела новый срок готовности", "Посмотрите решение в заказе."],
+  SECURE_PICKUP_DEFECT_STOCK: ["Поставщик закрепил годный товар", "Заказ можно выдать по согласованным условиям."],
   SEND_RETURN_GOODS: ["Товар отправлен обратно", "Проверьте сведения о возврате товара."],
   RECEIVE_RETURN_GOODS: ["Возвращённый товар получен", "Поставщик подтвердил получение товара."],
   SEND_MANUAL_REFUND: ["Поставщик сообщил об отправке возврата", "Получение денег ещё требует подтверждения клиники."],
