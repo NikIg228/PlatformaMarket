@@ -317,7 +317,7 @@ function OrderWorkflowSession({
     const supplier = organizationId === data.order.supplierOrganizationId;
     if (supplier && !file) return;
     const amountMinor = supplier
-      ? data.order.subtotalAmountMinor
+      ? (data.order.payableAmountMinor ?? data.order.subtotalAmountMinor)
       : parseMoneyInput(
           transferAmount ??
             moneyInputValue(

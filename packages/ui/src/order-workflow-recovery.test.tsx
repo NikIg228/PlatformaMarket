@@ -50,9 +50,9 @@ function find(node: ReactNode, type: unknown): Element | undefined {
 }
 let snapshot: OrderWorkflowResponse;
 const api = { getOrderWorkflow: vi.fn(), executeOrderWorkflow: vi.fn(), uploadDocument: vi.fn() };
-function render(paymentOnly = false) {
+function render(paymentOnly = false, organizationId = "buyer") {
   harness.cursor = 0;
-  const wrapper = OrderWorkflowWorkspace({ orderId: "order", organizationId: "buyer", api, onDownload: vi.fn(), paymentOnly });
+  const wrapper = OrderWorkflowWorkspace({ orderId: "order", organizationId, api, onDownload: vi.fn(), paymentOnly });
   return (wrapper.type as (props: typeof wrapper.props) => ReactElement)(wrapper.props);
 }
 const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
@@ -67,9 +67,40 @@ beforeEach(async () => {
   snapshot = { version: 3, status: "PARTIALLY_CONFIRMED", paymentStatus: "UNPAID", claims: [], returns: [], events: [], order: { id: "order", orderNumber: "TEST", buyerOrganizationId: "buyer", supplierOrganizationId: "supplier", subtotalAmountMinor: "100", currency: "KZT", items: [] } } as unknown as OrderWorkflowResponse;
   api.getOrderWorkflow.mockReset().mockImplementation(async () => snapshot);
   api.executeOrderWorkflow.mockReset();
+  api.uploadDocument.mockReset();
   render(); cleanup = harness.effects[0](); await flush();
 });
 afterEach(() => { cleanup?.(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+it.each([
+  { deliveryRecipient: "SUPPLIER", deliveryAmountMinor: "60000", payableAmountMinor: "510000", expected: "510000" },
+  { deliveryRecipient: "PLATFORMA", deliveryAmountMinor: "60000", payableAmountMinor: "450000", expected: "450000" },
+  { deliveryRecipient: "NONE", deliveryAmountMinor: "0", payableAmountMinor: undefined, expected: "450000" },
+] as const)("uploads the payable invoice amount for $deliveryRecipient delivery", async ({ expected, ...delivery }) => {
+  snapshot = {
+    ...snapshot, status: "CONFIRMED",
+    order: { ...snapshot.order, subtotalAmountMinor: "450000", ...delivery },
+  };
+  vi.stubGlobal("FileReader", class {
+    result = "data:application/pdf;base64,JVBERi0=";
+    onload?: () => void;
+    readAsDataURL() { this.onload?.(); }
+  });
+  api.uploadDocument.mockResolvedValueOnce({ id: "invoice" });
+  api.executeOrderWorkflow.mockResolvedValueOnce({ orderId: "order", version: 4 });
+  await vi.advanceTimersByTimeAsync(5000);
+
+  const upload = () => find(render(true, "supplier"), "upload")!.props;
+  (upload().setFile as (file: File) => void)(new File(["%PDF-"], "invoice.pdf"));
+  await (upload().submit as () => Promise<void>)();
+
+  expect(api.uploadDocument).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    kind: "INVOICE", amountMinor: expected, currency: "KZT", supplierOrderId: "order",
+  }));
+  expect(api.executeOrderWorkflow).toHaveBeenCalledWith("order", expect.objectContaining({
+    action: "ISSUE_INVOICE", documentId: "invoice", expectedVersion: 3,
+  }));
+});
 
 it("payment-only surface retains transfer commands and unknown-result recovery without unrelated tabs", async () => {
   snapshot={...snapshot,status:'AWAITING_PAYMENT',invoiceDocumentId:'invoice'};
