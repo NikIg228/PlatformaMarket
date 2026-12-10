@@ -32,12 +32,13 @@ export class WorkspaceReadsService {
       select: { id: true, orderNumber: true, status: true, paymentStatus: true, subtotalAmountMinor: true, currency: true, createdAt: true,
         manualInvoiceDocumentId: true, proposalState: true,
         transferClaims: { select: { status: true }, take: 1, where: { status: { not: "CONFIRMED" } } },
-        manualReturns: { select: { id: true }, take: 1, where: { status: { notIn: closedReturnStatuses } } },
+        manualReturns: { select: { kind: true, status: true }, take: 1, where: { status: { notIn: closedReturnStatuses } } },
         supplier: { select: { id: true, displayName: true } }, buyer: { select: { id: true, displayName: true } }, _count: { select: { items: true, transferClaims: { where: { status: "CONFIRMED" } } } } } });
     const result = page.finish(rows, query.limit);
     return { ...result, items: result.items.map(({ _count, transferClaims, manualReturns, manualInvoiceDocumentId, proposalState, ...row }) => {
       const terminal = ["CANCELLED", "REJECTED", "DELIVERED"].includes(row.status);
-      const nextAction = manualReturns.length ? "Посмотреть возврат" : terminal ? null
+      const defectHold = manualReturns.some(value => value.kind === "PICKUP_DEFECT" && ["REQUESTED", "DEFECT_PROPOSAL_DECLINED"].includes(value.status));
+      const nextAction = defectHold ? "Посмотреть предложение по браку" : manualReturns.length ? "Посмотреть возврат" : terminal ? null
         : row.paymentStatus === "UNPAID" && proposalState === "REVIEW_REQUIRED" ? role === "supplier" ? "Актуализировать условия" : "Ожидаем актуализацию поставщика"
         : row.paymentStatus === "UNPAID" && proposalState === "PENDING" ? role === "buyer" ? "Согласовать условия" : "Ожидаем согласование клиники"
         : role === "supplier" ? row.status === "AWAITING_CONFIRMATION" ? "Подтвердить состав"
@@ -48,7 +49,7 @@ export class WorkspaceReadsService {
           : transferClaims.some(claim => claim.status === "NEEDS_INFORMATION") ? "Уточнить оплату"
           : row.status === "AWAITING_PAYMENT" && !transferClaims.length ? "Проверить счёт" : null;
       return { ...row, itemCount: _count.items, paymentReviewPending: transferClaims.length > 0,
-        partiallyPaid: row.paymentStatus === "UNPAID" && _count.transferClaims > 0, hasOpenReturn: manualReturns.length > 0, nextAction };
+        partiallyPaid: row.paymentStatus === "UNPAID" && _count.transferClaims > 0, hasOpenReturn: manualReturns.length > 0 && !defectHold, nextAction };
     }) };
   }
   async offers(organizationId: string, query: z.output<typeof workspaceOfferQuerySchema>) {

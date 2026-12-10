@@ -1,0 +1,8 @@
+ALTER TABLE "OrderManualReturn"
+  DROP CONSTRAINT "OrderManualReturn_kind_check",
+  DROP CONSTRAINT "OrderManualReturn_status_check",
+  ADD CONSTRAINT "OrderManualReturn_kind_check"
+    CHECK ("kind" IN ('CANCELLATION', 'PARTIAL_CANCELLATION', 'GOODS', 'OVERPAYMENT', 'UNALLOCATED_TRANSFER', 'PICKUP_DEFECT')),
+  ADD CONSTRAINT "OrderManualReturn_status_check"
+    CHECK ("status" IN ('REQUESTED', 'WITHDRAWAL_REQUESTED', 'WITHDRAWN', 'REJECTED', 'AGREED', 'GOODS_SENT', 'GOODS_RECEIVED', 'REFUND_SENT', 'REFUND_RECEIVED')
+      OR ("status" = 'DEFECT_PROPOSAL_DECLINED' AND "kind" = 'PICKUP_DEFECT'));

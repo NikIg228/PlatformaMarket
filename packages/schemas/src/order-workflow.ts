@@ -2,7 +2,7 @@ import { z } from "zod";
 import { supplierOrderResponseSchema } from "./core-api.js";
 import { supplierOrderContactsSchema } from "./organization-profile.js";
 import { paymentReviewStatusSchema, paymentSummarySchema, paymentReductionLineSchema, paymentReductionSchema, positiveMinorAmountSchema } from "./manual-payments.js";
-import { orderReturnSchema, returnKindSchema, returnLineSchema } from "./order-returns.js";
+import { defectProposalLineSchema, orderReturnSchema, returnKindSchema, returnLineSchema } from "./order-returns.js";
 
 const command = { expectedVersion: z.number().int().positive(), idempotencyKey: z.string().uuid() };
 const tripNumber = z.union([z.literal(1), z.literal(2)]);
@@ -31,6 +31,8 @@ export const orderWorkflowCommandSchema = z.discriminatedUnion("action", [
   z.object({ ...command, action: z.literal("DECIDE_RETURN"), returnId: z.uuid(), accepted: z.boolean(), reason: z.string().trim().min(3).max(2000) }),
   z.object({ ...command, action: z.literal("WITHDRAW_PARTIAL_CANCELLATION"), returnId: z.uuid() }),
   z.object({ ...command, action: z.literal("CONFIRM_PICKUP_RESUMPTION"), returnId: z.uuid() }),
+  z.object({ ...command, action: z.literal("PROPOSE_PICKUP_DEFECT_REDUCTION"), reason: z.string().trim().min(3).max(2000), items: z.array(defectProposalLineSchema).min(1).max(500) }),
+  z.object({ ...command, action: z.literal("DECIDE_PICKUP_DEFECT_REDUCTION"), returnId: z.uuid(), accepted: z.boolean() }),
   z.object({ ...command, action: z.literal("SEND_RETURN_GOODS"), returnId: z.uuid() }),
   z.object({ ...command, action: z.literal("RECEIVE_RETURN_GOODS"), returnId: z.uuid() }),
   z.object({ ...command, action: z.literal("SEND_MANUAL_REFUND"), returnId: z.uuid(), documentId: z.uuid() }),

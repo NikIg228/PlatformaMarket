@@ -2,7 +2,7 @@
 
 import { LoadingState } from "@marketplace/ui/loading-state";
 import type { MarketplaceApiClient, OrderDocumentResponse } from "@marketplace/api-client";
-import { agreedPickupAddress, cancellationHandoffHoldStatuses, orderProposalSnapshotSchema, supplierDeliveryTrips, type OrderReturn } from "@marketplace/schemas";
+import { agreedPickupAddress, cancellationHandoffHoldKinds, cancellationHandoffHoldStatuses, orderProposalSnapshotSchema, supplierDeliveryTrips, type OrderReturn } from "@marketplace/schemas";
 import { formatShipmentStatus } from "@marketplace/ui/format";
 import {
   DmButton as Button,
@@ -106,8 +106,8 @@ export function ShipmentPanel({
   returns?: OrderReturn[];
 }) {
   const shipments = order.shipments ?? [];
-  const handoffHeld = returns?.some(value => ["CANCELLATION", "PARTIAL_CANCELLATION"].includes(value.kind) && cancellationHandoffHoldStatuses.includes(value.status));
-  const withdrawalPending = returns?.some(value => value.status === "WITHDRAWAL_REQUESTED");
+  const handoffHold = returns?.find(value => cancellationHandoffHoldKinds.includes(value.kind) && cancellationHandoffHoldStatuses.includes(value.status));
+  const handoffHeld = Boolean(handoffHold);
   const pickupAddress = agreedPickupAddress(order.agreedProposalSnapshot);
   const [selectedWarehouseId, setWarehouseId] = useState("");
   const legacy = shipmentPlanning(order, selectedWarehouseId);
@@ -194,7 +194,9 @@ export function ShipmentPanel({
       </header>
       {error ? <DmFeedback tone="danger" title="Отгрузка не обновлена" description={error} alert /> : null}
       {success ? <DmFeedback tone="success" title="Отгрузка обновлена" description={success} /> : null}
-      {handoffHeld ? <p className={styles.notice}>{withdrawalPending
+      {handoffHold ? <p className={styles.notice}>{handoffHold.kind === "PICKUP_DEFECT"
+        ? "Выдача из-за брака приостановлена. Проверьте предложение во вкладке «Возвраты»."
+        : handoffHold.status === "WITHDRAWAL_REQUESTED"
         ? "Клиника отозвала запрос. Подтвердите прежние условия выдачи во вкладке «Возвраты»."
         : "Передача приостановлена. Рассмотрите заявку клиники во вкладке «Возвраты»."}</p> : null}
       {shipments.length ? (

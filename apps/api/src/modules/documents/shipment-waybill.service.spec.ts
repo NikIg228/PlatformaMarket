@@ -10,6 +10,7 @@ function setup() {
   const shipment = waybillTestShipment(), documents = new Map<string, any>(), signatures: any[] = []; let next = 100;
   const db: any = { $queryRaw: vi.fn(async () => []),
     shipment: { findFirst: vi.fn(async () => shipment), findFirstOrThrow: vi.fn(async () => shipment) },
+    orderManualReturn: { count: vi.fn(async () => 0) },
     document: {
       findFirst: vi.fn(async ({ where }: any) => {
         if (where.id) return documents.get(where.id);
@@ -110,6 +111,18 @@ describe("shipment waybill preparation", () => {
     expect((await command(original, "SIGN", buyer)).testSigning).toMatchObject({ supplierSigned: true, buyerSigned: true });
     expect(f.db.documentSignature.create).toHaveBeenCalledTimes(2);
     expect(f.db.outboxEvent.create).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps the original unissued while a paid pickup defect is unresolved", async () => {
+    enableTestSigning();
+    const f = setup();
+    f.shipment.supplierOrder.commerceDataset = "TEST";
+    const preview = await f.service.prepare(id(10), id(60), input, context);
+    f.db.orderManualReturn.count.mockResolvedValue(1);
+    expect((await f.service.list(id(10), id(60), context)).canIssueTest).toBeUndefined();
+    await expect(f.service.testCommand(id(10), id(60), { action: "ISSUE", documentId: preview.documentId,
+      version: preview.version, checksum: preview.checksum! }, context)).rejects.toThrow("Выпуск приостановлен");
+    expect(f.documents.get(preview.documentId).immutableAt).toBeNull();
   });
 
   it.each(["working database", "production", "remote storage"])("keeps test issuance closed on %s", async scene => {

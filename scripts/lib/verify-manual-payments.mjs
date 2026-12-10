@@ -157,25 +157,29 @@ export async function verifyManualPayments({ prisma, offers, supplierId, createB
   assert(foreign.status === 404, "Foreign tenant read another order's ledger");
   console.log("Manual payments: policy permissions/CAS/replay, exact partial/extra amounts, bilateral reduction/history, dispute/hold, 15/30/60 dedup, rollback, optional transfer proof and concurrent confirmation PASS");
 
-  const pickupOffer = offers[2];
-  const pickupBuyer = await createBuyer(64);
-  const pickupBuyerContext = { actorId: pickupBuyer.userId, organizationId: pickupBuyer.organizationId };
-  const pickupBuyerRole = await prisma.role.findFirstOrThrow({ where: { organizationId: pickupBuyer.organizationId } });
-  await prisma.rolePermission.create({ data: { roleId: pickupBuyerRole.id, permissionId: approvePermission.id } });
-  const pickupCart = await createCartWithItem(pickupBuyer, pickupOffer.offerId, 3);
-  const pickupCheckout = await commerce(prisma).checkout(pickupCart.id, { idempotencyKey: `${runId}-partial-pickup`, deliveryRequest: { method: "PICKUP" } }, pickupBuyerContext);
-  const pickupOrder = pickupCheckout.supplierOrders[0], pickupItem = pickupOrder.items[0];
-  const pickup = { ...pickupOffer, order: pickupOrder, item: pickupItem, invoiceId: randomUUID(), buyerContext: pickupBuyerContext };
-  const readyAt = new Date(Date.now() + 3600000).toISOString();
-  const total = pickupItem.totalPriceMinor.toString();
-  await prisma.supplierOrderItem.update({ where: { id: pickupItem.id }, data: { acceptedQuantity: 3, status: "CONFIRMED" } });
-  await prisma.supplierOrder.update({ where: { id: pickupOrder.id }, data: { status: "AWAITING_PAYMENT", proposalState: "AGREED", manualInvoiceDocumentId: pickup.invoiceId,
-    agreedProposalSnapshot: { proposal: { lines: [{ lineId: pickupItem.id, sourceItemId: pickupItem.id, offerId: pickupItem.offerId, warehouseId: pickupItem.warehouseId,
-      quantity: "3", unitPriceMinor: pickupItem.unitPriceMinor.toString(), giftForLineId: null, priceTerms: "", readyAt }],
-      delivery: { method: "PICKUP", address: "Synthetic pickup warehouse", readyAt }, terms: "Synthetic pickup" },
-      money: { currency: "KZT", goodsAmountMinor: total, deliveryAmountMinor: "0", totalAmountMinor: total, deliveryRecipient: "NONE" },
-      deliveryValidUntil: null, deliveryGuaranteeReference: null } } });
-  const pickupClaim = await report(pickup, total, pickupBuyerContext);
-  await execute(pickup, { action: "CONFIRM_TRANSFER", claimId: pickupClaim.id });
-  await verifyOrderReturns({ prisma, workflow, cases, pickup, execute, proof, buyerContext, supplierContext, reject, assert, request, buyer });
+  const createPaidPickup = async index => {
+    const offer = offers[2];
+    const purchaser = await createBuyer(index);
+    const context = { actorId: purchaser.userId, organizationId: purchaser.organizationId };
+    const role = await prisma.role.findFirstOrThrow({ where: { organizationId: purchaser.organizationId } });
+    await prisma.rolePermission.create({ data: { roleId: role.id, permissionId: approvePermission.id } });
+    const cart = await createCartWithItem(purchaser, offer.offerId, 3);
+    const checkout = await commerce(prisma).checkout(cart.id, { idempotencyKey: `${runId}-partial-pickup-${index}`, deliveryRequest: { method: "PICKUP" } }, context);
+    const [order] = checkout.supplierOrders, [item] = order.items;
+    const pickup = { ...offer, order, item, invoiceId: randomUUID(), buyerContext: context, purchaser };
+    const readyAt = new Date(Date.now() + 3600000).toISOString();
+    const total = item.totalPriceMinor.toString();
+    await prisma.supplierOrderItem.update({ where: { id: item.id }, data: { acceptedQuantity: 3, status: "CONFIRMED" } });
+    await prisma.supplierOrder.update({ where: { id: order.id }, data: { status: "AWAITING_PAYMENT", proposalState: "AGREED", manualInvoiceDocumentId: pickup.invoiceId,
+      agreedProposalSnapshot: { proposal: { lines: [{ lineId: item.id, sourceItemId: item.id, offerId: item.offerId, warehouseId: item.warehouseId,
+        quantity: "3", unitPriceMinor: item.unitPriceMinor.toString(), giftForLineId: null, priceTerms: "", readyAt }],
+        delivery: { method: "PICKUP", address: "Synthetic pickup warehouse", readyAt }, terms: "Synthetic pickup" },
+        money: { currency: "KZT", goodsAmountMinor: total, deliveryAmountMinor: "0", totalAmountMinor: total, deliveryRecipient: "NONE" },
+        deliveryValidUntil: null, deliveryGuaranteeReference: null } } });
+    const claim = await report(pickup, total, context);
+    await execute(pickup, { action: "CONFIRM_TRANSFER", claimId: claim.id });
+    return pickup;
+  };
+  const pickup = await createPaidPickup(64);
+  await verifyOrderReturns({ prisma, workflow, cases, pickup, createPaidPickup, execute, proof, buyerContext, supplierContext, reject, assert, request, buyer });
 }

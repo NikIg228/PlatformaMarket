@@ -26,6 +26,16 @@ describe("manual payment ledger", () => {
     const overpaid = manualPaymentSummary("300000", [{ status: "CONFIRMED", amountMinor: "460000" }], refunds);
     expect(overpaid.overpaidAmountMinor).toBe("10000");
   });
+  it("counts only approved defect reductions against confirmed money", () => {
+    const refunds = partialCancellationRefundMinor([
+      { kind: "PICKUP_DEFECT", status: "AGREED", amountMinor: "150000" },
+      { kind: "PICKUP_DEFECT", status: "REQUESTED", amountMinor: "20000" },
+      { kind: "PICKUP_DEFECT", status: "DEFECT_PROPOSAL_DECLINED", amountMinor: "50000" },
+    ]);
+    expect(manualPaymentSummary("300000", [{ status: "CONFIRMED", amountMinor: "450000" }], refunds)).toMatchObject({
+      confirmedAmountMinor: "450000", overpaidAmountMinor: "0", remainingAmountMinor: "0",
+    });
+  });
 });
 
 describe("payment reaction working minutes", () => {

@@ -4,7 +4,8 @@ import { Prisma } from "@prisma/client";
 export function orderAttention(role: "buyer" | "supplier", organizationId: string): Prisma.SupplierOrderWhereInput {
   const returns = role === "supplier" ? ["REQUESTED", "WITHDRAWAL_REQUESTED", "GOODS_SENT", "GOODS_RECEIVED"] : ["REFUND_SENT"];
   const shared: Prisma.SupplierOrderWhereInput[] = [
-    { manualReturns: { some: { status: { in: returns } } } },
+    { manualReturns: { some: { kind: { not: "PICKUP_DEFECT" }, status: { in: returns } } } },
+    { manualReturns: { some: { kind: "PICKUP_DEFECT", status: { in: role === "supplier" ? ["DEFECT_PROPOSAL_DECLINED"] : ["REQUESTED", "REFUND_SENT"] } } } },
     { manualReturns: { some: { status: "AGREED", kind: role === "supplier" ? { not: "GOODS" } : "GOODS" } } },
     { paymentReductions: { some: { status: "PENDING", proposedByOrganizationId: { not: organizationId } } } },
   ];

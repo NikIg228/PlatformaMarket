@@ -5,7 +5,7 @@ type Claim = { status: string; amountMinor: Money; receivedAmountMinor?: Money |
 export const maxMinorAmount = BigInt("99999999999999999999");
 
 export function partialCancellationRefundMinor(returns: readonly { kind: string; status: string; amountMinor: Money }[]) {
-  return returns.reduce((sum, record) => record.kind === "PARTIAL_CANCELLATION" &&
+  return returns.reduce((sum, record) => ["PARTIAL_CANCELLATION", "PICKUP_DEFECT"].includes(record.kind) &&
     ["AGREED", "REFUND_SENT", "REFUND_RECEIVED"].includes(record.status) ? sum + BigInt(record.amountMinor.toString()) : sum, 0n);
 }
 

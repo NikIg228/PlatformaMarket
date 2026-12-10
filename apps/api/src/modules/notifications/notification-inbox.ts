@@ -8,7 +8,7 @@ import { workspacePage, workspaceOrderBy } from "../commerce/workspace-page";
 
 const allEvents = Object.values(notificationEvents).flat();
 const workflowCategories: Partial<Record<NotificationInboxItem["category"], string[]>> = {
-  orders: ["ACCEPT_COMPOSITION", "CANCEL", "REORDER"],
+  orders: ["ACCEPT_COMPOSITION", "CANCEL", "REORDER", "PROPOSE_PICKUP_DEFECT_REDUCTION", "DECIDE_PICKUP_DEFECT_REDUCTION"],
   delivery: ["RECEIVE_SHIPMENT"],
   payments: ["ISSUE_INVOICE", "REPORT_TRANSFER", "CONFIRM_TRANSFER", "RECORD_LATE_TRANSFER", "DECLARE_LATE_REFUND", "REQUEST_PAYMENT_DETAILS", "RECORD_TRANSFER_CHECK", "REQUEST_RETURN", "DECIDE_RETURN", "WITHDRAW_PARTIAL_CANCELLATION", "CONFIRM_PICKUP_RESUMPTION", "SEND_RETURN_GOODS", "RECEIVE_RETURN_GOODS", "SEND_MANUAL_REFUND", "RECEIVE_MANUAL_REFUND", "OPEN_PAYMENT_DISPUTE", "PROPOSE_PAYMENT_REDUCTION", "DECIDE_PAYMENT_REDUCTION"],
 };
@@ -66,6 +66,8 @@ const actions: Record<string, [string, string]> = {
   DECIDE_RETURN: ["Заявка на возврат рассмотрена", "Откройте заказ, чтобы посмотреть решение."],
   WITHDRAW_PARTIAL_CANCELLATION: ["Запрос на частичную отмену отозван", "Выдача приостановлена до подтверждения поставщика."],
   CONFIRM_PICKUP_RESUMPTION: ["Выдача по прежним условиям подтверждена", "Состав и оплата заказа сохранены."],
+  PROPOSE_PICKUP_DEFECT_REDUCTION: ["Поставщик предложил уменьшить заказ из-за брака", "Проверьте состав и сумму возврата до согласия."],
+  DECIDE_PICKUP_DEFECT_REDUCTION: ["Клиника рассмотрела предложение по браку", "Проверьте решение и состояние выдачи в заказе."],
   SEND_RETURN_GOODS: ["Товар отправлен обратно", "Проверьте сведения о возврате товара."],
   RECEIVE_RETURN_GOODS: ["Возвращённый товар получен", "Поставщик подтвердил получение товара."],
   SEND_MANUAL_REFUND: ["Поставщик сообщил об отправке возврата", "Получение денег ещё требует подтверждения клиники."],

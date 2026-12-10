@@ -84,7 +84,7 @@ export class OrderWorkflowService {
     const bilateral = ["OPEN_PAYMENT_DISPUTE", "PROPOSE_PAYMENT_REDUCTION", "DECIDE_PAYMENT_REDUCTION"].includes(input.action);
     const reconcileBooking = input.action === "RECONCILE_PLATFORMA_TEST_BOOKING";
     const shipmentAction = input.action === "READY_PLATFORM_DELIVERY" || input.action === "UPDATE_PLATFORMA_TEST_CARRIER" || reconcileBooking;
-    const supplierActions = ["ISSUE_INVOICE", "REQUEST_PAYMENT_DETAILS", "CONFIRM_TRANSFER", "RECORD_LATE_TRANSFER", "DECLARE_LATE_REFUND", "RECORD_TRANSFER_CHECK", "DECIDE_RETURN", "CONFIRM_PICKUP_RESUMPTION", "RECEIVE_RETURN_GOODS", "SEND_MANUAL_REFUND", "PROPOSE_PAID_PART"];
+    const supplierActions = ["ISSUE_INVOICE", "REQUEST_PAYMENT_DETAILS", "CONFIRM_TRANSFER", "RECORD_LATE_TRANSFER", "DECLARE_LATE_REFUND", "RECORD_TRANSFER_CHECK", "DECIDE_RETURN", "CONFIRM_PICKUP_RESUMPTION", "PROPOSE_PICKUP_DEFECT_REDUCTION", "RECEIVE_RETURN_GOODS", "SEND_MANUAL_REFUND", "PROPOSE_PAID_PART"];
     const supplierAction = shipmentAction || supplierActions.includes(input.action);
     const permission = shipmentAction ? "shipment.manage" : ["CONFIRM_TRANSFER", "RECORD_LATE_TRANSFER", "DECLARE_LATE_REFUND", "SEND_MANUAL_REFUND"].includes(input.action) ? "payment.transfer.confirm" : input.action === "REORDER" ? "order.create" : supplierAction ? "order.confirm" : "order.approve";
     if (!bilateral && !await this.access.hasAll(context.actorId, context.organizationId, [permission])) throw new ForbiddenException("Недостаточно прав для действия с заказом");

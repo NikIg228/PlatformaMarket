@@ -4,7 +4,7 @@ import { commerce } from "./verify-checkout-snapshot.mjs";
 import { verifyCommerceAnalytics } from "./verify-commerce-analytics.mjs";
 const require = createRequire(import.meta.url);
 
-export async function verifyOrderReturns({ prisma, workflow, cases, pickup, execute, proof, buyerContext, supplierContext, reject, assert, request, buyer }) {
+export async function verifyOrderReturns({ prisma, workflow, cases, pickup, createPaidPickup, execute, proof, buyerContext, supplierContext, reject, assert, request, buyer }) {
   const Logistics = require("../../apps/api/dist/src/modules/logistics/logistics.service.js").LogisticsService;
   const logistics = new Logistics(prisma);
   const [paid, cancellation, , , rejected, race] = cases;
@@ -141,9 +141,9 @@ export async function verifyOrderReturns({ prisma, workflow, cases, pickup, exec
   console.log("CORE03: split/partial receipt, installation closure, refund stages/authority/exact amounts/replay, paid cancellation hold/stock/race, revalidated reorder PASS");
   await verifyCommerceAnalytics({ prisma, paid, cases, buyer, supplierContext, request, assert });
 
-  const pickupShipment = quantity => logistics.createShipment(pickup.order.id, { warehouseId: pickup.item.warehouseId,
-    method: "PICKUP", recipientName: "Synthetic buyer", items: [{ supplierOrderItemId: pickup.item.id, quantity }], fulfillmentSteps: [] }, supplierContext);
-  const original = await pickupShipment(3);
+  const pickupShipment = (value, quantity) => logistics.createShipment(value.order.id, { warehouseId: value.item.warehouseId,
+    method: "PICKUP", recipientName: "Synthetic buyer", items: [{ supplierOrderItemId: value.item.id, quantity }], fulfillmentSteps: [] }, supplierContext);
+  const original = await pickupShipment(pickup, 3);
   await prepare(original);
   const cancelOne = { action: "REQUEST_RETURN", kind: "PARTIAL_CANCELLATION", reason: "Reduce unissued pickup",
     items: [{ orderItemId: pickup.item.id, quantity: "1", condition: "Unissued" }] };
@@ -211,8 +211,8 @@ export async function verifyOrderReturns({ prisma, workflow, cases, pickup, exec
   assert(decisions[0].eventId === decisions[1].eventId && restored.quantityOnHand.eq(before.quantityOnHand.plus(1)) &&
     restored.quantityAvailable.eq(before.quantityAvailable.plus(1)) && restored.quantityReserved.eq(before.quantityReserved), "Partial cancellation did not restore exactly one paid unit");
   assert((await readShipment(original)).status === "CANCELLED" && (await read(pickup)).paymentSummary.overpaidAmountMinor === "0", "Partial cancellation left the original shipment or duplicated the refund as overpayment");
-  await reject(() => pickupShipment(3), 409, "Overship after partial cancellation");
-  const remainder = await pickupShipment(2);
+  await reject(() => pickupShipment(pickup, 3), 409, "Overship after partial cancellation");
+  const remainder = await pickupShipment(pickup, 2);
   await send(remainder);
   await execute(pickup, { action: "RECEIVE_SHIPMENT", shipmentId: remainder.id,
     items: [{ shipmentItemId: remainder.items[0].id, deliveredQuantity: "2" }] }, pickup.buyerContext);
@@ -225,4 +225,53 @@ export async function verifyOrderReturns({ prisma, workflow, cases, pickup, exec
   await reject(() => execute(pickup, { action: "REQUEST_RETURN", kind: "OVERPAYMENT", reason: "Duplicate partial cancellation", items: [] }, pickup.buyerContext), 409, "Refunded cancellation entered overpayment");
   console.log("P08: cancel 1 of 3 paid pickup units, restore one, receive 2, and refund once under concurrent replay PASS");
   console.log("P08 T10: withdraw, hold, stock recheck, role denial, concurrent withdrawal vs acceptance, unchanged paid quantities and refund history PASS");
+
+  for (const [index, accepted] of [[65, true], [66, false]]) {
+    const value = await createPaidPickup(index);
+    const ready = await pickupShipment(value, 3);
+    await prepare(ready);
+    const beforeDefect = await prisma.inventoryBalance.findUniqueOrThrow({ where: { id: value.balanceId } });
+    const proposed = { action: "PROPOSE_PICKUP_DEFECT_REDUCTION", reason: "Synthetic defect detected at packing", items: [{ orderItemId: value.item.id, quantity: "1" }] };
+    const propose = await command(value, proposed);
+    await reject(() => workflow.execute(value.order.id, propose, value.buyerContext), 403, "Buyer proposed supplier defect");
+    await reject(() => execute(value, { ...proposed, items: [{ orderItemId: value.item.id, quantity: "3" }] }), 409, "Whole cancellation proposed as reduction");
+    const proposals = await Promise.all([workflow.execute(value.order.id, propose, supplierContext), workflow.execute(value.order.id, propose, supplierContext)]);
+    assert(proposals[0].eventId === proposals[1].eventId, "Defect proposal replay changed event");
+    await reject(() => execute(value, proposed), 409, "Second open defect proposal");
+    const defect = await latestReturn(value);
+    const shown = await request(`/supplier-orders/${value.order.id}/workflow`, { identity: value.purchaser });
+    assert(shown.status === 200 && shown.body.returns[0].kind === "PICKUP_DEFECT" && shown.body.returns[0].amountMinor === value.item.unitPriceMinor.toString() &&
+      shown.body.returns[0].items[0].previousQuantity === "3" && shown.body.returns[0].items[0].remainingQuantity === "2", "Defect HTTP snapshot missing agreed quantities");
+    assert((await request(`/supplier-orders/${value.order.id}/workflow`, { identity: buyer })).status === 404, "Defect visible to a foreign buyer");
+    await reject(() => transit(ready, "DISPATCHED"), 409, "Defect proposal did not hold handoff");
+    await reject(() => execute(value, { action: "DECIDE_RETURN", returnId: defect.id, accepted: true, reason: "Synthetic bypass" }), 409, "Supplier accepted its own proposal through return route");
+    const choose = { action: "DECIDE_PICKUP_DEFECT_REDUCTION", returnId: defect.id, accepted };
+    const decision = await command(value, choose);
+    await reject(() => workflow.execute(value.order.id, decision, supplierContext), 403, "Supplier decided clinic proposal");
+    const decisions = await Promise.all([workflow.execute(value.order.id, decision, value.buyerContext), workflow.execute(value.order.id, decision, value.buyerContext)]);
+    assert(decisions[0].eventId === decisions[1].eventId, "Defect decision replay changed event");
+    await reject(() => execute(value, { ...choose, accepted: !accepted }, value.buyerContext), 409, "Changed decision on a closed proposal");
+    if (accepted) {
+      const reduced = await read(value);
+      assert((await readShipment(ready)).status === "CANCELLED" && reduced.order.items[0].acceptedQuantity.eq(2) &&
+        reduced.paymentSummary.overpaidAmountMinor === "0" && (await latestReturn(value)).status === "AGREED",
+        "Defect approval did not preserve original confirmed money and the reduced pickup");
+      await reject(() => pickupShipment(value, 3), 409, "Overissue after defect reduction");
+      const two = await pickupShipment(value, 2);
+      await send(two);
+      await execute(value, { action: "RECEIVE_SHIPMENT", shipmentId: two.id,
+        items: [{ shipmentItemId: two.items[0].id, deliveredQuantity: "2" }] }, value.buyerContext);
+      await refund(value, defect);
+      assert((await read(value)).returns.length === 1 && (await latestReturn(value)).status === "REFUND_RECEIVED", "Defect refund not settled exactly once");
+    } else {
+      assert((await read(value)).order.items[0].acceptedQuantity.eq(3) && (await latestReturn(value)).status === "DEFECT_PROPOSAL_DECLINED",
+        "Refusal silently reduced the order or closed the hold");
+      await reject(() => transit(ready, "DISPATCHED"), 409, "Refusal silently resumed issuance");
+      await reject(() => execute(value, { action: "SEND_MANUAL_REFUND", returnId: defect.id, documentId: randomUUID() }), 409, "Refund after refused defect proposal");
+    }
+    const afterDefect = await prisma.inventoryBalance.findUniqueOrThrow({ where: { id: value.balanceId } });
+    assert(afterDefect.quantityOnHand.eq(beforeDefect.quantityOnHand) && afterDefect.quantityAvailable.eq(beforeDefect.quantityAvailable) &&
+      afterDefect.quantityReserved.eq(beforeDefect.quantityReserved), "Defective goods were put back into inventory");
+  }
+  console.log("P08 T11: supplier defect proposal, buyer preview/accept/refuse, stock kept out, handoff hold, role/tenant and refund replay PASS");
 }

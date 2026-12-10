@@ -1,7 +1,7 @@
 import { ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import { Prisma, type Document, type DocumentSignature } from "@prisma/client";
 import { createHash } from "node:crypto";
-import { shipmentWaybillSnapshotSchema, type PrepareShipmentWaybillInput, type ShipmentWaybillSnapshot, type ShipmentWaybillTestCommand, type ShipmentWaybillView, type ShipmentWaybillsResponse } from "@marketplace/schemas";
+import { cancellationHandoffHoldStatuses, shipmentWaybillSnapshotSchema, type PrepareShipmentWaybillInput, type ShipmentWaybillSnapshot, type ShipmentWaybillTestCommand, type ShipmentWaybillView, type ShipmentWaybillsResponse } from "@marketplace/schemas";
 import { PrismaService } from "../../platform/prisma/prisma.service";
 import { ObjectStorageService } from "../../platform/storage/object-storage.service";
 import { AccessControlService } from "../access-control/access-control.service";
@@ -13,6 +13,10 @@ import { WaybillRendererService } from "./waybill-renderer.service";
 
 const hash = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 const issuePermissions = ["shipment.manage", "document.issue"];
+
+async function pickupDefectHoldsIssue(tx: Prisma.TransactionClient, orderId: string) {
+  return await tx.orderManualReturn.count({ where: { supplierOrderId: orderId, kind: "PICKUP_DEFECT", status: { in: cancellationHandoffHoldStatuses } } }) > 0;
+}
 
 function receivedExactly(shipment: WaybillShipment, snapshot: ShipmentWaybillSnapshot) {
   return shipment.status === "DELIVERED" && shipment.items.length === snapshot.lines.length && snapshot.lines.every(line => {
@@ -105,9 +109,10 @@ export class ShipmentWaybillService {
         ownerOrganizationId: context.organizationId, kind: "ACCOMPANYING_DOCUMENT", status: { notIn: ["FAILED", "SUPERSEDED", "ARCHIVED"] } }, select: { id: true, title: true, status: true } })
         : [];
       const hasOriginal = documents.some(document => document.externalId?.startsWith(TEST_WAYBILL_ORIGINAL));
+      const mayIssueTest = test && supplier && !hasOriginal && !await pickupDefectHoldsIssue(tx, orderId);
       return { orderId, shipmentId, orderVersion: shipment.supplierOrder.version, shipmentVersion: shipment.version,
         canPrepare: Boolean(data && !hasOriginal && data.issues.length === 0), issues: hasOriginal ? [] : data?.issues ?? [], deliveryDocuments,
-        ...(test && supplier && !hasOriginal ? { canIssueTest: true } : {}),
+        ...(mayIssueTest ? { canIssueTest: true } : {}),
         waybills: documents.map(document => document.externalId?.startsWith(TEST_WAYBILL_ORIGINAL)
           ? this.testView(document, shipment, document.signatures, context, maySign)
           : this.view(document, Boolean(data && this.matches(shipmentWaybillSnapshotSchema.parse(document.dataSnapshot), shipment, data)))) };
@@ -141,6 +146,7 @@ export class ShipmentWaybillService {
           return this.testView(document, shipment, document.signatures, context, false);
         if (!document.externalId?.startsWith(WAYBILL_PREVIEW) || document.checksumSha256 !== input.checksum || document.status !== "DRAFT" || document.immutableAt)
           throw waybillConflict("Выпустить можно только актуальный предпросмотр");
+        if (await pickupDefectHoldsIssue(tx, orderId)) throw waybillConflict("Выпуск приостановлен до согласования изменения заказа из-за брака.");
         return this.issueTestOriginal(tx, shipment, document, context);
       }
       if (!original || !document.immutableAt || !document.storageKey || document.checksumSha256 !== input.checksum)

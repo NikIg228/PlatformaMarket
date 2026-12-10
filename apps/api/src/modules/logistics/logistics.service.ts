@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import type { CreateDeliveryRuleInput, CreateDeliveryZoneInput, CreateOfferDeliveryOptionInput, CreateShipmentInput, DeliveryQuoteInput, TransitionFulfillmentStepInput, TransitionShipmentInput, UpdateDeliveryRuleInput } from "@marketplace/schemas";
-import { agreedPickupAddress, cancellationHandoffHoldStatuses } from "@marketplace/schemas";
+import { agreedPickupAddress, cancellationHandoffHoldKinds, cancellationHandoffHoldStatuses } from "@marketplace/schemas";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../../platform/prisma/prisma.service";
 import { SupplierAccessService, type SupplierActorContext } from "../suppliers/supplier-access.service";
@@ -298,9 +298,9 @@ export class LogisticsService {
       if (currentShipment.resupplyDiscrepancyId && input.status !== "IN_TRANSIT") throw new ConflictException("Для допоставки доступна передача в пути; получение подтверждает клиника.");
       if (!shipmentCovered(currentOrder, currentShipment) || ["CANCELLED", "REJECTED", "DELIVERED", "RETURN_DISPUTE"].includes(currentOrder.status)) throw new ConflictException("Order can no longer be shipped");
       if (input.status === "DISPATCHED" && await tx.orderManualReturn.findFirst({
-        where: { supplierOrderId: currentOrder.id, kind: { in: ["CANCELLATION", "PARTIAL_CANCELLATION"] }, status: { in: cancellationHandoffHoldStatuses } },
+        where: { supplierOrderId: currentOrder.id, kind: { in: cancellationHandoffHoldKinds }, status: { in: cancellationHandoffHoldStatuses } },
         select: { id: true },
-      })) throw new ConflictException("Передача приостановлена. Рассмотрите заявку клиники на отмену заказа.");
+      })) throw new ConflictException("Передача приостановлена. Проверьте обращение в заказе.");
       if (["PLANNED", "PACKING", "READY", "DISPATCHED"].includes(input.status)) {
         const items = await tx.supplierOrderItem.findMany({ where: { supplierOrderId: shipment.supplierOrderId,
           id: { in: shipment.items.map(item => item.supplierOrderItemId) } } });

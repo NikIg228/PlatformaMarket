@@ -29,9 +29,11 @@ export function orderOverview(data: OrderWorkflowResponse, supplier: boolean) {
   const terminal = ["CANCELLED", "REJECTED"].includes(data.status);
   const openReturn = data.returns?.some(item => !closedReturnStatuses.includes(item.status)) ?? false;
   const withdrawalPending = data.returns?.some(item => item.status === "WITHDRAWAL_REQUESTED") ?? false;
+  const defectHold = data.returns?.find(item => item.kind === "PICKUP_DEFECT" && ["REQUESTED", "DEFECT_PROPOSAL_DECLINED"].includes(item.status));
+  const handoffOnHold = withdrawalPending || Boolean(defectHold);
   const pending = data.claims.some(item => item.status !== "CONFIRMED");
   const partial = data.paymentStatus === "UNPAID" && BigInt(data.paymentSummary?.confirmedAmountMinor ?? "0") > BigInt(0);
-  const payment = orderPaymentPresentation({ ...data, hasOpenReturn: openReturn && !withdrawalPending, paymentReviewPending: pending, partiallyPaid: partial });
+  const payment = orderPaymentPresentation({ ...data, hasOpenReturn: openReturn && !handoffOnHold, paymentReviewPending: pending, partiallyPaid: partial });
   const paid = ["PAID", "PARTIALLY_REFUNDED", "REFUNDED"].includes(data.paymentStatus);
   const shipped = ["SHIPPED", "IN_TRANSIT", "PARTIALLY_FULFILLED", "DELIVERED"].includes(data.status);
   const assembling = ["ASSEMBLING", "READY_TO_SHIP"].includes(data.status);
@@ -44,6 +46,13 @@ export function orderOverview(data: OrderWorkflowResponse, supplier: boolean) {
   let tab: OrderDetailTab = "payment";
   if (terminal) { title = data.status === "CANCELLED" ? "Заказ отменён" : "Заказ отклонён"; description = data.reservationState?.status === "EXPIRED" ? "Срок резерва истёк. Исполнение заказа остановлено." : "Исполнение заказа остановлено. Подробности сохранены в истории."; tab = "history"; }
   else if (data.status === "DELIVERED") { title = "Заказ выполнен"; description = "Получение товаров подтверждено. Документы и история доступны ниже."; tab = "documents"; }
+  else if (defectHold) {
+    title = "Выдача приостановлена";
+    description = defectHold.status === "DEFECT_PROPOSAL_DECLINED" ? "Предложение отклонено. Уточните дальнейшие действия в поддержке."
+      : supplier ? "Ожидаем решения клиники по изменению состава из-за брака." : "Проверьте предложенный состав заказа и сумму возврата.";
+    tab = "returns";
+    action = "Открыть предложение";
+  }
   else if (withdrawalPending) {
     title = "Выдача приостановлена";
     description = supplier ? "Клиника отозвала запрос. Подтвердите, что можете выдать заказ по прежним условиям."
@@ -59,5 +68,5 @@ export function orderOverview(data: OrderWorkflowResponse, supplier: boolean) {
   else if (!paid) { title = partial ? "Ожидается доплата" : "Ожидаем оплату клиники"; description = "Поступившие суммы и остаток к оплате указаны в расчёте."; action = supplier ? null : "Сообщить о переводе"; }
   else if (shipped) { title = data.status === "PARTIALLY_FULFILLED" ? "Заказ получен частично" : "Заказ отправлен"; description = "Следите за каждой отгрузкой. Получение подтверждает клиника."; tab = "shipments"; action = "Посмотреть отгрузки"; }
   else { title = assembling ? orderStatusLabel(data.status) : "Оплата подтверждена"; description = supplier ? "Подготовьте товары и укажите сведения об отгрузке." : "Поставщик готовит товары к отправке."; tab = "shipments"; action = supplier ? "Подготовить отгрузку" : "Посмотреть отгрузки"; }
-  return { terminal, openReturn, withdrawalPending, payment, steps, title, description, action, tab };
+  return { terminal, openReturn, handoffOnHold, payment, steps, title, description, action, tab };
 }

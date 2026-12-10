@@ -1,7 +1,7 @@
 import { ConflictException } from "@nestjs/common";
 import { supplierOrderPayableMinor } from "./order-proposal-payment";
 import { Prisma } from "@prisma/client";
-import { agreedPickupAddress, returnLineSchema, unagreedClosedReturnStatuses } from "@marketplace/schemas";
+import { agreedPickupAddress, defectReturnLineSchema, returnLineSchema, unagreedClosedReturnStatuses } from "@marketplace/schemas";
 import { orderItemPromotion } from "@marketplace/schemas/promotion-snapshot";
 import type { OrderWorkflowCommand } from "@marketplace/schemas";
 import type { Order } from "./order-workflow.service";
@@ -12,7 +12,7 @@ import { calculateLineTotal } from "./commerce-rules";
 import { refreshFulfillmentStatus } from "../logistics/order-fulfillment-state";
 
 export const manualReturnActions = ["REQUEST_RETURN", "DECLARE_LATE_REFUND", "DECIDE_RETURN", "WITHDRAW_PARTIAL_CANCELLATION", "CONFIRM_PICKUP_RESUMPTION",
-  "SEND_RETURN_GOODS", "RECEIVE_RETURN_GOODS", "SEND_MANUAL_REFUND", "RECEIVE_MANUAL_REFUND"];
+  "PROPOSE_PICKUP_DEFECT_REDUCTION", "DECIDE_PICKUP_DEFECT_REDUCTION", "SEND_RETURN_GOODS", "RECEIVE_RETURN_GOODS", "SEND_MANUAL_REFUND", "RECEIVE_MANUAL_REFUND"];
 const lines = returnLineSchema.array();
 type ReturnLine = ReturnType<typeof returnLineSchema.parse>;
 type CancellationReservation = NonNullable<Order["items"][number]["reservation"]>;
@@ -109,20 +109,22 @@ async function partialPickupPlan(tx: Prisma.TransactionClient, order: Order, req
   return { updates, amount, affectedShipments };
 }
 
-async function approvePartialPickupCancellation(tx: Prisma.TransactionClient, order: Order, items: ReturnLine[], amount: Prisma.Decimal, reason: string) {
-  const plan = await partialPickupPlan(tx, order, items);
-  if (!plan.amount.eq(amount)) fail("Сумма возврата изменилась. Отклоните заявку и проверьте состав заказа.");
+async function applyPickupReduction(tx: Prisma.TransactionClient, order: Order, plan: Awaited<ReturnType<typeof partialPickupPlan>>, reason: string, restock: boolean) {
   await lockInventoryBalances(tx, plan.updates.map(line => line.reservation.inventoryBalanceId));
   for (const { item, reservation, quantity, remaining, total } of plan.updates) {
-    const currentReservation = await tx.inventoryReservation.findUniqueOrThrow({ where: { id: reservation.id }, include: { inventoryLot: true, externalReservation: true } });
-    await restoreCancellationStock(tx, currentReservation, zero(), quantity);
-    await tx.inventoryReservation.update({ where: { id: reservation.id }, data: remaining.isZero() ? { status: "RELEASED" } : { quantity: remaining } });
+    if (restock) {
+      const currentReservation = await tx.inventoryReservation.findUniqueOrThrow({ where: { id: reservation.id }, include: { inventoryLot: true, externalReservation: true } });
+      await restoreCancellationStock(tx, currentReservation, zero(), quantity);
+    }
+    const changed = await tx.inventoryReservation.updateMany({ where: { id: reservation.id, status: "CONSUMED", quantity: item.acceptedQuantity, externalReservation: { is: null } },
+      data: remaining.isZero() ? { status: "RELEASED" } : { quantity: remaining } });
+    if (changed.count !== 1) fail("Складское списание изменилось. Проверьте состав заказа.");
     await tx.supplierOrderItem.update({ where: { id: item.id }, data: { acceptedQuantity: remaining, totalPriceMinor: total,
       ...(remaining.isZero() ? { status: "CANCELLED" } : {}), decisionReason: reason } });
   }
   await tx.fulfillmentStep.updateMany({ where: { shipmentId: { in: plan.affectedShipments }, status: { notIn: ["COMPLETED", "CANCELLED"] } }, data: { status: "CANCELLED" } });
   await tx.shipment.updateMany({ where: { id: { in: plan.affectedShipments } }, data: { status: "CANCELLED", version: { increment: 1 } } });
-  return { subtotalAmountMinor: order.subtotalAmountMinor.minus(amount), status: await refreshFulfillmentStatus(tx, order.id) };
+  return { subtotalAmountMinor: order.subtotalAmountMinor.minus(plan.amount), status: await refreshFulfillmentStatus(tx, order.id) };
 }
 
 async function assertPickupCanResume(tx: Prisma.TransactionClient, order: Order) {
@@ -175,7 +177,7 @@ export async function manualReturn(tx: Prisma.TransactionClient, order: Order, i
     if (confirmed.lte(refunded) || order.transferClaims.some(claim => claim.status !== "CONFIRMED")) fail("Сначала завершите проверку заявленных переводов.");
     let amount = zero();
     if (input.kind === "CANCELLATION") {
-      if (order.status === "CANCELLED" || committed.some(value => !["OVERPAYMENT", "UNALLOCATED_TRANSFER", "PARTIAL_CANCELLATION"].includes(value.kind))) fail("Отмена этого заказа уже недоступна.");
+      if (order.status === "CANCELLED" || committed.some(value => !["OVERPAYMENT", "UNALLOCATED_TRANSFER", "PARTIAL_CANCELLATION", "PICKUP_DEFECT"].includes(value.kind))) fail("Отмена этого заказа уже недоступна.");
       if (input.items.length) fail("Отмена до отправки относится ко всему заказу.");
       const sent = await tx.shipment.count({ where: { supplierOrderId: order.id, OR: [{ dispatchedAt: { not: null } }, { status: { in: ["DISPATCHED", "IN_TRANSIT", "PARTIALLY_DELIVERED", "DELIVERED", "FAILED", "RETURNED"] } }] } });
       if (sent) fail("После отправки оформите возврат товара.");
@@ -203,6 +205,18 @@ export async function manualReturn(tx: Prisma.TransactionClient, order: Order, i
       amountMinor: amount, currency: order.currency, itemsSnapshot: input.items, requestedById: context.actorId } });
     return {};
   }
+  if (input.action === "PROPOSE_PICKUP_DEFECT_REDUCTION") {
+    if (committed.some(value => value.status !== "REFUND_RECEIVED")) fail("Сначала завершите текущее обращение по заказу.");
+    const items = input.items.map(line => ({ ...line, condition: "Брак до выдачи" }));
+    const plan = await partialPickupPlan(tx, order, items);
+    if (refunded.plus(plan.amount).gt(confirmed)) fail("Нет доступной подтверждённой суммы для этого возврата.");
+    const itemsSnapshot = plan.updates.map(({ item, remaining }, index) => ({
+      ...items[index], previousQuantity: item.acceptedQuantity.toString(), remainingQuantity: remaining.toString(),
+    }));
+    await tx.orderManualReturn.create({ data: { supplierOrderId: order.id, kind: "PICKUP_DEFECT", reason: input.reason,
+      amountMinor: plan.amount, currency: order.currency, itemsSnapshot, requestedById: context.actorId } });
+    return {};
+  }
   if (!("returnId" in input)) fail("Неизвестное действие возврата.");
   const current = returns.find(value => value.id === input.returnId);
   if (!current) fail("Возврат не найден в этом заказе.");
@@ -219,11 +233,27 @@ export async function manualReturn(tx: Prisma.TransactionClient, order: Order, i
     await tx.orderManualReturn.update({ where: { id: current.id }, data: { status: "WITHDRAWN", decidedAt: now } });
     return {};
   }
+  if (input.action === "DECIDE_PICKUP_DEFECT_REDUCTION") {
+    if (current.kind !== "PICKUP_DEFECT" || current.status !== "REQUESTED") fail("Предложение поставщика уже рассмотрено или недоступно.");
+    let changes: Prisma.SupplierOrderUpdateInput = {};
+    if (input.accepted) {
+      const proposed = defectReturnLineSchema.array().parse(current.itemsSnapshot);
+      const plan = await partialPickupPlan(tx, order, proposed);
+      if (!plan.amount.eq(current.amountMinor) || plan.updates.some(({ item, remaining }, index) =>
+        !item.acceptedQuantity.eq(proposed[index].previousQuantity) || !remaining.eq(proposed[index].remainingQuantity)))
+        fail("Условия выдачи изменились. Обратитесь в поддержку.");
+      // Payment already consumed these units. A defect reduction keeps them out of sale.
+      changes = await applyPickupReduction(tx, order, plan, current.reason, false);
+    }
+    await tx.orderManualReturn.update({ where: { id: current.id }, data: { status: input.accepted ? "AGREED" : "DEFECT_PROPOSAL_DECLINED", decidedAt: now } });
+    return changes;
+  }
   if (input.action === "DECIDE_RETURN") {
-    if (current.status !== "REQUESTED") fail("Заявка уже рассмотрена.");
+    if (current.status !== "REQUESTED" || current.kind === "PICKUP_DEFECT") fail("Заявка уже рассмотрена или решение должна принять клиника.");
     if (input.accepted && current.kind === "CANCELLATION") await stopUnshippedOrder(tx, order);
-    const partial = input.accepted && current.kind === "PARTIAL_CANCELLATION"
-      ? await approvePartialPickupCancellation(tx, order, lines.parse(current.itemsSnapshot), current.amountMinor, input.reason) : null;
+    const plan = input.accepted && current.kind === "PARTIAL_CANCELLATION" ? await partialPickupPlan(tx, order, lines.parse(current.itemsSnapshot)) : null;
+    if (plan && !plan.amount.eq(current.amountMinor)) fail("Сумма возврата изменилась. Отклоните заявку и проверьте состав заказа.");
+    const partial = plan ? await applyPickupReduction(tx, order, plan, input.reason, true) : null;
     await tx.orderManualReturn.update({ where: { id: current.id }, data: { status: input.accepted ? "AGREED" : "REJECTED", decisionReason: input.reason, decidedAt: now } });
     return partial ?? (input.accepted && current.kind === "CANCELLATION" ? { status: "CANCELLED" } : {});
   }

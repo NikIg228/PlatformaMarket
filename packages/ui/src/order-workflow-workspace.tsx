@@ -117,6 +117,8 @@ Object.assign(labels, {
   DECIDE_RETURN: "Поставщик рассмотрел возврат",
   WITHDRAW_PARTIAL_CANCELLATION: "Клиника отозвала запрос на частичную отмену",
   CONFIRM_PICKUP_RESUMPTION: "Поставщик подтвердил выдачу по прежним условиям",
+  PROPOSE_PICKUP_DEFECT_REDUCTION: "Поставщик предложил уменьшить заказ из-за брака",
+  DECIDE_PICKUP_DEFECT_REDUCTION: "Клиника рассмотрела уменьшение заказа из-за брака",
   SEND_RETURN_GOODS: "Клиника отправила товар обратно",
   RECEIVE_RETURN_GOODS: "Поставщик получил возвращённый товар",
   SEND_MANUAL_REFUND: "Поставщик сообщил об отправке денег",
@@ -188,6 +190,7 @@ function OrderWorkflowSession({
                       "RECORD_TRANSFER_CHECK",
                       "DECIDE_RETURN",
                       "CONFIRM_PICKUP_RESUMPTION",
+                      "PROPOSE_PICKUP_DEFECT_REDUCTION",
                       "RECEIVE_RETURN_GOODS",
                     ].includes(action) ||
                     ([
