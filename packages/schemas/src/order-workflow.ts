@@ -7,9 +7,15 @@ import { defectProposalLineSchema, orderReturnSchema, returnKindSchema, returnLi
 const command = { expectedVersion: z.number().int().positive(), idempotencyKey: z.string().uuid() };
 const pickupDefectWaitStatus = z.enum(["PROPOSED", "DECLINED", "AWAITING_STOCK", "STOCK_SECURED"]);
 export const pickupDefectWaitHoldStatuses: string[] = ["PROPOSED", "DECLINED", "AWAITING_STOCK"];
+export const pickupDefectReplacementSchema = z.object({
+  offerId: z.uuid(), productVariantId: z.uuid(), offerVersion: z.number().int().positive(),
+  originalName: z.string(), name: z.string(), sku: z.string().nullable(), unit: z.string().nullable(),
+  baseUnitsPerSaleUnit: z.string(), unitPriceMinor: z.string(), orderTotalMinor: z.string(), currency: z.string(),
+});
 const pickupDefectWaitSchema = defectProposalLineSchema.extend({
   status: pickupDefectWaitStatus, reason: z.string(), originalReadyAt: z.iso.datetime(), proposedReadyAt: z.iso.datetime(),
   acceptedAt: z.iso.datetime().nullable(), stockSecuredAt: z.iso.datetime().nullable(),
+  replacement: pickupDefectReplacementSchema.optional(),
 });
 const tripNumber = z.union([z.literal(1), z.literal(2)]);
 const platformaCarrierStatus = z.enum(["BOOKED", "IN_TRANSIT", "HANDED_OVER", "CANCELLED"]);
@@ -42,6 +48,9 @@ export const orderWorkflowCommandSchema = z.discriminatedUnion("action", [
   defectProposalLineSchema.extend({ ...command, action: z.literal("PROPOSE_PICKUP_DEFECT_WAIT"), reason: z.string().trim().min(3).max(2000), readyAt: z.iso.datetime() }),
   z.object({ ...command, action: z.literal("DECIDE_PICKUP_DEFECT_WAIT"), accepted: z.boolean() }),
   z.object({ ...command, action: z.literal("SECURE_PICKUP_DEFECT_STOCK") }),
+  z.object({ ...command, action: z.literal("PROPOSE_PICKUP_DEFECT_REPLACEMENT"), orderItemId: z.uuid(),
+    replacementOfferId: z.uuid(), reason: z.string().trim().min(3).max(2000), readyAt: z.iso.datetime() }),
+  z.object({ ...command, action: z.literal("DECIDE_PICKUP_DEFECT_REPLACEMENT"), accepted: z.boolean() }),
   z.object({ ...command, action: z.literal("SEND_RETURN_GOODS"), returnId: z.uuid() }),
   z.object({ ...command, action: z.literal("RECEIVE_RETURN_GOODS"), returnId: z.uuid() }),
   z.object({ ...command, action: z.literal("SEND_MANUAL_REFUND"), returnId: z.uuid(), documentId: z.uuid() }),
@@ -68,7 +77,7 @@ export const manualInvoiceReservationSchema = z.object({ dueAt: z.iso.datetime()
 export const orderWorkflowResponseSchema = z.object({ orderId: z.string().uuid(), order: supplierOrderResponseSchema, supplierContacts: supplierOrderContactsSchema.optional(), version: z.number().int(), status: z.string(), paymentStatus: z.string(), paymentChannel: z.enum(["CARD", "BANK_TRANSFER"]).optional(), invoiceDocumentId: z.string().uuid().nullable(), claims: z.array(orderTransferClaimSchema), events: z.array(orderWorkflowEventSchema), reservationState: orderReservationStateSchema.optional(), manualInvoiceReservation: manualInvoiceReservationSchema.optional(), paymentSummary: paymentSummarySchema.optional(), reductions: z.array(paymentReductionSchema).optional(), paymentReviewConfigured: z.boolean().optional(), returns: z.array(orderReturnSchema).optional(), paidParts: z.array(orderPaidPartSchema).optional(), canProposePaidPart: z.boolean().optional(),
   testWaybillSigning: z.literal(true).optional(),
   canRequestPartialCancellation: z.boolean().optional().describe("A fully paid bank-transfer pickup is eligible for a pre-handoff partial cancellation request."),
-  pickupDefectWait: pickupDefectWaitSchema.optional().describe("The active or historical agreement to wait for the same paid pickup goods. The proposed date applies only after acceptance."),
+  pickupDefectWait: pickupDefectWaitSchema.optional().describe("The active or historical paid pickup defect proposal, including an exact substitute offer when selected. The proposed date applies only after acceptance."),
   platformaDelivery: z.object({ recipientName: z.string(), enabled: z.boolean(), trips: z.array(platformaDeliveryProgressSchema) }).optional() });
 export const orderWorkflowResultSchema = z.object({ orderId: z.string().uuid(), version: z.number().int(), status: z.string(), paymentStatus: z.string(), eventId: z.string().uuid(), cartId: z.uuid().optional() });
 export type OrderWorkflowCommand = z.infer<typeof orderWorkflowCommandSchema>;

@@ -1167,7 +1167,7 @@ export class CommerceService {
         if (status === "CONFIRMED" && !current.checkout.paymentIntent) {
           await revalidateOrderConfirmation(tx, current, this.inventory, context,
             (offerId, quantity, itemId) => resolveCartOffer(tx, this.agreements, current.buyerOrganizationId, offerId, quantity, current.currency,
-              { orderId: current.id, checkoutId: current.checkoutId, itemId }),
+              { redemption: { orderId: current.id, checkoutId: current.checkoutId, itemId } }),
             (offerId, warehouseId, lotId) => this.compliance.assertOfferAllowed(current.buyerOrganizationId, offerId, warehouseId, lotId, context));
         }
         for (const { item, acceptedQuantity } of currentNormalized) {

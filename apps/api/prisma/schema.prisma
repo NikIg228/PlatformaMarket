@@ -2954,6 +2954,9 @@ model SupplierOrderItem {
   supplierOrderId   String                  @db.Uuid
   cartItemId        String?                 @unique @db.Uuid
   giftForItemId     String?                 @db.Uuid
+  replacementForItemId String?              @unique @db.Uuid
+  replacementForItem SupplierOrderItem?    @relation("PickupDefectReplacementItem", fields: [replacementForItemId], references: [id], onDelete: NoAction)
+  replacementItem SupplierOrderItem?       @relation("PickupDefectReplacementItem")
   offerId           String                  @db.Uuid
   productVariantId  String                  @db.Uuid
   warehouseId       String                  @db.Uuid
@@ -2995,6 +2998,7 @@ model PickupDefectWait {
   proposedReadyAt DateTime
   acceptedAt      DateTime?
   stockSecuredAt  DateTime?
+  replacement     Json?
   supplierOrder   SupplierOrder     @relation(fields: [supplierOrderId], references: [id], onDelete: Cascade)
   orderItem       SupplierOrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
 

@@ -10,7 +10,7 @@ import type { MarketplaceAgreementsService } from "../agreements/marketplace-agr
 // Cart pricing requires the clinic identity, independently of the eventual payer.
 export async function resolveCartOffer(db: Prisma.TransactionClient, agreements: Pick<MarketplaceAgreementsService, "assertActive">,
   buyerOrganizationId: string, offerId: string, quantity: number, expectedCurrency?: string,
-  redemption?: { orderId: string; checkoutId: string; itemId: string }) {
+  options?: { redemption?: { orderId: string; checkoutId: string; itemId: string }; warehouseId?: string }) {
     if (!buyerOrganizationId) throw new ForbiddenException("Для покупки требуется клиника");
     if (!orderQuantitySchema.safeParse(quantity).success)
       throw new BadRequestException("Количество должно быть больше 0 и не более 100, до 6 знаков после запятой");
@@ -69,7 +69,7 @@ export async function resolveCartOffer(db: Prisma.TransactionClient, agreements:
           },
         },
         inventoryBalances: {
-          where: { freshnessStatus: "FRESH" },
+          where: { freshnessStatus: "FRESH", ...(options?.warehouseId ? { warehouseId: options.warehouseId } : {}) },
           include: {
             warehouse: true,
             _count: { select: { lots: true } },
@@ -174,7 +174,7 @@ export async function resolveCartOffer(db: Prisma.TransactionClient, agreements:
         ? ("AVAILABLE" as const)
         : ("INSUFFICIENT_STOCK" as const);
     const promotion = await quoteOfferPromotion(db, { offerId, supplierOrganizationId: offer.supplierOrganizationId, buyerOrganizationId,
-      source: decision.source, unitPriceMinor: decision.amountMinor, currency: decision.currency, quantity, balanceId: balance?.id ?? null, lotId: lot?.id ?? null, redemption });
+      source: decision.source, unitPriceMinor: decision.amountMinor, currency: decision.currency, quantity, balanceId: balance?.id ?? null, lotId: lot?.id ?? null, redemption: options?.redemption });
     if (promotion) decision.amountMinor = promotion.snapshot.unitPriceMinor;
     const total = calculateLineTotal(decision.amountMinor, quantity);
     const taxDeclaration = storedVat(offer.prices[0]?.taxSnapshot);

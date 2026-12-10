@@ -10,10 +10,11 @@ import { DmField, DmInput } from "./controls";
 import { formatMoney } from "./money";
 import { documentUploadFileError } from "./document-upload-model";
 import { formatPickupReadyAt } from "./order-presentation";
+import { PickupReplacementCard, PickupReplacementForm, type ReplacementOfferLookup } from "./order-pickup-replacement";
 
 type Props = { data: OrderWorkflowResponse; organizationId: string; busy: boolean; canAct: (action: WorkflowAction["action"]) => boolean;
   perform: (action: WorkflowAction) => Promise<void>; download: (id: string) => Promise<void>;
-  api: { uploadDocument: (input: UploadDocumentInput) => Promise<{ id: string }> } };
+  api: { uploadDocument: (input: UploadDocumentInput) => Promise<{ id: string }>; workspaceOffers?: ReplacementOfferLookup } };
 const statusLabels: Record<OrderReturn["status"], string> = { REQUESTED: "Ожидает решения поставщика",
   WITHDRAWAL_REQUESTED: "Клиника отозвала запрос. Выдача приостановлена до подтверждения поставщика.",
   WITHDRAWN: "Запрос отозван. Поставщик подтвердил выдачу по прежним условиям.",
@@ -53,10 +54,12 @@ export function OrderReturnPanel(props: Props) {
   const availableKinds = requestKinds.filter(key => key !== "PARTIAL_CANCELLATION" || data.canRequestPartialCancellation || partial);
   return <Section title="Отмена и возвраты">
     <p>Деньги возвращает поставщик. Получение подтверждает клиника.</p>
-    {wait ? <PickupDefectWaitCard {...props} wait={wait} /> : null}
+    {wait?.replacement ? <PickupReplacementCard {...props} proposal={{ ...wait, replacement: wait.replacement }}
+      canDecide={buyer && canAct("DECIDE_PICKUP_DEFECT_REPLACEMENT")} /> : wait ? <PickupDefectWaitCard {...props} wait={wait} /> : null}
     {data.returns?.length ? data.returns.map(value => <ReturnCard key={value.id} {...props} value={value} />) : <p>Обращений по возврату пока нет.</p>}
     {supplier && !open && !waitHoldsPickup && data.canRequestPartialCancellation && canAct("PROPOSE_PICKUP_DEFECT_REDUCTION") ?
-      <PickupDefectProposal data={data} busy={busy} perform={perform} /> : null}
+      <PickupDefectProposal data={data} busy={busy} perform={perform}
+        api={props.api} allowReplacement={canAct("PROPOSE_PICKUP_DEFECT_REPLACEMENT")} /> : null}
     {buyer && !open && !waitHoldsPickup && data.paymentSummary && data.paymentSummary.confirmedAmountMinor !== "0" && data.paymentStatus !== "REFUNDED" ? <div style={{ display: "grid", gap: "var(--dm-space-3)" }}>
       <DmField label={{ htmlFor: kindId, children: "Причина обращения" }}><DmSelect id={kindId} disabled={busy} value={kind} onChange={event => setKind(event.target.value as typeof kind)}>{availableKinds.map(key => <option key={key} value={key}>{kindLabels[key]}</option>)}</DmSelect></DmField>
       <p>{partialUnavailable ? "Условия заказа изменились. Выберите другое обращение." : requestHints[kind]}</p>
@@ -72,12 +75,14 @@ export function OrderReturnPanel(props: Props) {
   </Section>;
 }
 
-function PickupDefectProposal({ data, busy, perform }: Pick<Props, "data" | "busy" | "perform">) {
+function PickupDefectProposal({ data, busy, perform, api, allowReplacement }: Pick<Props, "data" | "busy" | "perform" | "api"> & { allowReplacement: boolean }) {
   const [reason, setReason] = useState("");
   const [quantities, setQuantities] = useState<Record<string, string>>({});
-  const [wait, setWait] = useState(false);
+  const [choice, setChoice] = useState("reduce");
   const [localReadyAt, setLocalReadyAt] = useState("");
   const modeId = useId();
+  const mode = data.pickupDefectWait ? "reduce" : choice;
+  const wait = mode === "wait";
   const eligible = data.order.items.filter(item => Number(item.acceptedQuantity) > 0);
   const selections = eligible.flatMap(item => {
     const quantity = quantities[item.id]?.trim().replace(",", ".");
@@ -97,11 +102,14 @@ function PickupDefectProposal({ data, busy, perform }: Pick<Props, "data" | "bus
   return <div style={{ display: "grid", gap: "var(--dm-space-3)" }}>
     <h3>Обнаружили брак до выдачи?</h3>
     {!data.pickupDefectWait ? <DmField label={{ htmlFor: modeId, children: "Что предложить клинике" }}>
-      <DmSelect id={modeId} value={wait ? "wait" : "reduce"} disabled={busy} onChange={event => setWait(event.target.value === "wait")}>
+      <DmSelect id={modeId} value={mode} disabled={busy} onChange={event => setChoice(event.target.value)}>
         <option value="reduce">Уменьшить заказ и вернуть разницу</option>
         <option value="wait">Подождать такой же товар</option>
+        {allowReplacement && api.workspaceOffers ? <option value="replace">Предложить другой товар</option> : null}
       </DmSelect>
     </DmField> : null}
+    {mode === "replace" && api.workspaceOffers ? <PickupReplacementForm data={data} busy={busy} perform={perform}
+      lookup={query => api.workspaceOffers!(query)} /> : <>
     <p>{wait ? "Укажите бракованное количество по одной позиции. Цена и состав сохранятся." : "Укажите бракованное количество. Клиника проверит новый состав и сумму возврата."}</p>
     {eligible.map((item, index) => <DmField key={item.id} label={`Бракованное количество, позиция ${index + 1}`}
       hint={`${item.offer?.productVariant.product.canonicalName ?? "Товар"} · оплачено ${item.acceptedQuantity}`}>
@@ -113,6 +121,7 @@ function PickupDefectProposal({ data, busy, perform }: Pick<Props, "data" | "bus
       <DmInput type="datetime-local" disabled={busy} value={localReadyAt} onChange={(_, field) => setLocalReadyAt(field.value)} />
     </DmField> : null}
     <DmButton disabled={busy || !canSend} onClick={submit}>{wait ? "Предложить новый срок готовности" : "Предложить уменьшение заказа"}</DmButton>
+    </>}
   </div>;
 }
 

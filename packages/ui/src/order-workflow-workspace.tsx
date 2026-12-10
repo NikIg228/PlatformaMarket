@@ -42,6 +42,7 @@ import {
   type OrderInvoiceApi,
 } from "./order-invoice-panel";
 import { OrderSupplierContacts } from "./order-supplier-contacts";
+import type { ReplacementOfferLookup } from "./order-pickup-replacement";
 import { orderItemCount, orderOverview, type OrderDetailTab } from "./order-presentation";
 import { documentUploadFileError } from "./document-upload-model";
 import { DmButton, DmDisclosureSummary } from "./actions";
@@ -88,6 +89,7 @@ type Api = Partial<OrderPaymentApi> & Partial<OrderDiscrepancyApi> &
       input: OrderWorkflowCommand,
     ): Promise<OrderWorkflowResult>;
     uploadDocument(input: UploadDocumentInput): Promise<{ id: string }>;
+    workspaceOffers?: ReplacementOfferLookup;
   };
 const labels: Record<string, string> = {
   ACCEPT_COMPOSITION: "Клиника согласовала состав",
@@ -120,6 +122,8 @@ Object.assign(labels, {
   PROPOSE_PICKUP_DEFECT_REDUCTION: "Поставщик предложил уменьшить заказ из-за брака",
   DECIDE_PICKUP_DEFECT_REDUCTION: "Клиника рассмотрела уменьшение заказа из-за брака",
   PROPOSE_PICKUP_DEFECT_WAIT: "Поставщик предложил новый срок готовности",
+  PROPOSE_PICKUP_DEFECT_REPLACEMENT: "Поставщик предложил замену товара",
+  DECIDE_PICKUP_DEFECT_REPLACEMENT: "Клиника рассмотрела замену товара",
   DECIDE_PICKUP_DEFECT_WAIT: "Клиника рассмотрела новый срок готовности",
   SECURE_PICKUP_DEFECT_STOCK: "Поставщик закрепил годный товар",
   SEND_RETURN_GOODS: "Клиника отправила товар обратно",
@@ -179,7 +183,8 @@ function OrderWorkflowSession({
   const [selectedTab, setSelectedTab] = useState<OrderDetailTab | null>(null);
   const canAct = (action: Action["action"]) =>
     has(
-      ...(action === "READY_PLATFORM_DELIVERY" || action === "UPDATE_PLATFORMA_TEST_CARRIER" || action === "RECONCILE_PLATFORMA_TEST_BOOKING" ? ["shipment.manage"] : action === "SEND_MANUAL_REFUND"
+      ...(action === "PROPOSE_PICKUP_DEFECT_REPLACEMENT" ? ["order.confirm", "catalog.product.view"]
+        : action === "READY_PLATFORM_DELIVERY" || action === "UPDATE_PLATFORMA_TEST_CARRIER" || action === "RECONCILE_PLATFORMA_TEST_BOOKING" ? ["shipment.manage"] : action === "SEND_MANUAL_REFUND"
         ? ["payment.transfer.confirm", "document.upload"]
         : [
             ["CONFIRM_TRANSFER", "RECORD_LATE_TRANSFER", "DECLARE_LATE_REFUND"].includes(action)

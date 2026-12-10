@@ -5,7 +5,7 @@ import { verifyOrderReturns } from "./verify-order-returns.mjs";
 const require = createRequire(import.meta.url);
 const domain = (path, name) => require(`../../apps/api/dist/src/modules/${path}`)[name];
 
-export async function verifyManualPayments({ prisma, offers, supplierId, createBuyer, createCartWithItem, runId, assert, request }) {
+export async function verifyManualPayments({ prisma, offers, replacementOffers, supplierId, createBuyer, createCartWithItem, runId, assert, request }) {
   const Workflow = domain("commerce/order-workflow.service.js", "OrderWorkflowService");
   const Permissions = domain("access-control/access-control.service.js", "AccessControlService");
   const Reviews = domain("commerce/payment-review.service.js", "PaymentReviewService");
@@ -181,5 +181,9 @@ export async function verifyManualPayments({ prisma, offers, supplierId, createB
   };
   const pickup = await createPaidPickup(64);
   const createWaitPickup = index => createPaidPickup(index, offers[1]);
-  await verifyOrderReturns({ prisma, workflow, cases, pickup, createPaidPickup, createWaitPickup, execute, proof, buyerContext, supplierContext, reject, assert, request, buyer });
+  const [replacementSource, replacementOffer] = replacementOffers;
+  await prisma.offerPrice.updateMany({ where: { offerId: { in: replacementOffers.map(offer => offer.offerId) } }, data: { amountMinor: "150000" } });
+  const createReplacementPickup = index => createPaidPickup(index, replacementSource);
+  await verifyOrderReturns({ prisma, workflow, cases, pickup, createPaidPickup, createWaitPickup, createReplacementPickup, replacementOffer,
+    execute, proof, buyerContext, supplierContext, reject, assert, request, buyer });
 }

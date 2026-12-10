@@ -7,6 +7,7 @@ type StockTarget = {
   supplierOrganizationId: string;
   warehouseId: string;
   productVariantId: string;
+  offerId?: string;
   quantity: Prisma.Decimal;
   lotId?: string | null;
   manualOnly?: boolean;
@@ -22,7 +23,8 @@ export async function consumeAdditionalOrderStock(tx: Prisma.TransactionClient, 
   const at = new Date();
   const balance = await tx.inventoryBalance.findUniqueOrThrow({ where: { id: balanceId }, include: { warehouse: { select: { status: true } } } });
   if (balance.supplierOrganizationId !== supplierOrganizationId || balance.warehouseId !== warehouseId ||
-      balance.productVariantId !== productVariantId || (target.manualOnly && (balance.source !== "MANUAL" || balance.warehouse.status !== "ACTIVE")))
+      balance.productVariantId !== productVariantId || (target.offerId && balance.offerId && balance.offerId !== target.offerId) ||
+      (target.manualOnly && (balance.source !== "MANUAL" || balance.warehouse.status !== "ACTIVE")))
     fail("Складской остаток не соответствует исходной позиции.");
   if (balance.freshnessStatus !== "FRESH" || balance.freshnessExpiresAt && balance.freshnessExpiresAt <= at)
     fail("Обновите сведения об остатке перед подтверждением товара.");
@@ -30,7 +32,7 @@ export async function consumeAdditionalOrderStock(tx: Prisma.TransactionClient, 
     fail("Недостаточно доступного остатка. Другие резервы сохранены.");
   const lot = target.lotId === null ? null : await tx.inventoryLot.findFirst({
     where: { ...(target.lotId ? { id: target.lotId } : {}), inventoryBalanceId: balance.id, supplierOrganizationId, warehouseId, productVariantId,
-      ...usableLotWhere(at), quantityAvailable: { gte: quantity } },
+      ...usableLotWhere(at), quantityAvailable: { gte: quantity }, AND: target.offerId ? [{ OR: [{ offerId: null }, { offerId: target.offerId }] }] : undefined },
     orderBy: [{ expirationDate: { sort: "asc", nulls: "last" } }, { id: "asc" }],
   });
   if (!lot && (target.lotId || await tx.inventoryLot.count({ where: { inventoryBalanceId: balance.id } })))

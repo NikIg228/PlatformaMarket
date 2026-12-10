@@ -4,7 +4,7 @@ import { commerce } from "./verify-checkout-snapshot.mjs";
 import { verifyCommerceAnalytics } from "./verify-commerce-analytics.mjs";
 const require = createRequire(import.meta.url);
 
-export async function verifyOrderReturns({ prisma, workflow, cases, pickup, createPaidPickup, createWaitPickup, execute, proof, buyerContext, supplierContext, reject, assert, request, buyer }) {
+export async function verifyOrderReturns({ prisma, workflow, cases, pickup, createPaidPickup, createWaitPickup, createReplacementPickup, replacementOffer, execute, proof, buyerContext, supplierContext, reject, assert, request, buyer }) {
   const Logistics = require("../../apps/api/dist/src/modules/logistics/logistics.service.js").LogisticsService;
   const logistics = new Logistics(prisma);
   const [paid, cancellation, , , rejected, race] = cases;
@@ -329,4 +329,82 @@ export async function verifyOrderReturns({ prisma, workflow, cases, pickup, crea
     full.paymentSummary.remainingAmountMinor === "0" && full.paymentSummary.overpaidAmountMinor === "0" &&
     full.returns.length === 0 && full.pickupDefectWait.proposedReadyAt === proposedDate, "Waiting altered payment, quantity or date at receipt");
   console.log("P08 T11 wait: hold before and after consent, dated snapshot, unavailable stock, exact same-lot replacement, replay and full paid receipt PASS");
+
+  await verifyPickupReplacement({ prisma, read, createReplacementPickup, pickupShipment, prepare, send, readShipment, transit, command,
+    buyer, supplierContext, logistics, replacementOffer, request, execute, reject, assert });
+}
+
+async function verifyPickupReplacement({ prisma, read, createReplacementPickup, pickupShipment, prepare, send, readShipment, transit, command,
+  buyer, supplierContext, logistics, replacementOffer, request, execute, reject, assert }) {
+  const mixed = await createReplacementPickup(68);
+  const oldShipment = await pickupShipment(mixed, 3);
+  await prepare(oldShipment);
+  const beforeReplacement = await read(mixed);
+  const stockAt = id => prisma.inventoryBalance.findUniqueOrThrow({ where: { id } });
+  const [originalBefore, alternativeBefore] = await Promise.all([stockAt(mixed.balanceId), stockAt(replacementOffer.balanceId)]);
+  const basePrice = await prisma.offerPrice.findFirstOrThrow({ where: { offerId: replacementOffer.offerId, status: "ACTIVE" } });
+  const path = `/supplier-orders/${mixed.order.id}/workflow`;
+  const seller = { userId: supplierContext.actorId, organizationId: supplierContext.organizationId };
+  const post = (identity, body) => request(path, { method: "POST", identity, body });
+  const proposed = await command(mixed, { action: "PROPOSE_PICKUP_DEFECT_REPLACEMENT", orderItemId: mixed.item.id,
+    replacementOfferId: replacementOffer.offerId, reason: "Synthetic alternative for one damaged sale unit",
+    readyAt: new Date(Date.parse(beforeReplacement.order.agreedProposalSnapshot.proposal.delivery.readyAt) + 86_400_000).toISOString() });
+  assert((await post(mixed.purchaser, proposed)).status === 403, "Buyer proposed a replacement on behalf of the supplier");
+  assert((await post(seller, { ...proposed, replacementOfferId: mixed.item.offerId })).status === 409, "Accepted the original SKU as a different product");
+  const published = await post(seller, proposed);
+  const view = await request(path, { identity: mixed.purchaser });
+  assert(published.status === 201 && (await post(seller, proposed)).body.eventId === published.body.eventId && view.status === 200 &&
+    view.body.pickupDefectWait.replacement.offerId === replacementOffer.offerId && view.body.pickupDefectWait.quantity === "1" &&
+    view.body.pickupDefectWait.proposedReadyAt === proposed.readyAt, "Clinic could not inspect the exact replacement terms");
+  assert((await request(path, { identity: buyer })).status === 404, "Foreign tenant read a replacement proposal");
+  await reject(() => transit(oldShipment, "DISPATCHED"), 409, "Pending replacement did not hold pickup");
+  await reject(() => execute(mixed, { action: "DECIDE_PICKUP_DEFECT_WAIT", accepted: true }, mixed.buyerContext), 409, "Wait action accepted an alternative SKU");
+  const accept = await command(mixed, { action: "DECIDE_PICKUP_DEFECT_REPLACEMENT", accepted: true });
+  assert((await post(seller, accept)).status === 403, "Supplier approved its own replacement");
+  const footprint = { referenceType: "PICKUP_DEFECT_REPLACEMENT", referenceId: mixed.order.id };
+  try {
+    await prisma.offerPrice.update({ where: { id: basePrice.id }, data: { amountMinor: basePrice.amountMinor.plus(1) } });
+    assert((await post(mixed.purchaser, accept)).status === 409, "Accepted a changed replacement price");
+    await prisma.offerPrice.update({ where: { id: basePrice.id }, data: { amountMinor: basePrice.amountMinor } });
+    await prisma.inventoryBalance.update({ where: { id: alternativeBefore.id }, data: { quantityAvailable: 0 } });
+    assert((await post(mixed.purchaser, accept)).status === 409, "Accepted a replacement without stock");
+    assert((await read(mixed)).version === accept.expectedVersion && await prisma.inventoryReservation.count({ where: footprint }) === 0,
+      "Rejected price/stock checks left a partial acceptance or stock consumption");
+    await reject(() => transit(oldShipment, "DISPATCHED"), 409, "Stockout cleared the handoff block");
+  } finally {
+    await prisma.offerPrice.update({ where: { id: basePrice.id }, data: { amountMinor: basePrice.amountMinor } });
+    await prisma.inventoryBalance.update({ where: { id: alternativeBefore.id }, data: { quantityAvailable: alternativeBefore.quantityAvailable } });
+  }
+  const competing = { ...accept, idempotencyKey: randomUUID() };
+  const requestsForConsent = [accept, accept, competing];
+  const responses = await Promise.all(requestsForConsent.map(input => post(mixed.purchaser, input)));
+  const committed = responses.filter(response => response.status === 201);
+  assert(committed.length >= 1 && responses.some(response => response.status === 409) && committed.every(response => response.body.eventId === committed[0].body.eventId),
+    "Concurrent replacement decisions produced multiple applied events");
+  const winner = requestsForConsent[responses.indexOf(committed[0])];
+  assert((await post(mixed.purchaser, winner)).body.eventId === committed[0].body.eventId, "Replacement acceptance did not replay after commit");
+  const accepted = await read(mixed);
+  const alternative = accepted.order.items.find(line => line.offerId === replacementOffer.offerId);
+  const original = accepted.order.items.find(line => line.id === mixed.item.id);
+  const debits = await prisma.inventoryReservation.findMany({ where: footprint });
+  assert(accepted.pickupDefectWait.status === "STOCK_SECURED" && alternative?.acceptedQuantity.eq(1) && alternative.replacementForItemId === original?.id && original?.acceptedQuantity.eq(2) &&
+    debits.length === 1 && debits[0].supplierOrderItemId === alternative.id && debits[0].inventoryLotId === replacementOffer.lotId &&
+    (await stockAt(mixed.balanceId)).quantityAvailable.eq(originalBefore.quantityAvailable) &&
+    (await stockAt(replacementOffer.balanceId)).quantityAvailable.eq(alternativeBefore.quantityAvailable.minus(1)), "Replacement composition or stock is incorrect");
+  assert((await readShipment(oldShipment)).status === "CANCELLED", "Obsolete shipment still eligible for handoff");
+  await reject(() => pickupShipment(mixed, 3), 409, "Obsolete original quantity can be replanned");
+  const shipment = await logistics.createShipment(mixed.order.id, { warehouseId: mixed.item.warehouseId, method: "PICKUP", recipientName: "Synthetic replacement recipient",
+    items: [{ supplierOrderItemId: original.id, quantity: "2" }, { supplierOrderItemId: alternative.id, quantity: "1" }], fulfillmentSteps: [] }, supplierContext);
+  await send(shipment);
+  await execute(mixed, { action: "RECEIVE_SHIPMENT", shipmentId: shipment.id, items: shipment.items.map(item => ({ shipmentItemId: item.id, deliveredQuantity: item.quantity.toString() })) }, mixed.buyerContext);
+  const complete = await read(mixed);
+  assert(complete.status === "DELIVERED" && complete.invoiceDocumentId === mixed.invoiceId && complete.returns.length === 0 &&
+    JSON.stringify(complete.order.agreedProposalSnapshot) === JSON.stringify(beforeReplacement.order.agreedProposalSnapshot) &&
+    complete.paymentSummary.confirmedAmountMinor === beforeReplacement.paymentSummary.confirmedAmountMinor && complete.paymentSummary.remainingAmountMinor === "0" &&
+    complete.paymentSummary.overpaidAmountMinor === "0", "Replacement rewrote the invoice, agreement or bank transfer");
+  const reordered = await execute(mixed, { action: "REORDER" }, mixed.buyerContext);
+  const reorderedCart = await prisma.cart.findUniqueOrThrow({ where: { id: reordered.cartId }, include: { items: true } });
+  assert(reorderedCart.items.length === 2 && reorderedCart.items.find(item => item.offerId === replacementOffer.offerId)?.quantity.eq(1) &&
+    reorderedCart.items.find(item => item.offerId === original.offerId)?.quantity.eq(2), "Reorder omitted the approved replacement or restored the defective unit");
+  console.log("P08 T11 replacement: different offer, price and stock revalidation, lot traceability, tenant roles, concurrent consent, 2+1 receipt and unchanged invoice PASS");
 }

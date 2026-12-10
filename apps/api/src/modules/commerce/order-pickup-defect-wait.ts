@@ -10,18 +10,18 @@ import type { Order } from "./order-workflow.service";
 type WaitCommand = Extract<OrderWorkflowCommand, { action: "PROPOSE_PICKUP_DEFECT_WAIT" | "DECIDE_PICKUP_DEFECT_WAIT" | "SECURE_PICKUP_DEFECT_STOCK" }>;
 const fail = (message: string): never => { throw new ConflictException(message); };
 
-async function currentPickup(tx: Prisma.TransactionClient, order: Order) {
+export async function assertPaidDefectPickup(tx: Prisma.TransactionClient, order: Order) {
   const shipments = await tx.shipment.findMany({ where: { supplierOrderId: order.id }, select: { method: true, status: true, dispatchedAt: true } });
   const snapshot = orderProposalSnapshotSchema.safeParse(order.agreedProposalSnapshot);
   if (!snapshot.success || snapshot.data.proposal.delivery.method !== "PICKUP" ||
       !canRequestPartialPickupCancellation({ ...order, shipments }))
-    return fail("Ожидание доступно до выдачи полностью оплаченного самовывоза.");
+    return fail("Изменение доступно до выдачи полностью оплаченного самовывоза.");
   if (await tx.document.count({ where: { supplierOrderId: order.id, kind: "WAYBILL", immutableAt: { not: null } } }))
     fail("По выдаче уже оформлена накладная. Для изменения обратитесь в поддержку.");
   return new Date(snapshot.data.proposal.delivery.readyAt);
 }
 
-function paidItem(order: Order, itemId: string, quantity: Prisma.Decimal) {
+export function paidDefectItem(order: Order, itemId: string, quantity: Prisma.Decimal) {
   const item = order.items.find(value => value.id === itemId);
   const reservation = item?.reservation;
   if (!item || !quantity.gt(0) || quantity.gt(item.acceptedQuantity) || !reservation ||
@@ -37,11 +37,11 @@ export async function pickupDefectWait(tx: Prisma.TransactionClient, order: Orde
   if (input.action === "PROPOSE_PICKUP_DEFECT_WAIT") {
     if (current || await tx.orderManualReturn.count({ where: { supplierOrderId: order.id, status: { notIn: closedReturnStatuses } } }))
       fail("По заказу уже есть решение об ожидании или открыто обращение.");
-    const originalReadyAt = await currentPickup(tx, order);
+    const originalReadyAt = await assertPaidDefectPickup(tx, order);
     const proposedReadyAt = new Date(input.readyAt);
     if (proposedReadyAt <= originalReadyAt || proposedReadyAt <= now) fail("Укажите будущую дату позже согласованного срока готовности.");
     const quantity = new Prisma.Decimal(input.quantity);
-    const { reservation } = paidItem(order, input.orderItemId, quantity);
+    const { reservation } = paidDefectItem(order, input.orderItemId, quantity);
     const balance = await tx.inventoryBalance.findFirst({ where: { id: reservation.inventoryBalanceId, supplierOrganizationId: order.supplierOrganizationId,
       source: "MANUAL", warehouse: { status: "ACTIVE" } }, select: { id: true } });
     if (!balance) fail("Для ожидания нужен действующий локальный складской остаток.");
@@ -49,22 +49,22 @@ export async function pickupDefectWait(tx: Prisma.TransactionClient, order: Orde
       reason: input.reason, originalReadyAt, proposedReadyAt } });
     return;
   }
-  if (!current) return fail("Предложение об ожидании не найдено.");
+  if (!current || current.replacement) return fail("Предложение об ожидании не найдено.");
   if (input.action === "DECIDE_PICKUP_DEFECT_WAIT") {
     if (current.status !== "PROPOSED") fail("Предложение уже рассмотрено.");
     if (input.accepted) {
       if (current.proposedReadyAt <= now) fail("Предложенная дата уже прошла. Обратитесь в поддержку.");
-      const original = await currentPickup(tx, order);
+      const original = await assertPaidDefectPickup(tx, order);
       if (original.getTime() !== current.originalReadyAt.getTime()) fail("Исходный срок изменился. Обратитесь в поддержку.");
-      paidItem(order, current.orderItemId, current.quantity);
+      paidDefectItem(order, current.orderItemId, current.quantity);
     }
     await tx.pickupDefectWait.update({ where: { supplierOrderId: order.id }, data: input.accepted
       ? { status: "AWAITING_STOCK", acceptedAt: now } : { status: "DECLINED" } });
     return;
   }
   if (current.status !== "AWAITING_STOCK") fail("Закрепление доступно после согласия клиники.");
-  await currentPickup(tx, order);
-  const { item, reservation } = paidItem(order, current.orderItemId, current.quantity);
+  await assertPaidDefectPickup(tx, order);
+  const { item, reservation } = paidDefectItem(order, current.orderItemId, current.quantity);
   const paidLines = order.items.filter(line => line.acceptedQuantity.gt(0));
   await lockInventoryBalances(tx, paidLines.flatMap(line => line.reservation ? [line.reservation.inventoryBalanceId] : []));
   await assertShipmentLotsUsable(tx, order.supplierOrganizationId, paidLines);

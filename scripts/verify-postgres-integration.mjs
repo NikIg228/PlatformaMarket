@@ -270,7 +270,7 @@ async function createFixtureCatalog() {
     },
   });
   fixture.productId = product.id;
-  const quantities = [10, 10, 5, 20, 10, 1, 1, 1, 1, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 100, 10, 100, 2, 100, 10, 10];
+  const quantities = [10, 10, 5, 20, 10, 1, 1, 1, 1, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 100, 10, 100, 2, 100, 10, 10, 10, 10];
   const created = [];
   for (let index = 0; index < quantities.length; index += 1) {
     const quantity = quantities[index];
@@ -710,7 +710,8 @@ try {
     createBuyer, request, runId, assert });
   await verifyCartRecovery({ prisma, offers: lotOffers.slice(5, 7), createBuyer, createCartWithItem, request, runId, assert });
   await verifyReservationExpiry({ prisma, offers: lotOffers.slice(7, 14), supplierId: fixture.supplierId, createBuyer, createCartWithItem, runId, assert });
-  await verifyManualPayments({ prisma, offers: lotOffers.slice(14, 20), supplierId: fixture.supplierId, createBuyer, createCartWithItem, runId, assert, request });
+  await verifyManualPayments({ prisma, offers: lotOffers.slice(14, 20), replacementOffers: lotOffers.slice(27, 29),
+    supplierId: fixture.supplierId, createBuyer, createCartWithItem, runId, assert, request });
   await verifyOfferPromotions({ prisma, offers: lotOffers.slice(20, 26), supplierId: fixture.supplierId, createBuyer, runId, assert, request });
   await verifyLocalPermissions({ prisma, supplierId: fixture.supplierId, offerId: lotOffers[4].offerId, createBuyer, request, runId, assert });
   await verifyConversations({ prisma, offer: lotOffers[26], supplierId: fixture.supplierId, createBuyer, createCartWithItem, runId, assert, request });

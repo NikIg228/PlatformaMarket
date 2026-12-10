@@ -197,7 +197,9 @@ export function ShipmentPanel({
       </header>
       {error ? <DmFeedback tone="danger" title="Отгрузка не обновлена" description={error} alert /> : null}
       {success ? <DmFeedback tone="success" title="Отгрузка обновлена" description={success} /> : null}
-      {waitingForPickup ? <p className={styles.notice}>Выдача приостановлена. Проверьте согласование срока и наличие товара во вкладке «Возвраты».</p> : null}
+      {waitingForPickup ? <p className={styles.notice}>{pickupDefectWait?.replacement
+        ? "Выдача приостановлена. Проверьте предложение по замене во вкладке «Возвраты»."
+        : "Выдача приостановлена. Проверьте согласование срока и наличие товара во вкладке «Возвраты»."}</p> : null}
       {handoffHold ? <p className={styles.notice}>{handoffHold.kind === "PICKUP_DEFECT"
         ? "Выдача из-за брака приостановлена. Проверьте предложение во вкладке «Возвраты»."
         : handoffHold.status === "WITHDRAWAL_REQUESTED"

@@ -17,7 +17,7 @@ import { ensureManualReviewCase, manualInvoiceHoldEnd, releaseManualInvoiceHold 
 import { InventoryService } from "../inventory/inventory.service";
 import { supplierCalendarSnapshot } from "./supplier-calendar.service";
 import { supplierInvoiceDeadline, supplierReviewDeadline } from "./supplier-calendar-rules";
-import { closedReturnStatuses, pickupDefectWaitHoldStatuses, supplierCalendarFieldsSchema } from "@marketplace/schemas";
+import { closedReturnStatuses, pickupDefectReplacementSchema, pickupDefectWaitHoldStatuses, supplierCalendarFieldsSchema } from "@marketplace/schemas";
 import { manualPaymentSummary, maxMinorAmount, partialCancellationRefundMinor } from "./manual-payment-rules";
 import { paymentPolicy } from "./supplier-payment-policy.service";
 import { createPaymentDispute, notifyPaymentReview } from "./payment-review.service";
@@ -26,6 +26,9 @@ import { refreshFulfillmentStatus } from "../logistics/order-fulfillment-state";
 import { shipmentCovered } from "../logistics/shipment-payment-coverage";
 import { canRequestPartialPickupCancellation, manualReturn, manualReturnActions } from "./order-manual-return";
 import { pickupDefectWait } from "./order-pickup-defect-wait";
+import { pickupDefectReplacement } from "./order-pickup-defect-replacement";
+import { MarketplaceAgreementsService } from "../agreements/marketplace-agreements.service";
+import { ComplianceService } from "../compliance/compliance.service";
 import { reorder } from "./order-reorder";
 import { metricFact, receivedGoodsSnapshot, recordReceiptMetrics } from "./commerce-metric-facts";
 import { recordAgentFirstReceipt } from "../onboarding/agent-receipt-window";
@@ -40,7 +43,7 @@ const manualPaymentStatuses: string[] = ["AWAITING_PAYMENT", "PAID", "ASSEMBLING
 @Injectable()
 export class OrderWorkflowService {
   constructor(private readonly prisma: PrismaService, private readonly access: AccessControlService, private readonly invoices: OrderInvoiceService,
-    private readonly inventory: InventoryService) {}
+    private readonly inventory: InventoryService, private readonly agreements: MarketplaceAgreementsService, private readonly compliance: ComplianceService) {}
 
   private async visible(orderId: string, context: SupplierActorContext, operatorRead = false) {
     if (!context.actorId || !context.organizationId) throw new ForbiddenException("Требуется активная организация");
@@ -73,7 +76,8 @@ export class OrderWorkflowService {
       canRequestPartialCancellation: canRequestPartialPickupCancellation(order),
       ...(wait ? { pickupDefectWait: { status: wait.status, orderItemId: wait.orderItemId, quantity: wait.quantity.toString(), reason: wait.reason,
         originalReadyAt: wait.originalReadyAt.toISOString(), proposedReadyAt: wait.proposedReadyAt.toISOString(),
-        acceptedAt: wait.acceptedAt?.toISOString() ?? null, stockSecuredAt: wait.stockSecuredAt?.toISOString() ?? null } } : {}),
+        acceptedAt: wait.acceptedAt?.toISOString() ?? null, stockSecuredAt: wait.stockSecuredAt?.toISOString() ?? null,
+        ...(wait.replacement ? { replacement: pickupDefectReplacementSchema.parse(wait.replacement) } : {}) } } : {}),
       canProposePaidPart: paidPartAvailable(order, paidParts, new Date()) && !paidParts.some(part => part.status === "PENDING") &&
         !reductions.some(part => part.status === "PENDING") && !returns.some(value => !closedReturnStatuses.includes(value.status)),
       paidParts: paidParts.map(({ id, status, amountMinor, deliveryAmountMinor, itemsSnapshot }) => ({ id, status, amountMinor, deliveryAmountMinor, items: itemsSnapshot })),
@@ -88,7 +92,7 @@ export class OrderWorkflowService {
     const bilateral = ["OPEN_PAYMENT_DISPUTE", "PROPOSE_PAYMENT_REDUCTION", "DECIDE_PAYMENT_REDUCTION"].includes(input.action);
     const reconcileBooking = input.action === "RECONCILE_PLATFORMA_TEST_BOOKING";
     const shipmentAction = input.action === "READY_PLATFORM_DELIVERY" || input.action === "UPDATE_PLATFORMA_TEST_CARRIER" || reconcileBooking;
-    const supplierActions = ["ISSUE_INVOICE", "REQUEST_PAYMENT_DETAILS", "CONFIRM_TRANSFER", "RECORD_LATE_TRANSFER", "DECLARE_LATE_REFUND", "RECORD_TRANSFER_CHECK", "DECIDE_RETURN", "CONFIRM_PICKUP_RESUMPTION", "PROPOSE_PICKUP_DEFECT_REDUCTION", "PROPOSE_PICKUP_DEFECT_WAIT", "SECURE_PICKUP_DEFECT_STOCK", "RECEIVE_RETURN_GOODS", "SEND_MANUAL_REFUND", "PROPOSE_PAID_PART"];
+    const supplierActions = ["ISSUE_INVOICE", "REQUEST_PAYMENT_DETAILS", "CONFIRM_TRANSFER", "RECORD_LATE_TRANSFER", "DECLARE_LATE_REFUND", "RECORD_TRANSFER_CHECK", "DECIDE_RETURN", "CONFIRM_PICKUP_RESUMPTION", "PROPOSE_PICKUP_DEFECT_REDUCTION", "PROPOSE_PICKUP_DEFECT_WAIT", "SECURE_PICKUP_DEFECT_STOCK", "PROPOSE_PICKUP_DEFECT_REPLACEMENT", "RECEIVE_RETURN_GOODS", "SEND_MANUAL_REFUND", "PROPOSE_PAID_PART"];
     const supplierAction = shipmentAction || supplierActions.includes(input.action);
     const permission = shipmentAction ? "shipment.manage" : ["CONFIRM_TRANSFER", "RECORD_LATE_TRANSFER", "DECLARE_LATE_REFUND", "SEND_MANUAL_REFUND"].includes(input.action) ? "payment.transfer.confirm" : input.action === "REORDER" ? "order.create" : supplierAction ? "order.confirm" : "order.approve";
     if (!bilateral && !await this.access.hasAll(context.actorId, context.organizationId, [permission])) throw new ForbiddenException("Недостаточно прав для действия с заказом");
@@ -158,13 +162,15 @@ export class OrderWorkflowService {
   }
 
   private async apply(tx: Prisma.TransactionClient, order: Order, input: OrderWorkflowCommand, context: SupplierActorContext, now: Date): Promise<Prisma.SupplierOrderUpdateInput> {
+    if (input.action === "PROPOSE_PICKUP_DEFECT_REPLACEMENT" || input.action === "DECIDE_PICKUP_DEFECT_REPLACEMENT")
+      return pickupDefectReplacement(tx, order, input, context, now, { agreements: this.agreements, compliance: this.compliance });
     if (input.action === "PROPOSE_PICKUP_DEFECT_WAIT" || input.action === "DECIDE_PICKUP_DEFECT_WAIT" || input.action === "SECURE_PICKUP_DEFECT_STOCK") {
       await pickupDefectWait(tx, order, input, context, now);
       return {};
     }
     if (manualReturnActions.includes(input.action)) {
       if (order.pickupDefectWait && pickupDefectWaitHoldStatuses.includes(order.pickupDefectWait.status))
-        throw new ConflictException("Сначала урегулируйте открытое предложение по сроку самовывоза.");
+        throw new ConflictException("Сначала урегулируйте открытое предложение по браку при самовывозе.");
       return manualReturn(tx, order, input, context, now);
     }
     const holdEnd = manualInvoiceHoldEnd(order);
