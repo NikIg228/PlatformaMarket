@@ -270,7 +270,7 @@ async function createFixtureCatalog() {
     },
   });
   fixture.productId = product.id;
-  const quantities = [10, 10, 5, 20, 10, 1, 1, 1, 1, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 100, 10, 100, 2, 100, 10, 10, 10, 10];
+  const quantities = [10, 10, 5, 20, 10, 1, 1, 1, 1, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 100, 10, 100, 2, 100, 10, 10, 20, 10];
   const created = [];
   for (let index = 0; index < quantities.length; index += 1) {
     const quantity = quantities[index];

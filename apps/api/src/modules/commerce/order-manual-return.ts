@@ -207,13 +207,22 @@ export async function manualReturn(tx: Prisma.TransactionClient, order: Order, i
   if (input.action === "PROPOSE_PICKUP_DEFECT_REDUCTION") {
     if (committed.some(value => value.status !== "REFUND_RECEIVED")) fail("Сначала завершите текущее обращение по заказу.");
     const items = input.items.map(line => ({ ...line, condition: "Брак до выдачи" }));
+    const expired = order.pickupDefectWait?.status === "EXPIRED" ? order.pickupDefectWait : null;
+    if (expired && (items.length !== 1 || items[0].orderItemId !== expired.orderItemId || !expired.quantity.eq(items[0].quantity)))
+      fail("Предложите отмену только того товара и количества, которые были указаны в истёкшей замене.");
     const plan = await partialPickupPlan(tx, order, items);
     if (refunded.plus(plan.amount).gt(confirmed)) fail("Нет доступной подтверждённой суммы для этого возврата.");
     const itemsSnapshot = plan.updates.map(({ item, remaining }, index) => ({
       ...items[index], previousQuantity: item.acceptedQuantity.toString(), remainingQuantity: remaining.toString(),
     }));
-    await tx.orderManualReturn.create({ data: { supplierOrderId: order.id, kind: "PICKUP_DEFECT", reason: input.reason,
+    const reduction = await tx.orderManualReturn.create({ data: { supplierOrderId: order.id, kind: "PICKUP_DEFECT", reason: input.reason,
       amountMinor: plan.amount, currency: order.currency, itemsSnapshot, requestedById: context.actorId } });
+    if (expired) {
+      // The new defect proposal owns the handoff hold in the same transaction.
+      await tx.pickupDefectWait.update({ where: { supplierOrderId: order.id }, data: { status: "SUPERSEDED_BY_REDUCTION" } });
+      await tx.auditLog.create({ data: { ...context, action: "order.pickup_replacement.superseded_by_reduction", entityType: "SupplierOrder", entityId: order.id,
+        after: { expiredRevision: expired.replacementRevision, orderItemId: expired.orderItemId, returnId: reduction.id } } });
+    }
     return {};
   }
   if (!("returnId" in input)) fail("Неизвестное действие возврата.");

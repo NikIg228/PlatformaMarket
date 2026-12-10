@@ -89,6 +89,7 @@ const replacementStatus: Record<DefectProposal["status"], string> = {
   AWAITING_STOCK: "Выдача приостановлена до закрепления товара.",
   STOCK_SECURED: "Замена согласована, аналог закреплён.",
   EXPIRED: "Предложение истекло. Выдача приостановлена, оплата сохранена. Market подключился к решению.",
+  SUPERSEDED_BY_REDUCTION: "Предложение о замене истекло. Поставщик предложил уменьшить заказ.",
 };
 
 export function PickupReplacementCard({ data, busy, perform, proposal, canDecide }: ActionProps & {
@@ -105,7 +106,8 @@ export function PickupReplacementCard({ data, busy, perform, proposal, canDecide
       <dt>Заменяемая позиция</dt><dd>{replacement.originalName}, {proposal.quantity} ед.</dd>
       <dt>Аналог</dt><dd>{replacement.name}{replacement.sku ? ` (${replacement.sku})` : ""}, {proposal.quantity} ед.{replacement.unit ? ` (${replacement.unit})` : ""}</dd>
       <dt>Цена аналога</dt><dd>{formatMoney(replacement.unitPriceMinor, replacement.currency)} за ед.</dd>
-      <dt>Сумма заказа при замене</dt><dd>{formatMoney(replacement.orderTotalMinor, replacement.currency)}. За замену доплата и возврат не требуются.</dd>
+      <dt>Сумма заказа при замене</dt><dd>{formatMoney(replacement.orderTotalMinor, replacement.currency)}
+        {proposal.status === "EXPIRED" || proposal.status === "SUPERSEDED_BY_REDUCTION" ? null : ". За замену доплата и возврат не требуются."}</dd>
       <dt>Прежний срок готовности</dt><dd><time dateTime={proposal.originalReadyAt}>{formatPickupReadyAt(proposal.originalReadyAt)}</time></dd>
       <dt>{proposal.acceptedAt ? "Согласованный срок готовности" : "Предложенный срок готовности"}</dt>
       <dd><time dateTime={proposal.proposedReadyAt}>{formatPickupReadyAt(proposal.proposedReadyAt)}</time></dd>

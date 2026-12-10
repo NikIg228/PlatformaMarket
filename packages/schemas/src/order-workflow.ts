@@ -5,7 +5,7 @@ import { paymentReviewStatusSchema, paymentSummarySchema, paymentReductionLineSc
 import { defectProposalLineSchema, orderReturnSchema, returnKindSchema, returnLineSchema } from "./order-returns.js";
 
 const command = { expectedVersion: z.number().int().positive(), idempotencyKey: z.string().uuid() };
-const pickupDefectWaitStatus = z.enum(["PROPOSED", "DECLINED", "AWAITING_STOCK", "STOCK_SECURED", "EXPIRED"]);
+const pickupDefectWaitStatus = z.enum(["PROPOSED", "DECLINED", "AWAITING_STOCK", "STOCK_SECURED", "EXPIRED", "SUPERSEDED_BY_REDUCTION"]);
 export const pickupDefectWaitHoldStatuses: string[] = ["PROPOSED", "DECLINED", "AWAITING_STOCK", "EXPIRED"];
 export const pickupDefectReplacementSchema = z.object({
   offerId: z.uuid(), productVariantId: z.uuid(), offerVersion: z.number().int().positive(),

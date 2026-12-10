@@ -334,6 +334,8 @@ export async function verifyOrderReturns({ prisma, workflow, cases, pickup, crea
     buyer, supplierContext, logistics, replacementOffer, request, execute, reject, assert });
   await verifyPickupReplacementExpiry({ prisma, read, createReplacementPickup, pickupShipment, prepare, transit, command,
     supplierContext, replacementOffer, request, reject, assert });
+  await verifyExpiredPickupReduction({ prisma, read, createReplacementPickup, pickupShipment, prepare, send, readShipment,
+    transit, command, supplierContext, replacementOffer, request, execute, refund, proof, reject, assert });
 }
 
 async function verifyPickupReplacement({ prisma, read, createReplacementPickup, pickupShipment, prepare, send, readShipment, transit, command,
@@ -487,4 +489,84 @@ async function verifyPickupReplacementExpiry({ prisma, read, createReplacementPi
   const audit = await prisma.auditLog.findFirstOrThrow({ where: { entityId: orderId, action: "order.pickup_replacement.expired" } });
   assert(audit.after.revision === 1 && audit.after.replacement.offerId === replacementOffer.offerId, "Republishing lost the expired terms");
   console.log("P08 14A expiry: 24 h, boundary, rollback, concurrent/late consent, one operator case, paid hold, versioned republication PASS");
+}
+
+async function verifyExpiredPickupReduction({ prisma, read, createReplacementPickup, pickupShipment, prepare, send, readShipment,
+  transit, command, supplierContext, replacementOffer, request, execute, refund, proof, reject, assert }) {
+  const { OrderProposalTimersService } = require("../../apps/api/dist/src/modules/commerce/order-proposal-timers.service.js");
+  const timer = new OrderProposalTimersService(prisma);
+  const seller = { userId: supplierContext.actorId, organizationId: supplierContext.organizationId };
+  for (const [index, accepted] of [[70, true], [60, false]]) {
+    const paid = await createReplacementPickup(index);
+    const orderId = paid.order.id;
+    const where = { supplierOrderId: orderId };
+    const post = (identity, body) => request(`/supplier-orders/${orderId}/workflow`, { method: "POST", identity, body });
+    const original = await pickupShipment(paid, 3);
+    await prepare(original);
+    const originalStock = () => prisma.inventoryBalance.findUniqueOrThrow({ where: { id: paid.balanceId } });
+    const alternateStock = () => prisma.inventoryBalance.findUniqueOrThrow({ where: { id: replacementOffer.balanceId } });
+    const [before, alternateBefore] = await Promise.all([originalStock(), alternateStock()]);
+    const replacement = { action: "PROPOSE_PICKUP_DEFECT_REPLACEMENT", orderItemId: paid.item.id, replacementOfferId: replacementOffer.offerId,
+      reason: "Synthetic replacement to expire", readyAt: new Date(Date.now() + 72 * 3_600_000).toISOString() };
+    const proposed = await post(seller, await command(paid, replacement));
+    assert(proposed.status === 201, "Could not publish the replacement before switching to reduction");
+    const reduce = { action: "PROPOSE_PICKUP_DEFECT_REDUCTION", reason: "Synthetic no substitute stock", items: [{ orderItemId: paid.item.id, quantity: "1" }] };
+    assert((await post(seller, await command(paid, reduce))).status === 409, "Reduction bypassed the live replacement");
+    const deadline = new Date((await read(paid)).pickupDefectWait.replacementResponse.deadlineAt);
+    await timer.processPickupReplacement(orderId, deadline);
+    const expired = (await read(paid)).pickupDefectWait;
+    assert(expired.status === "EXPIRED", "Reduction fixture did not expire at the response deadline");
+    const entry = await command(paid, reduce);
+    assert((await post(paid.purchaser, entry)).status === 403, "Clinic published a supplier reduction");
+    assert((await post(seller, { ...entry, items: [{ orderItemId: paid.item.id, quantity: "2" }] })).status === 409,
+      "Reduction may not change the quantity from the expired replacement");
+    assert((await post(seller, { ...entry, items: [{ orderItemId: randomUUID(), quantity: "1" }] })).status === 409,
+      "Reduction may not change the line from the expired replacement");
+
+    const [first, duplicate] = await Promise.all([post(seller, entry), post(seller, entry)]);
+    assert(first.status === 201 && duplicate.status === 201 && first.body.eventId === duplicate.body.eventId, "Reduction request did not replay exactly once");
+    const pending = await read(paid);
+    const record = pending.returns[0];
+    assert(pending.returns.length === 1 && record.kind === "PICKUP_DEFECT" && record.status === "REQUESTED" && record.amountMinor.eq(150000) &&
+      record.items[0].previousQuantity === "3" && record.items[0].remainingQuantity === "2" && pending.order.items[0].acceptedQuantity.eq(3) &&
+      pending.pickupDefectWait.status === "SUPERSEDED_BY_REDUCTION" && JSON.stringify(pending.pickupDefectWait.replacement) === JSON.stringify(expired.replacement),
+    "Transition lost the expired terms or changed paid composition before clinic consent");
+    assert((await post(seller, await command(paid, replacement))).status === 409, "Expired replacement could be reopened over a reduction");
+    await reject(() => transit(original, "DISPATCHED"), 409, "Handoff opened while clinic decision pending");
+    await reject(() => execute(paid, { action: "SEND_MANUAL_REFUND", returnId: record.id, documentId: randomUUID() }), 409, "Refund allowed before clinic consent");
+    const choose = { action: "DECIDE_PICKUP_DEFECT_REDUCTION", returnId: record.id, accepted };
+    const decision = await command(paid, choose);
+    assert((await post(seller, decision)).status === 403, "Supplier agreed on behalf of the clinic");
+    const [decided, replay] = await Promise.all([post(paid.purchaser, decision), post(paid.purchaser, decision)]);
+    assert(decided.status === 201 && replay.status === 201 && decided.body.eventId === replay.body.eventId, "Clinic reduction decision was duplicated");
+    if (accepted) {
+      assert((await readShipment(original)).status === "CANCELLED", "Original plan of three units was not invalidated");
+      await reject(() => pickupShipment(paid, 3), 409, "Can plan three units after pilot reduction");
+      const remaining = await pickupShipment(paid, 2);
+      await send(remaining);
+      await execute(paid, { action: "RECEIVE_SHIPMENT", shipmentId: remaining.id,
+        items: [{ shipmentItemId: remaining.items[0].id, deliveredQuantity: "2" }] }, paid.buyerContext);
+      await refund(paid, record);
+      const proofAgain = await proof(paid, "150000", supplierContext.organizationId);
+      await reject(() => execute(paid, { action: "SEND_MANUAL_REFUND", returnId: record.id, documentId: proofAgain.id }), 409, "A second refund can be started for a settled reduction");
+      const final = await read(paid);
+      assert(final.status === "DELIVERED" && final.order.items[0].acceptedQuantity.eq(2) && final.order.subtotalAmountMinor.eq(300000) &&
+        final.invoiceDocumentId === paid.invoiceId && final.paymentSummary.confirmedAmountMinor === "450000" && final.paymentSummary.overpaidAmountMinor === "0" &&
+        final.returns.length === 1 && final.returns[0].status === "REFUND_RECEIVED", "Successful recovery lost order or refund evidence");
+    } else {
+      const declined = await read(paid);
+      assert(declined.returns[0].status === "DEFECT_PROPOSAL_DECLINED" && declined.order.items[0].acceptedQuantity.eq(3) && declined.paymentStatus === "PAID",
+        "Refusal changed the original paid order");
+      await reject(() => transit(original, "DISPATCHED"), 409, "Declined reduction released the hold");
+      await reject(() => execute(paid, { action: "SEND_MANUAL_REFUND", returnId: record.id, documentId: randomUUID() }), 409, "Refusal allowed a refund");
+    }
+    const audit = await prisma.auditLog.findFirstOrThrow({ where: { entityId: orderId, action: "order.pickup_replacement.superseded_by_reduction" } });
+    const [after, alternateAfter] = await Promise.all([originalStock(), alternateStock()]);
+    assert(audit.after.returnId === record.id && audit.after.expiredRevision === 1 && after.quantityOnHand.eq(before.quantityOnHand) &&
+      after.quantityAvailable.eq(before.quantityAvailable) && alternateAfter.quantityAvailable.eq(alternateBefore.quantityAvailable) &&
+      await prisma.supportTicket.count({ where: { number: { startsWith: `PICKUP-REPLACEMENT-${orderId}-` } } }) === 1 &&
+      await prisma.inventoryReservation.count({ where: { referenceType: "PICKUP_DEFECT_REPLACEMENT", referenceId: orderId } }) === 0,
+    "Recovery changed stock, duplicated the existing operator ticket or lost the link to the expired offer");
+  }
+  console.log("P08 expired replacement to reduction: exact defect, continuous hold, clinic consent/refusal, two units issued and 1500 KZT refunded once PASS");
 }

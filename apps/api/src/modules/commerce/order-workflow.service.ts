@@ -171,7 +171,8 @@ export class OrderWorkflowService {
       return {};
     }
     if (manualReturnActions.includes(input.action)) {
-      if (order.pickupDefectWait && pickupDefectWaitHoldStatuses.includes(order.pickupDefectWait.status))
+      const proposingReductionAfterExpiry = order.pickupDefectWait?.status === "EXPIRED" && input.action === "PROPOSE_PICKUP_DEFECT_REDUCTION";
+      if (order.pickupDefectWait && pickupDefectWaitHoldStatuses.includes(order.pickupDefectWait.status) && !proposingReductionAfterExpiry)
         throw new ConflictException("Сначала урегулируйте открытое предложение по браку при самовывозе.");
       return manualReturn(tx, order, input, context, now);
     }
