@@ -28,6 +28,7 @@ async function fixture(page: Page, role: "clinic" | "supplier", canEdit = true) 
     if(req.method() === "GET" && path === "/auth/personal-current") return route.fulfill({ json:null });
     if(path === "/auth/profile") return route.fulfill({ json:state.personal });
     if(path === "/identity/signing-binding") return route.fulfill({ json:{status:"UNVERIFIED",verificationAvailable:false,activeSessionId:null} });
+    if(req.method() === "GET" && path === "/identity/mfa") return route.fulfill({ json:{enabled:false,status:"NOT_ENROLLED",verifiedAt:null,lastUsedAt:null,recoveryCodesRemaining:0,lockedUntil:null} });
     if(path === "/auth/profile/avatar") return route.fulfill({ json:{contentType:"image/png",contentBase64:png} });
     if(path === "/auth/sessions") return route.fulfill({ json:state.sessions });
     if(path === "/organizations/current/profile") return route.fulfill({ json:state.organization });

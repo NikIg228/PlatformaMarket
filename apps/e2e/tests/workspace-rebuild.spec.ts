@@ -120,10 +120,30 @@ for (const width of [1440, 390]) test(`A13 offer information distinguishes expir
   await page.screenshot({ path: testInfo.outputPath(`workspace-audit-a13-${width}.png`), fullPage: true });
 });
 
+function pickupProposal(order: { id: string; subtotalAmountMinor: string }, readyAt = new Date(Date.now() + 86_400_000).toISOString()) {
+  return {
+    proposal: { lines: [{ lineId: sessionId, sourceItemId: sessionId, offerId: cityId, warehouseId: organizationId,
+      quantity: "1", unitPriceMinor: order.subtotalAmountMinor, giftForLineId: null, priceTerms: "", readyAt }],
+      delivery: { method: "PICKUP", address: "Учебный адрес, 1", readyAt }, terms: "Подтверждены состав и условия доставки" },
+    money: { currency: "KZT", goodsAmountMinor: order.subtotalAmountMinor, deliveryAmountMinor: "0",
+      totalAmountMinor: order.subtotalAmountMinor, deliveryRecipient: "NONE" },
+    deliveryValidUntil: null, deliveryGuaranteeReference: null, deliveryTax: null,
+    lineTaxes: {}, lineNames: { [sessionId]: "Товар" },
+  };
+}
+
+function agreedPickup(page: Page, order: { id: string; subtotalAmountMinor: string }) {
+  return page.route(`**/api/supplier-orders/${order.id}/proposals`, route => route.fulfill({ json: {
+    orderId: order.id, version: 1, state: "AGREED", agreed: pickupProposal(order), proposals: [], requests: [],
+    canPublish: false, canAccept: false, canRequestChange: false, paymentBlockedReason: null, serverNow: new Date().toISOString(),
+  } }));
+}
+
 test("A15 order PDF boundaries and retry preserve the file and workflow identity", async ({ page }) => {
   await fixture(page, "SUPPLIER");
   const id = "55555555-5555-4555-8555-555555555555";
   const order = { id, orderNumber: "PDF-BOUNDARY", version: 1, supplierOrganizationId: organizationId, buyerOrganizationId: cityId, status: "CONFIRMED", paymentStatus: "UNPAID", currency: "KZT", subtotalAmountMinor: "10000", items: [], shipments: [] };
+  await agreedPickup(page, order);
   const commands: Array<{ idempotencyKey: string }> = [], uploads: number[] = [];
   await page.route(`**/api/supplier-orders/${id}/workflow`, async route => {
     if (route.request().method() === "GET") return route.fulfill({ json: { order, status: order.status, paymentStatus: "UNPAID", version: 1, claims: [], documents: [], events: [], invoiceDocumentId: null } });
@@ -138,6 +158,8 @@ test("A15 order PDF boundaries and retry preserve the file and workflow identity
     return route.fulfill({ json: { id: "66666666-6666-4666-8666-666666666666" } });
   });
   await page.goto(`/supplier/orders/${id}`);
+  await page.getByRole("button", { name: "Подготовить счёт", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Счёт и проверка перевода" })).toBeVisible();
   await page.locator("summary").filter({ hasText: /^Загрузить готовый счёт$/ }).click();
   const file = page.getByLabel("Счёт, PDF до 10 МБ", { exact: true });
   const send = page.getByRole("button", { name: "Выставить счёт", exact: true });
@@ -169,6 +191,7 @@ for (const width of [1440, 390]) test(`CORE02 supplier exact payment review and 
   await fixture(page, "SUPPLIER"); await page.setViewportSize({ width, height: 950 });
   const id = "55555555-5555-4555-8555-555555555555", claimId = "66666666-6666-4666-8666-666666666666";
   const order = { id, orderNumber: "CORE02-PAYMENT", version: 1, supplierOrganizationId: organizationId, buyerOrganizationId: cityId, status: "AWAITING_PAYMENT", paymentStatus: "UNPAID", currency: "KZT", subtotalAmountMinor: "9007199254740994", items: [], shipments: [] };
+  await agreedPickup(page, order);
   const claim = { id: claimId, amountMinor: "9007199254740994", receivedAmountMinor: null as string | null, currency: "KZT", paidAt: "2026-10-01T04:00:00Z", status: "PENDING", documentId: sessionId, comment: "Платёж клиники" };
   const commands: Array<Record<string, unknown>> = [];
   let saved = false;
@@ -180,6 +203,7 @@ for (const width of [1440, 390]) test(`CORE02 supplier exact payment review and 
     return route.fulfill({ json: {} });
   });
   await page.goto(`/supplier/orders/${id}`);
+  await page.getByRole("button", { name: "Проверить перевод", exact: true }).click();
   const confirm = page.getByRole("button", { name: "Подтвердить получение денег", exact: true });
   await expect(confirm).toBeDisabled();
   const amount = page.getByLabel("Фактически поступило по переводу 1, KZT");
@@ -203,6 +227,11 @@ for (const width of [1440, 390]) test(`CORE02 buyer partial report invalidates c
   await fixture(page, "BUYER"); await page.setViewportSize({ width, height: 950 });
   const id = "55555555-5555-4555-8555-555555555555";
   const order = { id, orderNumber: "CORE02-REPORT", version: 1, supplierOrganizationId: cityId, buyerOrganizationId: organizationId, status: "AWAITING_PAYMENT", paymentStatus: "UNPAID", currency: "KZT", subtotalAmountMinor: "9007199254740994", items: [], shipments: [] };
+  await agreedPickup(page, order);
+  await page.route(`**/api/supplier-orders/${id}/payment-options`, route => route.fulfill({ json: {
+    orderId: id, version: 1, selectable: true, reason: null, cardPayment: null,
+    methods: [{ method: "BANK_TRANSFER", available: true, reason: null }],
+  } }));
   const uploads: Array<Record<string, unknown>> = [], commands: Array<Record<string, unknown>> = [];
   await page.route(`**/api/supplier-orders/${id}/workflow`, async route => {
     if (route.request().method() === "GET") return route.fulfill({ json: { order, version: 1, status: order.status, paymentStatus: "UNPAID", claims: [], events: [], invoiceDocumentId: sessionId, reductions: [], paymentReviewConfigured: false, paymentSummary: { confirmedAmountMinor: "0", remainingAmountMinor: order.subtotalAmountMinor, overpaidAmountMinor: "0", status: "UNREPORTED" } } });
@@ -211,6 +240,8 @@ for (const width of [1440, 390]) test(`CORE02 buyer partial report invalidates c
   });
   await page.route("**/api/documents/upload", async route => { uploads.push(route.request().postDataJSON()); return route.fulfill({ json: { id: uploads.length === 1 ? cityId : organizationId } }); });
   await page.goto(`/clinic/orders/${id}`);
+  await page.getByRole("button", { name: "Юрлицо · Банковский перевод", exact: true }).click();
+  await page.getByRole("button", { name: "Перевод по счёту", exact: true }).click();
   const amount = page.getByLabel("Сумма этого перевода, KZT");
   await expect(amount).toBeVisible();
   await expect(amount).toBeEditable();
@@ -234,10 +265,12 @@ test("CORE02 mobile bilateral reduction and supplier policy require explicit cho
   await page.route("**/api/access-control/policy", route => route.fulfill({ json: { mode: "ROLE_BASED", permissions: ["organization.view", "order.confirm", "payment.transfer.confirm", "supplier.profile.manage", "document.view", "document.upload"] } }));
   const id = "55555555-5555-4555-8555-555555555555", itemId = "66666666-6666-4666-8666-666666666666";
   const order = { id, orderNumber: "CORE02-CONSENT", version: 1, supplierOrganizationId: organizationId, buyerOrganizationId: cityId, status: "AWAITING_PAYMENT", paymentStatus: "UNPAID", currency: "KZT", subtotalAmountMinor: "10000", items: [{ id: itemId, quantity: "2", acceptedQuantity: "2", unitPriceMinor: "5000", totalPriceMinor: "10000", currency: "KZT" }], shipments: [] };
+  await agreedPickup(page, order);
+  const claim = { id: cityId, amountMinor: "5000", receivedAmountMinor: "5000", currency: "KZT", paidAt: "2026-10-01T04:00:00Z", status: "CONFIRMED", documentId: null };
   let policyBody: Record<string, unknown> | null = null, decision: Record<string, unknown> | null = null;
   await page.route(`**/api/supplier-orders/${id}/workflow`, async route => {
     if (route.request().method() === "POST") { decision = route.request().postDataJSON(); return route.fulfill({ status: 409, json: { message: "Проверьте обновлённые условия уменьшения" } }); }
-    return route.fulfill({ json: { order, version: 1, status: order.status, paymentStatus: "UNPAID", claims: [], events: [], invoiceDocumentId: sessionId,
+    return route.fulfill({ json: { order, version: 1, status: order.status, paymentStatus: "UNPAID", claims: [claim], events: [], invoiceDocumentId: sessionId,
       reductions: [{ id: sessionId, proposedByOrganizationId: cityId, status: "PENDING", reason: "Получено меньше средств", previousAmountMinor: "10000", proposedAmountMinor: "5000", items: [{ itemId, previousQuantity: "2", acceptedQuantity: "1", totalPriceMinor: "5000" }] }] } });
   });
   await page.route("**/api/suppliers/current/payment-review-policy", async route => {
@@ -245,6 +278,7 @@ test("CORE02 mobile bilateral reduction and supplier policy require explicit cho
     return route.fulfill({ json: { organizationId, version: policyBody ? 1 : 0, policy: policyBody, eligibleMembers: [{ userId: sessionId, displayName: "Основной сотрудник" }, { userId: cityId, displayName: "Резервный сотрудник" }] } });
   });
   await page.goto(`/supplier/orders/${id}`);
+  await page.getByRole("button", { name: "Проверить перевод", exact: true }).click();
   const accept = page.getByRole("button", { name: "Принять уменьшение", exact: true });
   await expect(accept).toBeDisabled();
   const consent = page.getByRole("checkbox", { name: "Согласен с новым составом и суммой" });
@@ -457,8 +491,8 @@ async function fixture(
       };
     else if (route.request().method() === "GET" && path === "/auth/workspaces") body = [{ organizationId, organizationDisplayName: "Тестовая организация", capabilities: [capability] }];
     else if (route.request().method() === "GET" && path === "/auth/personal-current") body = null;
-    else if (path === "/access-control/permissions") body = ["catalog.product.view", "catalog.offer.edit", "catalog.offer.publish", "import.manage", "inventory.view", "inventory.adjust", "inventory.freshness.manage", "pricing.manage", "order.create", "order.approve", "order.confirm", "payment.transfer.confirm", "document.view", "document.upload", "document.sign", "document.accounting.review", "compliance.view", "compliance.credential.manage", "shipment.manage", "delivery.view", "delivery.manage", "supplier.warehouse.manage"];
-    else if (path === "/access-control/policy") body = { mode: "ROLE_BASED", permissions: ["organization.view", "organization.members.manage", "catalog.product.view", "catalog.offer.edit", "catalog.offer.publish", "import.manage", "inventory.view", "inventory.adjust", "inventory.freshness.manage", "pricing.manage", "order.create", "order.approve", "order.confirm", "payment.transfer.confirm", "document.view", "document.upload", "document.sign", "document.accounting.review", "compliance.view", "compliance.credential.manage", "shipment.manage", "delivery.view", "delivery.manage", "supplier.warehouse.manage"] };
+    else if (path === "/access-control/permissions") body = ["catalog.product.view", "catalog.offer.edit", "catalog.offer.publish", "import.manage", "inventory.view", "inventory.adjust", "inventory.freshness.manage", "pricing.manage", "order.create", "order.approve", "order.confirm", "payment.view", "payment.transfer.confirm", "document.view", "document.upload", "document.sign", "document.accounting.review", "compliance.view", "compliance.credential.manage", "shipment.manage", "delivery.view", "delivery.manage", "supplier.warehouse.manage"];
+    else if (path === "/access-control/policy") body = { mode: "ROLE_BASED", permissions: ["organization.view", "organization.members.manage", "catalog.product.view", "catalog.offer.edit", "catalog.offer.publish", "import.manage", "inventory.view", "inventory.adjust", "inventory.freshness.manage", "pricing.manage", "order.create", "order.approve", "order.confirm", "payment.view", "payment.transfer.confirm", "document.view", "document.upload", "document.sign", "document.accounting.review", "compliance.view", "compliance.credential.manage", "shipment.manage", "delivery.view", "delivery.manage", "supplier.warehouse.manage"] };
     else if (path === "/auth/sessions") body = [];
     else if (path === "/auth/profile") body = { id: organizationId, displayName: "Тестовый сотрудник", email: "employee@example.invalid", phone: "+77000000000", avatarAssetId: null, version: 1 };
     else if (path === "/organizations/current/profile") body = profile;
@@ -492,6 +526,8 @@ async function fixture(
     else if (path === "/workspaces/supplier/offers" || path === "/workspaces/buyer/orders" || path === "/workspaces/supplier/orders") body = { items: [], nextCursor: null };
     else if (path === "/workspaces/buyer/carts") body = { current: null, items: [], nextCursor: null };
     else if (path === "/workspaces/supplier/summary") body = { orders: 0, offers: 0, publishedOffers: 0 };
+    else if (route.request().method() === "GET" && path === "/supplier-delivery/settings") body = { version: 0, policy: null };
+    else if (route.request().method() === "GET" && path === "/supplier-delivery/readiness") body = { total: 0, ready: 0, items: [] };
     else if (path === "/documents/archive/summary")
       body = {
         total: 0,
@@ -826,12 +862,13 @@ test("checkout requires accepted current version and preserves idempotency on re
     items: [
       {
         id: "line",
-        offerId: "offer",
+        offerId: cityId,
         quantity: "1",
         unitPriceMinor: "10000",
         totalPriceMinor: "10000",
         currency: "KZT",
         offer: {
+          supplierOrganizationId: sessionId,
           supplier: { organization: { displayName: "Поставщик" } },
           productVariant: { product: { canonicalName: "Тестовый товар" } },
         },
@@ -840,9 +877,17 @@ test("checkout requires accepted current version and preserves idempotency on re
   };
   let accepted = false;
   const checkout: unknown[] = [];
+  const orderId = "55555555-5555-4555-8555-555555555555";
   await page.route("**/api/workspaces/buyer/carts?*", (route) =>
     route.fulfill({ json: { current: cart, items: [], nextCursor: null } }),
   );
+  await page.route(`**/api/carts/${cartId}`, (route) => route.fulfill({ json: cart }));
+  await page.route(`**/api/carts/${cartId}/delivery-availability`, (route) => route.fulfill({ json: {
+    cartVersion: cart.version,
+    common: ["PICKUP"],
+    items: [{ offerId: cityId, supplierOrganizationId: sessionId, name: "Тестовый товар", methods: ["PICKUP"], cdekReason: null,
+      warehouseId: sessionId, pickupAddress: "Павлодар, тестовый склад", pickupHours: "", supplierTerms: "" }],
+  } }));
   await page.route(`**/api/carts/${cartId}/validate`, (route) =>
     route.fulfill({
       json: {
@@ -867,7 +912,7 @@ test("checkout requires accepted current version and preserves idempotency on re
     await route.fulfill(
       checkout.length === 1
         ? { status: 503, json: { message: "Временный сбой" } }
-        : { json: { id: "checkout" } },
+        : { json: { status: "COMPLETED", supplierOrders: [{ id: orderId }] } },
     );
   });
   await page.goto("/clinic/cart");
@@ -879,23 +924,21 @@ test("checkout requires accepted current version and preserves idempotency on re
   await expect(
     page.getByRole("button", { name: "Оформить заказ", exact: true }),
   ).toBeEnabled();
-  await page
-    .getByRole("button", { name: "Оформить заказ", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Оформить заказ", exact: true }).click();
+  await expect(page).toHaveURL(`/clinic/purchase/${cartId}`);
+  const submit = page.getByRole("button", { name: "Отправить поставщику", exact: true });
+  await expect(submit).toBeDisabled();
+  await page.getByRole("combobox", { name: "Способ получения" }).click();
+  await page.getByRole("option", { name: "Самовывоз", exact: true }).click();
+  await submit.click();
   await expect(page.getByText("Временный сбой", { exact: true })).toBeVisible();
-  await page
-    .getByRole("button", { name: "Оформить заказ", exact: true })
-    .click();
-  await expect(page).toHaveURL(/\/clinic\/orders$/);
-  expect(checkout).toEqual([
-    { expectedVersion: 3, idempotencyKey: `buyer-ui-${cartId}` },
-    { expectedVersion: 3, idempotencyKey: `buyer-ui-${cartId}` },
-  ]);
+  await page.getByRole("button", { name: "Проверить отправку", exact: true }).click();
+  await expect(page).toHaveURL(`/clinic/orders/${orderId}`);
+  const expected = { expectedVersion: 3, idempotencyKey: `purchase:${cartId}`, deliveryPlan: [{ offerIds: [cityId], request: { method: "PICKUP" } }] };
+  expect(checkout).toEqual([expected, expected]);
 });
 
-test("supplier confirms an order and returns to its own order list", async ({
-  page,
-}) => {
+test("supplier confirms an order and returns to its own order list", async ({ page }, testInfo) => {
   await fixture(page, "SUPPLIER");
   const id = "55555555-5555-4555-8555-555555555555";
   const order = {
@@ -908,27 +951,37 @@ test("supplier confirms an order and returns to its own order list", async ({
     paymentStatus: "UNPAID",
     currency: "KZT",
     subtotalAmountMinor: "10000",
+    deliveryRequest: { method: "PICKUP" },
     shipments: [],
     items: [
       {
-        id: "item",
+        id: sessionId,
+        offerId: cityId,
         quantity: "1",
         unitPriceMinor: "10000",
         totalPriceMinor: "10000",
         currency: "KZT",
         acceptedQuantity: null,
         decisionReason: null,
-        warehouseId: "warehouse",
+        warehouseId: organizationId,
         warehouse: { name: "Склад", code: "MAIN" },
         offer: { productVariant: { product: { canonicalName: "Товар" } } },
       },
     ],
   };
-  let decisions: unknown;
+  let submission: Record<string, unknown> | undefined;
+  const [proposalId, eventId] = ["66666666-6666-4666-8666-666666666666", "77777777-7777-4777-8777-777777777777"];
+  await page.route("**/api/workspaces/supplier/inventory?*", route => route.fulfill({ json: {
+    items: [{ id: sessionId, quantityAvailable: "99", freshnessStatus: "FRESH", warehouse: { name: "Склад" } }], nextCursor: null,
+  } }));
+  await page.route(`**/api/workspaces/supplier/inventory/${sessionId}/reservations?*`, route => route.fulfill({ json: {
+    items: [{ order: { id }, quantity: "1", expiresAt: new Date(Date.now() + 3_600_000).toISOString() }], nextCursor: null,
+  } }));
   await page.route(`**/api/supplier-orders/${id}/workflow`, (route) =>
     route.fulfill({
       json: {
         order,
+        version: order.version,
         status: order.status,
         paymentStatus: "UNPAID",
         claims: [],
@@ -937,33 +990,44 @@ test("supplier confirms an order and returns to its own order list", async ({
       },
     }),
   );
-  await page.route(`**/api/supplier-orders/${id}/confirm`, async (route) => {
-    decisions = route.request().postDataJSON();
-    order.status = "CONFIRMED";
-    await route.fulfill({ json: order });
+  await page.route(`**/api/supplier-orders/${id}/proposals`, async route => {
+    if (route.request().method() === "POST") {
+      submission = route.request().postDataJSON();
+      order.version = 2;
+      return route.fulfill({ status: 201, json: { orderId: id, version: order.version, proposalId, eventId, requestId: null } });
+    }
+    const now = new Date().toISOString();
+    const snapshot = pickupProposal(order);
+    const pending = submission ? [{ id: proposalId, sequence: 1, baseVersion: 1, publishedVersion: 2, status: "PENDING",
+      reason: submission.reason, proposedById: organizationId, issuedAt: now, expiresAt: snapshot.proposal.delivery.readyAt,
+      decidedAt: null, decidedById: null, previous: { agreed: null, goodsAmountMinor: order.subtotalAmountMinor, lines: [] },
+      snapshot: { ...snapshot, proposal: submission.proposal } }] : [];
+    return route.fulfill({ json: { orderId: id, version: order.version, state: submission ? "PENDING" : "NONE", agreed: null,
+      proposals: pending, requests: [], canPublish: !submission, canAccept: false, canRequestChange: false,
+      paymentBlockedReason: "Ожидается согласование доставки", serverNow: now } });
   });
   await page.goto(`/supplier/orders/${id}`);
-  await expect(
-    page.getByRole("heading", { name: "Заказ № TEST-001" }),
-  ).toBeVisible();
-  await page
-    .getByRole("button", { name: "Проверить и подтвердить", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Подтвердить заказ", exact: true })
-    .click();
-  await page.locator("summary").filter({ hasText: /^Загрузить готовый счёт$/ }).click();
-  await expect(page.getByRole("button", { name: "Выставить счёт", exact: true })).toBeVisible();
-  expect(decisions).toEqual({
-    decisions: [{ itemId: "item", acceptedQuantity: 1 }],
-  });
-  await expect(
-    page.getByRole("link", { name: "← Все заказы", exact: true }),
-  ).toHaveAttribute("href", "/supplier/orders");
-  await page.screenshot({
-    path: "../../outputs/workspace-rebuild-order.png",
-    fullPage: true,
-  });
+  await expect(page.getByRole("heading", { name: "Новый заказ", exact: true })).toBeVisible();
+  await expect(page.getByText(/^TEST-001/)).toBeVisible();
+  await page.getByRole("button", { name: "Проверить и подтвердить", exact: true }).click();
+  await page.getByRole("textbox", { name: "Адрес самовывоза", exact: true }).fill("Учебный адрес, 1");
+  const readyDate = new Date(Date.now() + 86_400_000);
+  await page.getByRole("button", { name: /^Готовность заказа .*: дата$/ }).click();
+  if (readyDate.getMonth() !== new Date().getMonth()) await page.getByRole("button", { name: "Следующий месяц", exact: true }).click();
+  await page.getByRole("grid").getByRole("button", { name: new Intl.DateTimeFormat("ru", { dateStyle: "long" }).format(readyDate), exact: true }).click();
+  await page.getByRole("textbox", { name: /^Готовность заказа .*: время$/ }).fill("12:00");
+  await page.getByRole("button", { name: "Предложить изменения", exact: true }).click();
+  await expect(page.getByText("Предложение отправлено клинике", { exact: true })).toBeVisible();
+  expect(submission).toMatchObject({ action: "PUBLISH", expectedVersion: 1, proposal: {
+    lines: [expect.objectContaining({ sourceItemId: sessionId, quantity: "1" })],
+    delivery: { method: "PICKUP", address: "Учебный адрес, 1" },
+  } });
+  await expect(page.getByRole("button", { name: "Подготовить счёт", exact: true })).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath("supplier-order-proposed.png"), fullPage: true });
+  const orders = page.getByRole("link", { name: "Заказы", exact: true });
+  await expect(orders).toHaveAttribute("href", "/supplier/orders");
+  await orders.click();
+  await expect(page).toHaveURL(/\/supplier\/orders$/);
 });
 
 async function ordersNotificationFixture(page: Page, role: "clinic" | "supplier") {
@@ -1019,38 +1083,44 @@ for (const role of ["supplier", "clinic"] as const) for (const width of [1440, 3
   expect(state.writes.at(-1)).toEqual({ before: "2026-10-05T18:00:00.000Z" });
 });
 
-for (const width of [1440, 390]) test(`orders-ux list and terminal detail ${width}`, async ({ page }) => {
+for (const width of [1440, 390]) test(`orders-ux list and terminal detail ${width}`, async ({ page }, testInfo) => {
   await page.setViewportSize({ width, height: 950 }); await ordersNotificationFixture(page, "supplier");
   const id = "55555555-5555-4555-8555-555555555555";
-  const item = { id: sessionId, quantity: "10", acceptedQuantity: "10", totalPriceMinor: "3500000", currency: "KZT", offer: { productVariant: { product: { canonicalName: "Нитриловые перчатки M" } } } };
+  const item = { id: sessionId, quantity: "10", acceptedQuantity: "10", unitPriceMinor: "350000", totalPriceMinor: "3500000", currency: "KZT", offer: { productVariant: { product: { canonicalName: "Нитриловые перчатки M" } } } };
   const order = { id, orderNumber: "SO-1048", version: 1, supplierOrganizationId: organizationId, buyerOrganizationId: cityId, buyer: { displayName: "Демо-клиника" }, status: "AWAITING_PAYMENT", paymentStatus: "UNPAID", currency: "KZT", subtotalAmountMinor: "3500000", createdAt: "2026-10-05T10:00:00Z", items: [item], shipments: [] };
   const queries: string[] = [];
   await page.route("**/api/workspaces/supplier/orders*", route => { queries.push(new URL(route.request().url()).searchParams.get("group") ?? ""); return route.fulfill({ json: { items: [{ ...order, itemCount: 1, paymentReviewPending: true, partiallyPaid: true, nextAction: "Проверить перевод" }], nextCursor: null } }); });
   const workflow = { order, version: 1, status: "AWAITING_PAYMENT", paymentStatus: "UNPAID", invoiceDocumentId: sessionId, claims: [{ id: cityId, documentId: cityId, status: "PENDING", amountMinor: "3500000", currency: "KZT", paidAt: "2026-10-05T12:00:00Z" }], events: [], paymentSummary: { confirmedAmountMinor: "0", remainingAmountMinor: "3500000", overpaidAmountMinor: "0" }, paymentReviewConfigured: true };
+  await agreedPickup(page, order);
   await page.route(`**/api/supplier-orders/${id}/workflow`, route => route.fulfill({ json: workflow }));
   await page.goto("/supplier/orders"); await page.getByRole("button", { name: "Требуют действия", exact: true }).click();
   await expect.poll(() => queries.at(-1)).toBe("attention"); await expect(page).toHaveURL(/group=attention/);
   await page.evaluate(() => window.scrollTo(0, 0));
-  await page.screenshot({ animations: "disabled", path: `../../output/playwright/orders-ux/orders-${width}.png`, fullPage: true });
+  await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`orders-${width}.png`), fullPage: true });
   await page.getByRole("link", { name: "SO-1048", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Проверьте поступление оплаты", exact: true })).toBeVisible();
+  const review = page.getByRole("button", { name: "Проверить перевод", exact: true });
+  await review.click();
+  const dialog = page.getByRole("dialog", { name: "Счёт и проверка перевода" });
+  await expect(dialog).toBeVisible();
   await page.locator("summary").filter({ hasText: /^Проблема с переводом$/ }).click();
   await page.getByRole("textbox", { name: "Комментарий к проверке или спору по переводу 1", exact: true }).fill("Проверяем банк");
-  await page.getByRole("tab", { name: "История", exact: true }).click(); await page.getByRole("tab", { name: "Оплата", exact: true }).click();
+  await dialog.getByRole("button", { name: "Закрыть окно", exact: true }).click();
+  await expect(review).toBeFocused();
+  await review.click();
   await expect(page.getByRole("textbox", { name: "Комментарий к проверке или спору по переводу 1", exact: true })).toHaveValue("Проверяем банк");
   await page.evaluate(() => window.scrollTo(0, 0));
-  await page.screenshot({ animations: "disabled", path: `../../output/playwright/orders-ux/detail-${width}.png`, fullPage: true });
+  await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`detail-${width}.png`), fullPage: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   workflow.status = "CANCELLED"; order.status = "CANCELLED"; workflow.claims = []; await page.reload();
   await expect(page.getByRole("heading", { name: "Заказ отменён", exact: true })).toBeVisible();
   await expect(page.getByRole("tab", { name: "История", exact: true })).toHaveAttribute("aria-selected", "true");
   await page.getByRole("tab", { name: "Оплата", exact: true }).click();
-  await expect(page.getByText("Оплата не требуется", { exact: true })).toBeVisible();
+  await expect(page.getByText("Заказ закрыт. Оплата не требуется.", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Подтвердить получение денег", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Выставить счёт", exact: true })).toHaveCount(0);
   await expect(page.getByRole("list", { name: "Этапы заказа" })).toHaveCount(0);
   await page.evaluate(() => window.scrollTo(0, 0));
-  await page.screenshot({ animations: "disabled", path: `../../output/playwright/orders-ux/cancelled-${width}.png`, fullPage: true });
+  await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`cancelled-${width}.png`), fullPage: true });
 });
 
 test("orders-ux notification recovery, filters and arrivals preserve reading position", async ({ page }) => {

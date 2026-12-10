@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
+import { setTimeout as wait } from "node:timers/promises";
 import { expect, test, type APIRequestContext, type PlaywrightTestArgs, type PlaywrightTestOptions, type PlaywrightWorkerArgs, type TestInfo } from "@playwright/test";
 import { agentAccountProgramSchema, agentReconciliationSchema } from "@marketplace/schemas";
 import { passwordHash } from "../../api/src/modules/identity/password-codec";
@@ -11,9 +12,21 @@ const reconciliationScenarios = [
   { title: "R6.2: сохранённый возврат на сверке, срок приёмки и спор по последней бесспорной строке", kind: "saved-review" },
 ] as const;
 
+let draftWriteQuota: { remaining: number; resetAt: number } | undefined;
+
 for (const scenario of reconciliationScenarios) {
-  test(scenario.title, ({ page, browser, request, baseURL }, info) =>
-    verifyReconciliation({ page, browser, request, baseURL }, info, scenario.kind));
+  test(scenario.title, async ({ page, browser, request, baseURL }, info) => {
+    // All cookie-authenticated browser fixtures share the same loopback quota.
+    // This case saves two months. Start it in a window that can accept both writes.
+    if (scenario.kind === "saved-review" && draftWriteQuota && draftWriteQuota.remaining < 2) {
+      const delay = draftWriteQuota.resetAt - Date.now();
+      if (delay > 0) {
+        info.setTimeout(info.timeout + delay);
+        await wait(delay);
+      }
+    }
+    await verifyReconciliation({ page, browser, request, baseURL }, info, scenario.kind);
+  });
 }
 
 type ReconciliationFixtures = Pick<PlaywrightTestArgs, "page" | "request"> &
@@ -239,7 +252,17 @@ async function verifyReconciliation({ page, browser, request, baseURL }: Reconci
       const postDraft = () => page.request.post(`${root}/${pastMonth}`, { headers: { "x-csrf-token": csrf }, data: { expectedAccountId: agent.id } });
       concurrent = Promise.all([postDraft(), postDraft()]);
     }
+    const savedResponse = page.waitForResponse(response => response.request().method() === "POST" &&
+      new URL(response.url()).pathname === `${root}/${pastMonth}`);
     await section.getByRole("button", { name: "Сохранить черновик" }).click();
+    const save = await savedResponse;
+    expect(save.status(), await save.text()).toBe(201);
+    const quotaHeaders = save.headers();
+    const remaining = Number(quotaHeaders["x-ratelimit-remaining-user"]);
+    const resetSeconds = Number(quotaHeaders["x-ratelimit-reset-user"]);
+    if (Number.isFinite(remaining) && Number.isFinite(resetSeconds)) {
+      draftWriteQuota = { remaining, resetAt: Date.now() + resetSeconds * 1_000 + 250 };
+    }
     await expect(section.getByText(/Черновик сохранён/)).toBeVisible();
     const saved = await read(page.request, pastMonth, agent.id);
     const draftKey = { agentUserId_month: { agentUserId: agent.id, month: pastMonth } };

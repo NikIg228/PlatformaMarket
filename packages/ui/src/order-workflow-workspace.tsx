@@ -516,6 +516,17 @@ function OrderWorkflowSession({
               />
               </details>
             ) : null;
+  const paymentReduction = buyer || supplier ? (
+    <PaymentReductionPanel data={data} busy={busy} organizationId={organizationId} canAct={canAct} perform={perform} />
+  ) : null;
+  const paymentPolicy = supplier && has("supplier.profile.manage") && api.getSupplierPaymentPolicy && api.saveSupplierPaymentPolicy ? (
+    <details className="dm-order-disclosure">
+      <DmDisclosureSummary>Настройки проверки оплаты</DmDisclosureSummary>
+      <Suspense fallback={null}>
+        <SupplierPaymentPolicyPanel api={api as Api & PaymentPolicyApi} onSaved={refresh} />
+      </Suspense>
+    </details>
+  ) : null;
   if (paymentOnly) return <div className="dm-order-detail">
     {readError ? <DmFeedback tone="warning" title="Не удалось обновить заказ" description={readError} action={<DmButton onClick={() => void refresh()}>Повторить загрузку</DmButton>} /> : null}
     <OrderWorkflowFeedback error={error} notice={notice} busy={busy}
@@ -528,6 +539,8 @@ function OrderWorkflowSession({
     <TransferReviewPanel data={data} busy={busy} supplier={supplier} party={buyer || supplier} canAct={canAct} perform={perform} download={download} />
     {data.claims.length ? <PaymentSummaryPanel data={data} compact showConfigurationWarning={false} /> : null}
     {paidPartsPanel}
+    {paymentReduction}
+    {paymentPolicy}
     {deliveryPlan}
     {platformaPanel}
     {invoiceNeedsReview ? <DmFeedback tone="warning" title="Сверка перевода" description="Если перевод уже отправлен, сообщите о нём. Дождитесь сверки перед любыми дальнейшими платежами." /> : reserveOverdue ? <DmFeedback tone="warning" title="Нужна проверка условий" description="Срок резерва истёк. Заказ сохранён, но перед оплатой нужно актуализировать наличие и условия." /> : null}
@@ -719,29 +732,8 @@ function OrderWorkflowSession({
               </div>
               <PaymentSummaryPanel data={data} compact showConfigurationWarning={supplier && !overview.terminal && data.status !== "DELIVERED"} />
             </div>
-            {buyer || supplier ? (
-              <PaymentReductionPanel
-                data={data}
-                busy={busy}
-                organizationId={organizationId}
-                canAct={canAct}
-                perform={perform}
-              />
-            ) : null}
-            {supplier &&
-            has("supplier.profile.manage") &&
-            api.getSupplierPaymentPolicy &&
-            api.saveSupplierPaymentPolicy ? (
-              <details className="dm-order-disclosure">
-              <DmDisclosureSummary>Настройки проверки оплаты</DmDisclosureSummary>
-              <Suspense fallback={null}>
-                <SupplierPaymentPolicyPanel
-                  api={api as Api & PaymentPolicyApi}
-                  onSaved={refresh}
-                />
-              </Suspense>
-              </details>
-            ) : null}
+            {paymentReduction}
+            {paymentPolicy}
           </div>
           <div {...panel("returns")}>
             {buyer || supplier || data.returns?.length ? (
