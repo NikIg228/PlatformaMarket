@@ -144,19 +144,26 @@ it.skipIf(!process.env.POSTGRES_TEST_DATABASE_URL)("clinic payments: tenant, con
     const declined = await order();
     const originalInput = request(declined.version);
     const original = await service().start(declined.id, originalInput, buyer);
+    const originalAllocation = await db.paymentAllocation.findUniqueOrThrow({ where: { activeSupplierOrderId: declined.id } });
     const declinedSession = await db.paymentSession.create({ data: { paymentIntentId: original.paymentIntentId,
       status: "ACTIVE", checkoutUrl: "https://bank.example.invalid/t13", idempotencyKey: randomUUID() } });
     const auth = await db.paymentTransaction.create({ data: { paymentIntentId: original.paymentIntentId, providerId, type: "AUTHORIZATION",
       status: "PROCESSING", externalTransactionId: randomUUID(), amountMinor: "9007199254740993", currency: "KZT", idempotencyKey: randomUUID() } });
+    const oldCapture = await db.paymentTransaction.create({ data: { paymentIntentId: original.paymentIntentId, providerId, type: "CAPTURE",
+      paymentAllocationId: originalAllocation.id, parentTransactionId: auth.id, status: "PROCESSING", externalTransactionId: randomUUID(),
+      amountMinor: originalAllocation.grossAmountMinor, currency: "KZT", idempotencyKey: randomUUID(), requestPayload: { allocationIds: [originalAllocation.id] } } });
     const secret = randomUUID();
     process.env[secretKey] = secret;
-    const webhook = new PaymentWebhooksService(db as never, new PaymentSettlementService(db as never, {} as never, {} as never));
-    const send = (status: string, id = randomUUID(), externalTransactionId = auth.externalTransactionId) => {
+    const settlementFor = (client: object) => new PaymentSettlementService(client as never, {} as never, {} as never);
+    const webhookFor = (client: object) => new PaymentWebhooksService(client as never, settlementFor(client));
+    const webhook = webhookFor(db);
+    const send = (status: string, id = randomUUID(), externalTransactionId = auth.externalTransactionId, receiver = webhook) => {
       const timestamp = String(Date.now());
       const body = Buffer.from(JSON.stringify({ id, transactionId: externalTransactionId, status }));
       const signature = createHmac("sha256", secret).update(timestamp).update(".").update(body).digest("hex");
-      return webhook.receive(providerCode, body, { "x-payment-timestamp": timestamp, "x-payment-signature": signature });
+      return receiver.receive(providerCode, body, { "x-payment-timestamp": timestamp, "x-payment-signature": signature });
     };
+    expect(await send("FAILED", randomUUID(), oldCapture.externalTransactionId)).toMatchObject({ status: "PROCESSED" });
     const eventId = randomUUID();
     expect(await send("FAILED", eventId)).toMatchObject({ status: "PROCESSED" });
     expect(await send("FAILED", eventId)).toMatchObject({ status: "PROCESSED", duplicate: true });
@@ -178,6 +185,64 @@ it.skipIf(!process.env.POSTGRES_TEST_DATABASE_URL)("clinic payments: tenant, con
     expect(await db.paymentAllocation.count({ where: { supplierOrderId: declined.id, paymentIntentId: original.paymentIntentId, status: "FAILED" } })).toBe(1);
     expect(await db.paymentReconciliationEntry.count({ where: { providerId, paymentIntentId: original.paymentIntentId, status: "MISMATCH" } })).toBe(1);
     expect(await db.financialLedgerEntry.count({ where: { referenceId: original.paymentIntentId } })).toBe(0);
+
+    const newAllocation = await db.paymentAllocation.findUniqueOrThrow({ where: { activeSupplierOrderId: declined.id } });
+    const beforeLateCapture = await db.supplierOrder.findUniqueOrThrow({ where: { id: declined.id } });
+    expect(beforeLateCapture.paymentStatus).toBe("PROCESSING");
+    expect(newAllocation.paymentIntentId).toBe(alternate.paymentIntentId);
+    const [lateEventId, repeatedEventId] = [randomUUID(), randomUUID()];
+    const callbacks = await Promise.all([lateEventId, repeatedEventId].map(id => send("SUCCEEDED", id, oldCapture.externalTransactionId)));
+    expect(callbacks).toEqual([
+      expect.objectContaining({ status: "PROCESSED", duplicate: false }),
+      expect.objectContaining({ status: "PROCESSED", duplicate: false }),
+    ]);
+    expect(await send("SUCCEEDED", lateEventId, oldCapture.externalTransactionId)).toMatchObject({ status: "PROCESSED", duplicate: true });
+    const captureCases = await db.paymentReconciliationEntry.findMany({ where: { paymentTransactionId: oldCapture.id } });
+    expect(captureCases).toEqual([expect.objectContaining({
+      paymentIntentId: original.paymentIntentId, externalRef: oldCapture.externalTransactionId, status: "MISMATCH",
+      expected: { status: "FAILED", supplierOrderId: declined.id, amountMinor: originalAllocation.grossAmountMinor.toString(), currency: "KZT" },
+      actual: { kind: "SUCCESS_AFTER_CONFIRMED_DECLINE", status: "SUCCEEDED", type: "CAPTURE" },
+    })]);
+    expect(await db.paymentWebhookEvent.count({ where: { providerId, externalEventId: { in: [lateEventId, repeatedEventId] },
+      status: "PROCESSED", signatureStatus: "VERIFIED" } })).toBe(2);
+    expect(await settlementFor(db).reconciliation({ providerCode, status: "MISMATCH", limit: 10 }, buyer))
+      .toEqual(expect.arrayContaining([expect.objectContaining({ id: captureCases[0].id })]));
+    expect(await settlementFor(db).reconciliation({ providerCode, status: "MISMATCH", limit: 10 }, foreign)).toEqual([]);
+    expect(await db.paymentIntent.findUniqueOrThrow({ where: { id: original.paymentIntentId } })).toMatchObject({ status: "FAILED" });
+    expect(await db.paymentTransaction.findUniqueOrThrow({ where: { id: oldCapture.id } })).toMatchObject({ status: "FAILED" });
+    expect(await db.supplierOrder.findUniqueOrThrow({ where: { id: declined.id } })).toEqual(beforeLateCapture);
+    expect((await service().options(declined.id, buyer)).cardPayment).toEqual(alternate);
+    expect(await db.paymentCapture.count({ where: { paymentIntentId: original.paymentIntentId } })).toBe(0);
+    expect(await db.financialLedgerEntry.count({ where: { referenceId: original.paymentIntentId } })).toBe(0);
+    expect(await db.payout.count({ where: { paymentAllocationId: originalAllocation.id } })).toBe(0);
+
+    await expect(db.$transaction(async tx => {
+      const client = new Proxy(tx, { get(target, key) {
+        if (key === "$transaction") return (work: (unit: Prisma.TransactionClient) => Promise<unknown>) => work(tx);
+        return Reflect.get(target, key);
+      } });
+      const newCapture = await tx.paymentTransaction.create({ data: { paymentIntentId: alternate.paymentIntentId, providerId, type: "CAPTURE",
+        paymentAllocationId: newAllocation.id, status: "PROCESSING", externalTransactionId: randomUUID(),
+        amountMinor: newAllocation.grossAmountMinor, currency: "KZT", idempotencyKey: randomUUID(), requestPayload: { allocationIds: [newAllocation.id] } } });
+      const receiver = webhookFor(client);
+      for (const event of [randomUUID(), randomUUID()]) {
+        expect(await send("SUCCEEDED", event, newCapture.externalTransactionId, receiver)).toMatchObject({ status: "PROCESSED" });
+      }
+      expect(await send("SUCCEEDED", randomUUID(), oldCapture.externalTransactionId, receiver)).toMatchObject({ status: "PROCESSED" });
+      expect(await tx.supplierOrder.findUniqueOrThrow({ where: { id: declined.id } })).toMatchObject({
+        status: "PAID", paymentStatus: "PAID", version: beforeLateCapture.version + 1,
+      });
+      const intentIds = [original.paymentIntentId, alternate.paymentIntentId];
+      const captures = await tx.paymentCapture.findMany({ where: { paymentIntentId: { in: intentIds } } });
+      expect(captures).toEqual([expect.objectContaining({ paymentTransactionId: newCapture.id, amountMinor: newAllocation.grossAmountMinor })]);
+      const ledger = await tx.financialLedgerEntry.findMany({ where: { referenceType: "PaymentIntent", referenceId: { in: intentIds } } });
+      expect(ledger).toEqual([expect.objectContaining({ referenceId: alternate.paymentIntentId, amountMinor: newAllocation.grossAmountMinor,
+        creditAccount: `payable:supplier:${supplierId}` })]);
+      const payouts = await tx.payout.findMany({ where: { paymentAllocationId: { in: [originalAllocation.id, newAllocation.id] } } });
+      expect(payouts).toEqual([expect.objectContaining({ paymentAllocationId: newAllocation.id, amountMinor: newAllocation.grossAmountMinor })]);
+      expect(await tx.paymentReconciliationEntry.count({ where: { paymentTransactionId: oldCapture.id } })).toBe(1);
+      throw rollback;
+    })).rejects.toBe(rollback);
 
     const uncertainCapture = await db.paymentTransaction.create({ data: { paymentIntentId: pending.cardPayment!.paymentIntentId, providerId, type: "CAPTURE",
       status: "PROCESSING", externalTransactionId: randomUUID(), amountMinor: "9007199254740993", currency: "KZT", idempotencyKey: randomUUID() } });

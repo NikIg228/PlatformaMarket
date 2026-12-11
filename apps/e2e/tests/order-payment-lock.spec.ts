@@ -3,9 +3,9 @@ import { expect, test } from "@playwright/test";
 import { PDFDocument } from "pdf-lib";
 import { offerPromotionFixture } from "../fixtures/offer-promotion";
 
-test("T13: unknown card outcome locks payment and a confirmed decline reopens the choice", async ({ page, request }, info) => {
+test("T13: a confirmed decline reopens payment and late capture leaves the new transfer on review", async ({ page, request }, info) => {
   const fixture = await offerPromotionFixture();
-  const { db, buyer, supplier, main } = fixture;
+  const { db, buyer, supplier, operator, main } = fixture;
   const providerId = randomUUID();
   const providerCode = "T13_BROWSER";
   let orderId: string | undefined;
@@ -17,7 +17,7 @@ test("T13: unknown card outcome locks payment and a confirmed decline reopens th
     return body;
   };
   try {
-    for (const [actor, codes] of [[buyer, ["payment.view", "delivery.view"]], [supplier, ["payment.view", "delivery.view", "document.upload", "document.view", "payment.transfer.confirm"]]] as const) {
+    for (const [actor, codes] of [[buyer, ["payment.view", "delivery.view"]], [supplier, ["payment.view", "delivery.view", "document.upload", "document.view", "payment.transfer.confirm"]], [operator, ["payment.reconcile"]]] as const) {
       const role = await db.role.findFirstOrThrow({ where: { organizationId: actor.organizationId } });
       const permissions = await db.permission.findMany({ where: { code: { in: [...codes] } } });
       expect(permissions).toHaveLength(codes.length);
@@ -102,15 +102,23 @@ test("T13: unknown card outcome locks payment and a confirmed decline reopens th
 
     const authorization = await db.paymentTransaction.create({ data: { paymentIntentId: intent.id, providerId, type: "AUTHORIZATION",
       status: "PROCESSING", externalTransactionId: randomUUID(), amountMinor: "200000", currency: "KZT", idempotencyKey: randomUUID() } });
+    const allocation = await db.paymentAllocation.findUniqueOrThrow({ where: { activeSupplierOrderId: orderId } });
+    const capture = await db.paymentTransaction.create({ data: { paymentIntentId: intent.id, providerId, type: "CAPTURE",
+      paymentAllocationId: allocation.id, parentTransactionId: authorization.id, status: "PROCESSING", externalTransactionId: randomUUID(),
+      amountMinor: allocation.grossAmountMinor, currency: "KZT", idempotencyKey: randomUUID(), requestPayload: { allocationIds: [allocation.id] } } });
     const secret = process.env.PAYMENT_WEBHOOK_SECRET_T13_BROWSER;
     expect(secret).toBeTruthy();
-    const rawBody = JSON.stringify({ id: randomUUID(), transactionId: authorization.externalTransactionId, status: "FAILED" });
-    const timestamp = String(Date.now());
-    const signature = createHmac("sha256", secret!).update(timestamp).update(".").update(rawBody).digest("hex");
-    const webhook = await request.post(`/api/payments/webhooks/${providerCode}`, { data: rawBody,
-      headers: { "content-type": "application/json", "x-payment-timestamp": timestamp, "x-payment-signature": signature } });
-    expect(webhook.status()).toBe(201);
-    expect(await webhook.json()).toMatchObject({ status: "PROCESSED" });
+    const send = async (transactionId: string | null, status: string, id = randomUUID()) => {
+      const rawBody = JSON.stringify({ id, transactionId, status });
+      const timestamp = String(Date.now());
+      const signature = createHmac("sha256", secret!).update(timestamp).update(".").update(rawBody).digest("hex");
+      const response = await request.post(`/api/payments/webhooks/${providerCode}`, { data: rawBody,
+        headers: { "content-type": "application/json", "x-payment-timestamp": timestamp, "x-payment-signature": signature } });
+      expect(response.status()).toBe(201);
+      return response.json();
+    };
+    expect(await send(capture.externalTransactionId, "FAILED")).toMatchObject({ status: "PROCESSED" });
+    expect(await send(authorization.externalTransactionId, "FAILED")).toMatchObject({ status: "PROCESSED" });
     const reopened = await api(buyer, `${path}/payment-options`);
     expect(reopened).toMatchObject({ selectable: true, cardPayment: null, declinedCardPaymentId: intent.id });
     await page.goto(`/clinic/orders/${orderId}`);
@@ -125,15 +133,37 @@ test("T13: unknown card outcome locks payment and a confirmed decline reopens th
     await page.screenshot({ path: info.outputPath("clinic-transfer-after-decline.png") });
     await api(buyer, `${path}/workflow`, { action: "REPORT_TRANSFER", invoiceDocumentId: invoice.id, expectedVersion: reopened.version,
       amountMinor: "200000", paidAt: new Date().toISOString(), idempotencyKey: randomUUID() });
+    const before = await api(buyer, `${path}/workflow`);
+    expect(before.claims).toEqual([expect.objectContaining({ status: "PENDING" })]);
+    const lateEventId = randomUUID();
+    expect(await send(capture.externalTransactionId, "SUCCEEDED", lateEventId)).toMatchObject({ status: "PROCESSED", duplicate: false });
+    expect(await send(capture.externalTransactionId, "SUCCEEDED", lateEventId)).toMatchObject({ status: "PROCESSED", duplicate: true });
+    expect(await send(capture.externalTransactionId, "SUCCEEDED")).toMatchObject({ status: "PROCESSED", duplicate: false });
+    const casePath = `/payment-reconciliation?providerCode=${providerCode}&status=MISMATCH&limit=10`;
+    const cases = await api(operator, casePath);
+    expect(cases).toEqual([expect.objectContaining({ paymentIntentId: intent.id, paymentTransactionId: capture.id, externalRef: capture.externalTransactionId,
+      status: "MISMATCH", expected: expect.objectContaining({ supplierOrderId: orderId, amountMinor: "200000", currency: "KZT" }),
+      actual: { kind: "SUCCESS_AFTER_CONFIRMED_DECLINE", status: "SUCCEEDED", type: "CAPTURE" } })]);
+    await api(buyer, casePath, undefined, 403);
+    await page.goto(`/clinic/orders/${orderId}`);
+    await expect(page.getByRole("status").filter({ hasText: "Перевод ожидает подтверждения поставщика" })).toBeVisible();
+    await expect(transfer).toHaveCount(0);
     await page.goto(`/supplier/orders/${orderId}`);
     await expect(page.getByRole("status").filter({ hasText: "Клиника сообщила о переводе" })).toBeVisible();
+    const after = await api(supplier, `${path}/workflow`);
+    expect(after.claims).toEqual([expect.objectContaining({ id: before.claims[0].id, status: "PENDING" })]);
+    expect(after.order).toMatchObject({ paymentStatus: before.order.paymentStatus, version: before.order.version });
     expect(await db.orderTransferClaim.count({ where: { supplierOrderId: orderId, status: "PENDING" } })).toBe(1);
     expect(await db.paymentAllocation.findFirstOrThrow({ where: { paymentIntentId: intent.id } })).toMatchObject({
       supplierOrderId: orderId, activeSupplierOrderId: null, status: "FAILED",
     });
     expect(await db.financialLedgerEntry.count({ where: { referenceId: intent.id } })).toBe(0);
-    console.log(`${order.orderNumber}: timeout locked both alternatives, signed decline reopened transfer and preserved the card attempt`);
+    expect(await db.paymentCapture.count({ where: { paymentIntentId: intent.id } })).toBe(0);
+    expect(await db.payout.count({ where: { paymentAllocationId: allocation.id } })).toBe(0);
+    console.log(`${order.orderNumber}: late card capture created one reconciliation case and the new transfer stayed on review`);
   } finally {
+    await db.paymentReconciliationEntry.deleteMany({ where: { providerId } });
+    await db.paymentTransaction.deleteMany({ where: { providerId } });
     if (orderId) {
       await db.paymentAllocation.deleteMany({ where: { supplierOrderId: orderId } });
       await db.orderTransferClaim.deleteMany({ where: { supplierOrderId: orderId } });
@@ -143,7 +173,6 @@ test("T13: unknown card outcome locks payment and a confirmed decline reopens th
     }
     await db.paymentWebhookEvent.deleteMany({ where: { providerId } });
     await db.auditLog.deleteMany({ where: { action: "payment.clinic.authorization_declined", organizationId: buyer.organizationId } });
-    await db.paymentTransaction.deleteMany({ where: { providerId } });
     await db.paymentIntent.deleteMany({ where: { providerId } });
     await db.paymentProvider.deleteMany({ where: { id: providerId } });
     await fixture.dispose();
