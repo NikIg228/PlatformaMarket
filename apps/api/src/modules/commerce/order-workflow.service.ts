@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { createHash, randomUUID } from "node:crypto";
 import type { OrderWorkflowCommand, OrderWorkflowResult } from "@marketplace/schemas";
 import { PrismaService } from "../../platform/prisma/prisma.service";
+import { environment } from "../../platform/config/environment";
 import { AccessControlService } from "../access-control/access-control.service";
 import type { SupplierActorContext } from "../suppliers/supplier-access.service";
 import { lockInventoryBalances, lotIsUsable } from "../inventory/lot-eligibility";
@@ -32,6 +33,7 @@ import { ComplianceService } from "../compliance/compliance.service";
 import { reorder } from "./order-reorder";
 import { metricFact, receivedGoodsSnapshot, recordReceiptMetrics } from "./commerce-metric-facts";
 import { recordAgentFirstReceipt } from "../onboarding/agent-receipt-window";
+import { inviteOrderReviewer } from "../trust-commerce/order-review-invitation";
 import { publicContactSelect, supplierOrderContacts } from "../organizations/contact-projection";
 import { OrderInvoiceService } from "../documents/order-invoice.service";
 import { assertProposalPaymentAllowed, supplierOrderPayableMinor } from "./order-proposal-payment";
@@ -138,6 +140,8 @@ export class OrderWorkflowService {
         await bookPlatformaTrips(tx, order.id, new Date());
       const eventId = randomUUID();
       if (receiptBefore) await recordReceiptMetrics(tx, orderId, eventId, receiptBefore, input.action === "RECEIVE_SHIPMENT" ? "RECEIVED" : "RETURNED", appliedAt);
+      if (receipt?.quantities.length && environment().DEPLOYMENT_PROFILE === "go_live")
+        await inviteOrderReviewer(tx, order, context.actorId, appliedAt);
       if (updated.status === "CANCELLED" && order.status !== "CANCELLED") await metricFact(tx, orderId, `cancelled:${orderId}`, "CANCELLED");
       if (updated.status === "CANCELLED" && (order.proposalState ?? "NONE") !== "NONE") {
         await tx.orderProposal.updateMany({ where: { supplierOrderId: orderId, status: "PENDING" }, data: { status: "CANCELLED", decidedAt: new Date(), decidedById: context.actorId } });

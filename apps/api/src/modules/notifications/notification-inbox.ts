@@ -5,6 +5,7 @@ import type { z } from "zod";
 import type { PrismaService } from "../../platform/prisma/prisma.service";
 import type { SupplierActorContext } from "../suppliers/supplier-access.service";
 import { workspacePage, workspaceOrderBy } from "../commerce/workspace-page";
+import { orderReviewInvitation } from "../trust-commerce/order-review-invitation";
 
 const allEvents = Object.values(notificationEvents).flat();
 const workflowCategories: Partial<Record<NotificationInboxItem["category"], string[]>> = {
@@ -33,6 +34,7 @@ const titles: Record<string, [string, string]> = {
   ManualInvoiceReservationReleased: ["Резерв по счёту освобождён", "Если перевод уже отправлен, дождитесь сверки. Счёт сохранён в заказе."],
   OrderProposalReservationExpired: ["Требуется актуализация заказа", "Резерв истёк, заказ сохранён. При согласовании предложения наличие и условия будут проверены повторно."],
   OrderReceived: ["Получение заказа подтверждено", "Клиника подтвердила фактическое получение товаров."],
+  [orderReviewInvitation.eventType]: [orderReviewInvitation.subject, orderReviewInvitation.body],
   ManualPaymentReviewRequired: ["Проверьте поступление оплаты", "Клиника заявила перевод. Квитанция ещё не подтверждает получение денег."],
   CommissionPackageIssued: ["Выпущен комплект комиссии", "Откройте счёт, расчёт комиссии и акт оказанных услуг."],
   RefundCompleted: ["Возврат выполнен", "Проверьте подробности возврата по заказу."],

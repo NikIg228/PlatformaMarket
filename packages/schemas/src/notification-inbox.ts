@@ -21,7 +21,7 @@ export type NotificationInbox = z.infer<typeof notificationInboxSchema>;
 
 /** Only business-visible events enter the inbox. Internal reservation/check events stay in audit. */
 export const notificationEvents: Record<z.infer<typeof notificationCategorySchema>, readonly string[]> = {
-  orders: ["SupplierOrderCreated", "SupplierOrderConfirmed", "OrderReservationExpired", "OrderProposalReservationExpired", "OrderReceived", "SupplierResponseReminder", "SupplierResponseOverdue", "SupplierResponseEscalated", "PickupDefectReplacementExpired"],
+  orders: ["SupplierOrderCreated", "SupplierOrderConfirmed", "OrderReservationExpired", "OrderProposalReservationExpired", "OrderReceived", "OrderReviewInvitation", "SupplierResponseReminder", "SupplierResponseOverdue", "SupplierResponseEscalated", "PickupDefectReplacementExpired"],
   payments: ["OrderWorkflowChanged", "RefundCompleted", "ManualPaymentReviewRequired", "ManualInvoiceReservationReleased", "CommissionPackageIssued", "ManualRefundOverdue"],
   delivery: ["ShipmentCreated", "ShipmentStatusChanged"],
   documents: ["DocumentSigned", "DocumentGenerated", "DocumentUploaded", "OrganizationCredentialExpired"],
