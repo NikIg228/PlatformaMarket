@@ -806,6 +806,7 @@ function OrderWorkflowSession({
                 api={api as OrderDiscrepancyApi}
                 orderId={orderId}
                 orderVersion={data.version}
+                canUseOrder={!busy && !readError}
                 events={data.events}
                 onChanged={refresh}
                 onDownloadOriginal={has("document.view") ? onDownload : undefined}

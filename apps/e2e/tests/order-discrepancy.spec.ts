@@ -5,7 +5,7 @@ import type { OrderDiscrepancyView, OrderDiscrepancyCommand, PrepareResupplyDocu
 const orderId = invoice.orderId, shipmentId = id(160), itemId = id(161), date = "2026-10-15T12:00:00Z";
 const lines = [{ shipmentItemId: itemId, orderItemId: invoice.lines[0].id, name: invoice.lines[0].name, uom: "шт.", sentQuantity: "10", recordedReceivedQuantity: "0", unitPriceMinor: "5800", taxSnapshot: {}, isGift: false }];
 const source = { orderVersion: 1, shipmentVersion: 1, shipmentNumber: "PART-1", documentId: null, documentVersion: null, documentChecksum: null, documentSnapshot: null, sourceReceiptEventId: null, lines };
-function stateFixture() { return { failRead: false, failure: 0, allowed: true, requests: [] as OrderDiscrepancyCommand[], rows: [] as OrderDiscrepancyView[] }; }
+function stateFixture() { return { failRead: false, failure: 0, allowed: true, orderVersion: 1, received: "0", requests: [] as OrderDiscrepancyCommand[], rows: [] as OrderDiscrepancyView[] }; }
 async function fixture(page: Page, buyer: boolean, state = stateFixture()) {
   await productFixture(page, buyer ? ["order.create", "order.approve", "order.view", "document.view"] : ["order.confirm", "order.view", "document.view"]);
   if (buyer) {
@@ -16,14 +16,17 @@ async function fixture(page: Page, buyer: boolean, state = stateFixture()) {
       profile: { contactName: "Тестовый сотрудник", phone: "+77000000000", email: "fixture@example.invalid", legalAddress: { cityId: id(90), line1: "Тестовый адрес", postalCode: null }, deliveryAddress: { cityId: id(90), line1: "Тестовый адрес", postalCode: null } } } }));
   } else await page.route("**/api/auth/workspace-context", route => route.fulfill({ json: { organizationId, organizationDisplayName: "Тестовый поставщик", capabilities: ["SUPPLIER"] } }));
   await page.route(`**/api/supplier-orders/${orderId}/invoices`, route => route.fulfill({ json: { orderId, orderVersion: 1, currentDocumentId: null, canPrepare: false, issues: [], invoices: [] } }));
-  await page.route(`**/api/supplier-orders/${orderId}/workflow`, route => route.fulfill({ json: { orderId, version: 1, status: "SHIPPED", paymentStatus: "PAID", invoiceDocumentId: null, claims: [], events: [], reductions: [], returns: [],
-    order: { id: orderId, orderNumber: "DISCREPANCY-TEST", version: 1, supplierOrganizationId: buyer ? id(104) : organizationId, buyerOrganizationId: buyer ? organizationId : id(104), status: "SHIPPED", paymentStatus: "PAID", currency: "KZT", subtotalAmountMinor: "58000", createdAt: date,
-      shipments: [{ id: shipmentId, shipmentNumber: "PART-1", version: 1, status: "DISPATCHED", method: "CARRIER", items: [{ id: itemId, supplierOrderItemId: invoice.lines[0].id, quantity: "10", deliveredQuantity: "0" }] }],
-      items: [{ ...invoice.lines[0], quantity: "10", acceptedQuantity: "10", unitPriceMinor: "5800", totalPriceMinor: "58000", currency: "KZT", offerSnapshot: { pricing: { tax: invoice.lines[0].tax } }, offer: { productVariant: { product: { canonicalName: invoice.lines[0].name } } } }] } } }));
+  await page.route(`**/api/supplier-orders/${orderId}/workflow`, route => {
+    const orderStatus = state.received === "0" ? "SHIPPED" : "PARTIALLY_FULFILLED";
+    return route.fulfill({ json: { orderId, version: state.orderVersion, status: orderStatus, paymentStatus: "PAID", invoiceDocumentId: null, claims: [], events: [], reductions: [], returns: [],
+      order: { id: orderId, orderNumber: "DISCREPANCY-TEST", version: state.orderVersion, supplierOrganizationId: buyer ? id(104) : organizationId, buyerOrganizationId: buyer ? organizationId : id(104), status: orderStatus, paymentStatus: "PAID", currency: "KZT", subtotalAmountMinor: "58000", createdAt: date,
+        shipments: [{ id: shipmentId, shipmentNumber: "PART-1", version: state.orderVersion, status: state.received === "0" ? "DISPATCHED" : "PARTIALLY_DELIVERED", method: "CARRIER", items: [{ id: itemId, supplierOrderItemId: invoice.lines[0].id, quantity: "10", deliveredQuantity: state.received }] }],
+        items: [{ ...invoice.lines[0], quantity: "10", acceptedQuantity: "10", unitPriceMinor: "5800", totalPriceMinor: "58000", currency: "KZT", offerSnapshot: { pricing: { tax: invoice.lines[0].tax } }, offer: { productVariant: { product: { canonicalName: invoice.lines[0].name } } } }] } } });
+  });
   await page.route(`**/api/supplier-orders/${orderId}/discrepancies`, route => {
     if (route.request().method() === "GET") return route.fulfill(state.failRead ? { status: 503, json: { message: "Расхождения временно недоступны" } } : { json: {
-      orderId, orderVersion: 1, party: buyer ? "BUYER" : "SUPPLIER", canWrite: state.allowed,
-      shipments: [{ id: shipmentId, version: 1, number: "PART-1", eligible: true, lines, documents: [] }], discrepancies: state.rows.filter(row => buyer || row.status !== "DRAFT") } });
+      orderId, orderVersion: state.orderVersion, party: buyer ? "BUYER" : "SUPPLIER", canWrite: state.allowed,
+      shipments: [{ id: shipmentId, version: state.orderVersion, number: "PART-1", eligible: true, lines: lines.map(line => ({ ...line, recordedReceivedQuantity: state.received })), documents: [] }], discrepancies: state.rows.filter(row => buyer || row.status !== "DRAFT") } });
     const command = route.request().postDataJSON() as OrderDiscrepancyCommand; state.requests.push(command);
     if (state.failure) return route.fulfill({ status: state.failure, json: { message: state.failure === 409 ? "Данные изменились" : state.failure === 403 ? "Недостаточно прав для действия" : "Ответ сервера не получен" } });
     let row: OrderDiscrepancyView;
@@ -111,6 +114,38 @@ for (const width of [1440, 390]) test(`working resupply documents recovery, hist
   await page.keyboard.press("Escape"); await expect(page.getByRole("button", { name: /Открыть заявление/ })).toBeFocused();
 });
 async function visit(page: Page, buyer = true) { await page.goto(`/${buyer ? "clinic" : "supplier"}/orders/${orderId}`); await page.getByRole("tab", { name: "Отгрузки", exact: true }).click(); }
+test("a new discrepancy waits for the recorded receipt before prefilling quantities", async ({ page }) => {
+  const state = await fixture(page, true);
+  let releaseRead!: () => void;
+  const pendingRead = new Promise<void>(resolve => { releaseRead = resolve; });
+  await page.route(`**/api/supplier-orders/${orderId}/discrepancies`, async route => {
+    if (route.request().method() === "GET" && state.orderVersion === 2) await pendingRead;
+    await route.fallback();
+  });
+  await page.route(`**/api/supplier-orders/${orderId}/workflow`, async route => {
+    if (route.request().method() !== "POST") return route.fallback();
+    expect(route.request().postDataJSON()).toMatchObject({ action: "RECEIVE_SHIPMENT", items: [{ shipmentItemId: itemId, deliveredQuantity: "8" }] });
+    state.received = "8";
+    state.orderVersion = 2;
+    await route.fulfill({ status: 201, json: { orderId, version: 2, status: "PARTIALLY_FULFILLED", paymentStatus: "PAID", eventId: id(262) } });
+  });
+  await visit(page);
+  const report = page.getByRole("button", { name: "Сообщить о расхождении · PART-1", exact: true });
+  await expect(report).toBeEnabled();
+  const shipment = page.locator(`#shipment-${shipmentId}`);
+  await shipment.getByRole("textbox").fill("8");
+  try {
+    await shipment.getByRole("button", { name: /^Подтвердить (фактическое )?получение$/ }).click();
+    await expect(shipment.getByRole("textbox", { name: /ранее получено 8/ })).toBeVisible();
+    await expect(report).toBeDisabled();
+    await expect(dialog(page)).toHaveCount(0);
+  } finally {
+    releaseRead();
+  }
+  await expect(report).toBeEnabled();
+  await report.press("Enter");
+  await expect(dialog(page).getByRole("textbox", { name: "Фактически получено — позиция 1" })).toHaveValue("8");
+});
 for (const buyer of [true, false]) for (const width of [1440, 390]) test(`public operator recommendation remains separate from party resolution ${buyer ? "clinic" : "supplier"} ${width}`, async ({ page }, info) => {
   const state = stateFixture();
   state.rows.push({ id: id(180), shipmentId, version: 2, status: "SUBMITTED", previousDiscrepancyId: null,
@@ -224,7 +259,7 @@ test("write denial preserves input and server capabilities disable controls", as
   const state = await fixture(page, true); await visit(page); state.failure = 403; await createDraft(page);
   await expect(dialog(page).getByRole("textbox", { name: "Причина и описание", exact: true })).toHaveValue("Получено 8 вместо 10, упаковка целая");
   await expect(dialog(page).getByText("Недостаточно прав для действия", { exact: true })).toBeVisible();
-  await page.keyboard.press("Escape"); state.allowed = false; await page.getByRole("button", { name: "Обновить список расхождений" }).click();
+  await page.keyboard.press("Escape"); state.allowed = false; await page.getByRole("button", { name: "Повторить загрузку расхождений" }).click();
   await expect(page.getByRole("button", { name: "Сообщить о расхождении · PART-1", exact: true })).toBeDisabled();
 });
 

@@ -13,7 +13,7 @@ import { OrderResupplyPanel, discrepancyExecutionLabel } from "./order-resupply-
 import { ResupplyDocumentPanel, type ResupplyDocumentApi } from "./resupply-document-panel";
 const statusLabels: Record<OrderDiscrepancyView["status"], string> = { DRAFT: "Черновик клиники", SUBMITTED: "Ожидает ответа поставщика", RESOLUTION_PROPOSED: "Ожидает решения клиники", REJECTED: "Отклонено — расхождение не урегулировано", AGREED: "Решение согласовано — требуется исполнение" };
 const eventLabels: Record<string, string> = { CREATE: "Создан черновик", SAVE: "Сохранён черновик", SUBMIT: "Клиника отправила заявление", RESPOND: "Поставщик ответил", DECIDE: "Клиника рассмотрела предложение", DISPATCH_RESUPPLY: "Поставщик отправил допоставку", OPERATOR_REVIEW: "Рекомендация оператора для клиники и поставщика" };
-export function OrderDiscrepancyPanel({ api, orderId, orderVersion, events, onChanged, onDownloadOriginal }: { api: OrderDiscrepancyApi; orderId: string; orderVersion: number; events: OrderWorkflowResponse["events"]; onChanged?: () => Promise<void>; onDownloadOriginal?: (id: string) => Promise<void> }) {
+export function OrderDiscrepancyPanel({ api, orderId, orderVersion, canUseOrder, events, onChanged, onDownloadOriginal }: { api: OrderDiscrepancyApi; orderId: string; orderVersion: number; canUseOrder: boolean; events: OrderWorkflowResponse["events"]; onChanged?: () => Promise<void>; onDownloadOriginal?: (id: string) => Promise<void> }) {
   const resource = useOrderDiscrepancies(api, orderId, orderVersion), { data } = resource;
   const [selectedId, setSelectedId] = useState<string | null>(null), [newShipment, setNewShipment] = useState<string | null>(null);
   const [previousId, setPreviousId] = useState<string | null>(null), [editing, setEditing] = useState(false);
@@ -23,7 +23,9 @@ export function OrderDiscrepancyPanel({ api, orderId, orderVersion, events, onCh
   const trigger = useRef<HTMLButtonElement | null>(null);
   const shipmentFocus = useRef<string | null>(null);
   const selected = data?.discrepancies.find(row => row.id === selectedId), shipment = data?.shipments.find(row => row.id === (newShipment ?? selected?.shipmentId));
-  const open = Boolean(selectedId || newShipment), disabled = resource.busy || resource.uncertain || resource.conflict || !data?.canWrite;
+  const open = Boolean(selectedId || newShipment);
+  const disabled = resource.busy || resource.uncertain || resource.conflict || !data?.canWrite;
+  const draftUnavailable = disabled || !canUseOrder || resource.loading || (data !== null && data.orderVersion < orderVersion);
   const completed = async (result: OrderDiscrepancyResult | null) => { if (result) { setSelectedId(result.discrepancyId); setNewShipment(null); setEditing(false); setPreviousId(null); await onChanged?.(); } };
   const command = (input: OrderDiscrepancyCommand) => resource.run(input).then(completed);
   const base = () => ({ expectedOrderVersion: data!.orderVersion, expectedShipmentVersion: shipment!.version, idempotencyKey: crypto.randomUUID() });
@@ -50,10 +52,10 @@ export function OrderDiscrepancyPanel({ api, orderId, orderVersion, events, onCh
   </>;
   return <Section title="Расхождения по отправлениям">
     {!open ? feedback : null}
-    {resource.loading && !data ? <LoadingState label="Загружаем расхождения" /> : null}
+    {!open && resource.loading ? <LoadingState label={data ? "Обновляем расхождения" : "Загружаем расхождения"} /> : null}
     {!data && resource.error ? <DmButton onClick={() => void resource.reload()}>Повторить загрузку расхождений</DmButton> : null}
     {data ? <DmFormSections><p>Заявление и согласование решения сохраняются отдельно от получения товара, оплаты и подписания документов.</p>
-      {data.party === "BUYER" ? <div>{data.shipments.filter(row => row.eligible).map(row => <p key={row.id}><DmButton disabled={disabled} onClick={event => { trigger.current = event.currentTarget; setSelectedId(null); setNewShipment(row.id); setPreviousId(null); setEditing(true); }}>{`Сообщить о расхождении · ${row.number}`}</DmButton></p>)}</div> : null}
+      {data.party === "BUYER" ? <div>{data.shipments.filter(row => row.eligible).map(row => <p key={row.id}><DmButton disabled={draftUnavailable} onClick={event => { trigger.current = event.currentTarget; setSelectedId(null); setNewShipment(row.id); setPreviousId(null); setEditing(true); }}>{`Сообщить о расхождении · ${row.number}`}</DmButton></p>)}</div> : null}
       {!data.discrepancies.length ? <p>Заявлений о расхождениях пока нет.</p> : data.discrepancies.map(row => <article key={row.id}><h3>{discrepancyKinds[row.statement.kind]} · {row.source.shipmentNumber}</h3><p>{discrepancyExecutionLabel(row, statusLabels[row.status])}</p><p>{row.statement.reason}</p><DmButton onClick={event => { trigger.current = event.currentTarget; setSelectedId(row.id); setNewShipment(null); setEditing(false); }}>{`Открыть заявление · ${row.source.shipmentNumber} · редакция ${row.version}`}</DmButton></article>)}
       {resource.error && !resource.conflict && !resource.uncertain ? <DmButton disabled={resource.loading} onClick={() => void resource.reload()}>Повторить загрузку расхождений</DmButton> : null}
     </DmFormSections> : null}
@@ -85,7 +87,7 @@ export function OrderDiscrepancyPanel({ api, orderId, orderVersion, events, onCh
             onReply={(reason, resolution, decision) => command({ ...existing(), action: "RESPOND", decision, resolution, reason })} /> : null}
           {selected?.status === "RESOLUTION_PROPOSED" && data.party === "BUYER" ? <DiscrepancyReply key={selected.id} initial={selected.resolution ?? selected.statement.requestedResolution} disabled={disabled}
             onReply={(reason, _resolution, decision) => command({ ...existing(), action: "DECIDE", accepted: decision === "AGREE", reason })} /> : null}
-          {selected?.status === "REJECTED" && data.party === "BUYER" ? <><p>Отклонение не подтверждает полное получение товара. Можно подать новую связанную редакцию или обратиться в поддержку.</p><DmButton disabled={disabled} onClick={() => { setPreviousId(selected.id); setNewShipment(selected.shipmentId); setSelectedId(null); setEditing(true); }}>Создать связанную редакцию</DmButton></> : null}
+          {selected?.status === "REJECTED" && data.party === "BUYER" ? <><p>Отклонение не подтверждает полное получение товара. Можно подать новую связанную редакцию или обратиться в поддержку.</p><DmButton disabled={draftUnavailable} onClick={() => { setPreviousId(selected.id); setNewShipment(selected.shipmentId); setSelectedId(null); setEditing(true); }}>Создать связанную редакцию</DmButton></> : null}
           {selected?.resupply ? <OrderResupplyPanel key={selected.id} claim={selected} supplier={data.party === "SUPPLIER"} disabled={disabled} events={events}
             onDispatch={details => command({ ...existing(), action: "DISPATCH_RESUPPLY", ...details })}
             onShipment={id => { shipmentFocus.current = id; setSelectedId(null); setNewShipment(null); }} /> : null}
