@@ -32,6 +32,6 @@ export async function operatorDocumentExceptionsFixture() {
     const session = await workspaceFixture(f.db, "SUPPLIER", { userId: user.id, organizationId: f.supplier.id, displayName: user.displayName });
     const claim = await f.db.orderDiscrepancy.findFirstOrThrow({ where: { supplierOrderId: f.orderId, status: "SUBMITTED" } });
     const draft = await f.db.orderDiscrepancy.findFirstOrThrow({ where: { supplierOrderId: f.orderId, status: "DRAFT" } });
-    return { ...f, claim, draft, supplierActor: { user, role, headers: { authorization: `Bearer ${session.accessToken}` } }, dispose };
+    return { ...f, claim, draft, supplierActor: { user, role, session, headers: { authorization: `Bearer ${session.accessToken}` } }, dispose };
   } catch (error) { await dispose(); throw error; }
 }
