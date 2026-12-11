@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { cartLineSnapshotSchema } from "./core-api.js";
+import { cartLineSnapshotSchema } from "./core/cart.js";
 import { orderQuantitySchema } from "./order-quantity.js";
 
 export const personalCartAccountSchema = z.object({ id: z.uuid(), displayName: z.string(), sessionId: z.uuid() }).strict();

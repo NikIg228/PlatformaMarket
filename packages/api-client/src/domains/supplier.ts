@@ -1,6 +1,5 @@
 import type { ClientTransport } from "../transport-contract";
-import type { SetOfferPublicationInput, SupplierOfferPublicationResponse } from "@marketplace/schemas";
-import { offerPriceTierListSchema, offerPriceTierSchema, type CreateOfferPriceTierInput } from "@marketplace/schemas";
+import type { CreateOfferPriceTierInput, SetOfferPublicationInput, SupplierOfferPublicationResponse } from "@marketplace/schemas";
 
 export function getSupplierVatSettings(transport: ClientTransport, supplierId: string) { return transport.get<import("@marketplace/schemas").SupplierVatSettings>(`/suppliers/${supplierId}/vat`); }
 
@@ -39,10 +38,14 @@ export function saveSupplierOfferPrice(transport: ClientTransport, supplierId: s
   }
 
 export async function listSupplierOfferPriceTiers(transport: ClientTransport, supplierId: string, offerId: string, signal?: AbortSignal) {
-  return offerPriceTierListSchema.parse(await transport.request(`/suppliers/${supplierId}/offers/${offerId}/price-tiers`, { signal }));
+  const [{ offerPriceTierListSchema }, result] = await Promise.all([
+    import("@marketplace/schemas"), transport.request(`/suppliers/${supplierId}/offers/${offerId}/price-tiers`, { signal }),
+  ]);
+  return offerPriceTierListSchema.parse(result);
 }
 
 export async function addSupplierOfferPriceTier(transport: ClientTransport, supplierId: string, offerId: string, input: CreateOfferPriceTierInput) {
+  const { offerPriceTierSchema } = await import("@marketplace/schemas");
   return offerPriceTierSchema.parse(await transport.post(`/suppliers/${supplierId}/offers/${offerId}/price-tiers`, input));
 }
 

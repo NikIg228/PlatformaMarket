@@ -1,6 +1,6 @@
 import type { ClientTransport } from "../transport-contract";
 import type {CreatePurchaseDraftRequest} from '@marketplace/schemas';
-import { removeSavedListItemSchema, savedListItemSchema, savedListSchema, savedListsSchema, type CreateSavedListInput, type UpsertSavedListItemInput } from "@marketplace/schemas";
+import type { CreateSavedListInput, UpsertSavedListItemInput } from "@marketplace/schemas";
 
 export function createPurchaseDraft(transport: ClientTransport, buyerOrganizationId: string, input: CreatePurchaseDraftRequest) {
   return transport.post<CartResponse>(`/buyers/${buyerOrganizationId}/purchase-drafts`, input);
@@ -60,17 +60,21 @@ export function postponeCartItem(transport:ClientTransport,cartId:string,itemId:
 const savedListsPath = "/owner/saved-lists";
 
 export async function listSavedPurchaseLists(transport: ClientTransport, signal?: AbortSignal) {
-  return savedListsSchema.parse(await transport.request(savedListsPath, { signal }));
+  const [{ savedListsSchema }, result] = await Promise.all([import("@marketplace/schemas"), transport.request(savedListsPath, { signal })]);
+  return savedListsSchema.parse(result);
 }
 
 export async function createSavedPurchaseList(transport: ClientTransport, input: CreateSavedListInput) {
+  const { savedListSchema } = await import("@marketplace/schemas");
   return savedListSchema.parse(await transport.post(savedListsPath, input));
 }
 
 export async function savePurchaseListItem(transport: ClientTransport, listId: string, input: UpsertSavedListItemInput) {
+  const { savedListItemSchema } = await import("@marketplace/schemas");
   return savedListItemSchema.parse(await transport.post(`${savedListsPath}/${listId}/items`, input));
 }
 
 export async function removePurchaseListItem(transport: ClientTransport, listId: string, itemId: string) {
+  const { removeSavedListItemSchema } = await import("@marketplace/schemas");
   return removeSavedListItemSchema.parse(await transport.request(`${savedListsPath}/${listId}/items/${itemId}`, { method: "DELETE" }));
 }

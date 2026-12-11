@@ -18,6 +18,10 @@
       "types": "./dist/workspace-session.d.ts",
       "default": "./dist/workspace-session.js"
     },
+    "./personal-cart": {
+      "types": "./dist/personal-cart.d.ts",
+      "default": "./dist/personal-cart.js"
+    },
     "./product-navigation": {
       "types": "./dist/product-navigation.d.ts",
       "default": "./dist/product-navigation.js"
