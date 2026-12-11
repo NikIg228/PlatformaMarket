@@ -1,10 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
-import { expect, test, type Locator } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { applyCommissionCreditSchema, commissionCreditApplicationSchema, commissionPackageListSchema, commissionPackageViewSchema, type CommissionSettlement } from "@marketplace/schemas";
+import ExcelJS from "exceljs";
 import { PDFDocument } from "pdf-lib";
 import { offerPromotionFixture } from "../fixtures/offer-promotion";
 
-test("П35: банковские поступления, кредит после возврата, зачёт и переплата", async ({ page, request }, info) => {
+test("П35: банковские поступления, зачёт, переплата и выгрузка сверки Excel", async ({ page, request }, info) => {
   test.setTimeout(180_000);
   const fixture = await offerPromotionFixture();
   const { db, key, buyer, supplier, operator, main } = fixture;
@@ -217,18 +219,25 @@ test("П35: банковские поступления, кредит после
     const target = commissionPackageViewSchema.parse(await api(operator, `${root}/operator/publish`, { supplierId: supplier.organizationId, month: targetMonth }));
     expect(target).toMatchObject({ invoiceMinor: "1200000", confirmedMinor: "0", outstandingMinor: "1200000" });
     const creditPath = `${root}/operator/${target.id}/credit-applications`;
+    const exportPath = `${root}/${target.id}/settlement.xlsx`;
     const payload = { sourcePackageId: original.id, amountMinor: "1000000" };
     await api(operator, creditPath, { ...payload, amountMinor: "0", idempotencyKey: randomUUID() }, 400);
     await api(buyer, creditPath, { ...payload, idempotencyKey: randomUUID() }, 403);
     await api(supplier, creditPath, { ...payload, idempotencyKey: randomUUID() }, 403);
     const outsider = await offerPromotionFixture();
     try {
-      await outsider.db.organization.update({ where: { id: outsider.operator.organizationId }, data: { commerceDataset: "TEST" } });
+      await outsider.db.organization.updateMany({
+        where: { id: { in: [outsider.operator.organizationId, outsider.supplier.organizationId] } }, data: { commerceDataset: "TEST" },
+      });
       const role = await outsider.db.role.findFirstOrThrow({ where: { organizationId: outsider.operator.organizationId } });
       const permission = await outsider.db.permission.findUniqueOrThrow({ where: { code: "payment.reconcile" } });
       await outsider.db.rolePermission.create({ data: { roleId: role.id, permissionId: permission.id } });
       await api(outsider.operator, creditPath, { ...payload, idempotencyKey: randomUUID() }, 404);
+      await api(outsider.supplier, exportPath, undefined, 404);
+      await api(outsider.operator, `${exportPath}?scope=operator`, undefined, 404);
     } finally { await outsider.dispose(); }
+    await api(supplier, `${exportPath}?scope=operator`, undefined, 403);
+    await api(buyer, exportPath, undefined, 403);
     await api(operator, creditPath, { ...payload, amountMinor: "1000001", idempotencyKey: randomUUID() }, 409);
     await api(operator, `${root}/operator/${original.id}/credit-applications`,
       { sourcePackageId: target.id, amountMinor: "1", idempotencyKey: randomUUID() }, 409);
@@ -376,7 +385,50 @@ test("П35: банковские поступления, кредит после
     }
     await supplierTarget.screenshot({ path: info.outputPath("supplier-overpayment.png") });
     await operatorTarget.screenshot({ path: info.outputPath("operator-overpayment.png") });
-    console.log(`${order.orderNumber}: historical bank 6000 + 4000 KZT, target 12000, credit 10000, one bank receipt 3000, debt 0, unallocated 1000 KZT`);
+
+    const exported = await request.get(`/api${exportPath}`, { headers: { authorization: `Bearer ${supplier.accessToken}` } });
+    expect(exported.status()).toBe(200);
+    expect(exported.headers()["content-type"]).toContain("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    expect(exported.headers()["cache-control"]).toContain("no-store");
+    const fileName = `settlement-${target.invoiceNumber}.xlsx`;
+    async function downloadWorkbook(screen: Page, panel: Locator, artifact: string, keyboard = false) {
+      const button = panel.getByRole("button", { name: "Скачать сверку Excel" });
+      if (keyboard) {
+        await button.focus();
+        await expect(button).toBeFocused();
+      }
+      const [download] = await Promise.all([screen.waitForEvent("download"), keyboard ? button.press("Enter") : button.click()]);
+      expect(download.suggestedFilename()).toBe(fileName);
+      const path = info.outputPath(artifact);
+      await download.saveAs(path);
+      const workbook = new ExcelJS.Workbook();
+      const bytes = await readFile(path);
+      await workbook.xlsx.load(bytes as unknown as Parameters<typeof workbook.xlsx.load>[0]);
+      return workbook.worksheets.map(sheet => {
+        const rows: ExcelJS.CellValue[][] = [];
+        sheet.eachRow(row => rows.push(Array.from({ length: sheet.columnCount }, (_, index) => row.getCell(index + 1).value)));
+        return { name: sheet.name, rows };
+      });
+    }
+    const fromSupplier = await downloadWorkbook(page, supplierTarget, "supplier-settlement.xlsx", true);
+    const fromOperator = await downloadWorkbook(operatorPage, operatorTarget, "operator-settlement.xlsx");
+    expect(fromOperator).toEqual(fromSupplier);
+    expect(await downloadWorkbook(page, supplierTarget, "supplier-settlement-repeat.xlsx")).toEqual(fromSupplier);
+    expect(await downloadWorkbook(operatorPage, operatorTarget, "operator-settlement-repeat.xlsx")).toEqual(fromSupplier);
+    expect(fromSupplier.map(sheet => sheet.name)).toEqual(["Сверка", "Поступления", "Поздние возвраты"]);
+    const totals = Object.fromEntries(fromSupplier[0]!.rows.map(([label, value]) => [String(label), value]));
+    expect(totals).toMatchObject({
+      "Счёт": target.invoiceNumber, "Расчётный месяц": targetMonth, "Часовой пояс периода": target.timezone, "Валюта": "KZT",
+      "Сумма счёта": 12000, "Начислено за месяц": 12000, "Зачтено из кредитового остатка": 10000,
+      "Подтверждено по банку": 3000, "Осталось оплатить": 0, "Кредитовый остаток": 0, "Нераспределённое поступление": 1000,
+    });
+    expect(fromSupplier[1]!.rows).toHaveLength(2);
+    expect(fromSupplier[1]!.rows[1]).toEqual([balances.confirmedPayments[0]!.id, overpaymentTime, 3000]);
+    expect(fromSupplier[2]!.rows).toHaveLength(1);
+    expect(await db.commissionBankReceipt.count({ where: { revisionId: target.id } })).toBe(1);
+    expect(await db.auditLog.count({ where: { entityId: target.id, action: "commission.payment.confirmed" } })).toBe(1);
+    expect(await supplierTarget.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+    console.log(`${order.orderNumber}: statement ${target.invoiceNumber}, four XLSX downloads, one 3000 KZT receipt, debt 0, unallocated 1000 KZT`);
   } finally {
     const periods = { supplierOrganizationId: supplier.organizationId };
     const revisions = await db.commissionPackageRevision.findMany({ where: { period: periods }, select: { id: true, notificationId: true } });

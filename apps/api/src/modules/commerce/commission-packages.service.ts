@@ -14,6 +14,7 @@ import { DocumentRendererService } from "../documents/document-renderer.service"
 import type { SupplierActorContext } from "../suppliers/supplier-access.service";
 import { commissionInvoiceBalance, commissionPackageDeadline, commissionTestCalendar, commissionTestMonthBounds } from "./commission-package-rules";
 import { commissionSettlementMonth, commissionSnapshotOrders, projectCommissionSettlement, type CommissionSettlementEvent } from "./commission-settlement";
+import { renderCommissionSettlementXlsx } from "./commission-settlement-xlsx";
 
 const documentTitles = {
   INVOICE: "Счёт на оплату комиссии",
@@ -311,6 +312,23 @@ export class CommissionPackagesService {
       });
       return commissionCreditApplicationSchema.parse({ ...application, appliedAt: application.appliedAt.toISOString() });
     });
+  }
+
+  async exportSettlement(id: string, context: SupplierActorContext, operator: boolean) {
+    await this.requireAccess(context, operator);
+    const { invoice, settlement } = await this.db.$transaction(async tx => {
+      const { period, revision } = await this.scopedRevision(tx, id, context, operator);
+      if ((await this.latest(tx, period))?.id !== revision.id)
+        throw new ConflictException("Выберите действующую версию комплекта комиссии");
+      const settlements = await this.settlements(tx, period.supplierOrganizationId, [{ period, revision }]);
+      const settlement = settlements.get(revision.id)!;
+      const cash = settlement.confirmedPayments.reduce((total, payment) => total + BigInt(payment.amountMinor), 0n);
+      const invoice = this.view(period, revision, true, cash, BigInt(settlement.appliedCreditMinor));
+      return { invoice, settlement };
+    }, { isolationLevel: "RepeatableRead" });
+    const body = await renderCommissionSettlementXlsx(invoice, settlement);
+    await this.requireAccess(context, operator);
+    return { body, fileName: `settlement-${invoice.invoiceNumber}.xlsx` };
   }
 
   async download(id: string, kind: CommissionDocumentKind, context: SupplierActorContext, operator: boolean) {

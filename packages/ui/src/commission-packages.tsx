@@ -20,6 +20,7 @@ type CommissionApi = {
   reconcileCommissionPayment(id: string, input: ReconcileCommissionPayment): Promise<CommissionPackageView>;
   applyCommissionCredit(id: string, input: ApplyCommissionCredit): Promise<CommissionCreditApplication>;
   downloadCommissionDocument(id: string, kind: CommissionDocumentKind, operator?: boolean): Promise<Download>;
+  downloadCommissionSettlement(id: string, operator?: boolean): Promise<Download>;
   downloadCommissionReceipt(id: string, receiptId: string, operator?: boolean): Promise<Download>;
 };
 
@@ -215,8 +216,12 @@ export function CommissionPackages({ api, operator = false }: { api: CommissionA
             : item.noticeStatus === "FAILED" ? "Ожидается повторная отправка уведомления" : "Ожидается отправка уведомления"}</dd>
         </dl>
         {settlement ? <SettlementDetails settlement={settlement} date={date} /> : null}
-        <div style={rowStyle}>{item.documents.map(file => <DmButton type="button" appearance="secondary" key={file.kind} disabled={busy}
-          onClick={() => void run(() => download(api.downloadCommissionDocument(item.id, file.kind, operator), file.fileName))}>{titles[file.kind]}</DmButton>)}</div>
+        <div style={rowStyle}>
+          {item.documents.map(file => <DmButton type="button" appearance="secondary" key={file.kind} disabled={busy}
+            onClick={() => void run(() => download(api.downloadCommissionDocument(item.id, file.kind, operator), file.fileName))}>{titles[file.kind]}</DmButton>)}
+          {item.isCurrent && settlement ? <DmButton type="button" appearance="secondary" disabled={busy}
+            onClick={() => void run(() => download(api.downloadCommissionSettlement(item.id, operator), `settlement-${item.invoiceNumber}.xlsx`))}>Скачать сверку Excel</DmButton> : null}
+        </div>
         {item.receipts.length ? <ul>{item.receipts.map(receipt => <li key={receipt.id}>
           <DmButton type="button" appearance="subtle" disabled={busy} onClick={() => void run(() => download(api.downloadCommissionReceipt(item.id, receipt.id, operator), receipt.fileName))}>{receipt.fileName}</DmButton>
         </li>)}</ul> : null}

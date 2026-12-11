@@ -39,6 +39,10 @@ export function downloadCommissionDocument(transport: ClientTransport, id: strin
   return transport.download(`${revisionPath(id)}/documents/${encodeURIComponent(kind)}${operator ? "?scope=operator" : ""}`);
 }
 
+export function downloadCommissionSettlement(transport: ClientTransport, id: string, operator: boolean) {
+  return transport.download(`${revisionPath(id)}/settlement.xlsx${operator ? "?scope=operator" : ""}`);
+}
+
 export function downloadCommissionReceipt(transport: ClientTransport, id: string, receiptId: string, operator: boolean) {
   return transport.download(`${revisionPath(id)}/receipts/${encodeURIComponent(receiptId)}${operator ? "?scope=operator" : ""}`);
 }

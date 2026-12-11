@@ -493,6 +493,7 @@ export class MarketplaceApiClient {
   reconcileCommissionPayment(id: string, input: ReconcileCommissionPayment) { return commissionsApi.reconcileCommissionPayment(this, id, input); }
   applyCommissionCredit(id: string, input: ApplyCommissionCredit) { return commissionsApi.applyCommissionCredit(this, id, input); }
   downloadCommissionDocument(id: string, kind: CommissionDocumentKind, operator = false) { return commissionsApi.downloadCommissionDocument(this, id, kind, operator); }
+  downloadCommissionSettlement(id: string, operator = false) { return commissionsApi.downloadCommissionSettlement(this, id, operator); }
   downloadCommissionReceipt(id: string, receiptId: string, operator = false) { return commissionsApi.downloadCommissionReceipt(this, id, receiptId, operator); }
 
   recoverCart(cartId: string, input: RecoverCartRequest) { return cartsApi.recoverCart(this, cartId, input); }

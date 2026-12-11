@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, Headers, Param, ParseUUIDPipe, Post, Query, StreamableFile } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Get, Header, Headers, Param, ParseUUIDPipe, Post, Query, StreamableFile } from "@nestjs/common";
 import { ApiOkResponse, ApiProduces, ApiTags } from "@nestjs/swagger";
 import {
   applyCommissionCreditSchema, commissionDocumentKindSchema, commissionDownloadQuerySchema, commissionPackageQuerySchema, correctCommissionPackageSchema,
@@ -7,6 +7,7 @@ import {
 import type { z } from "zod";
 import { ApiCoreBody, ApiCoreErrors, ApiCoreProtected, ApiCoreQuery, ApiCoreResponse } from "../../platform/openapi/core-openapi";
 import { CommissionPackagesService } from "./commission-packages.service";
+import { commissionSettlementXlsxMime } from "./commission-settlement-xlsx";
 
 function input<T>(schema: z.ZodType<T>, value: unknown) {
   const parsed = schema.safeParse(value);
@@ -68,6 +69,17 @@ export class CommissionPackagesController {
   @ApiCoreResponse("CommissionCreditApplication", 201)
   applyCredit(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Headers("x-user-id") actorId: string, @Headers("x-organization-id") organizationId: string) {
     return this.packages.applyCredit(id, input(applyCommissionCreditSchema, body), { actorId, organizationId });
+  }
+
+  @Get(":id/settlement.xlsx")
+  @Header("Cache-Control", "private, no-store")
+  @ApiCoreQuery("CommissionDownloadQuery")
+  @ApiProduces(commissionSettlementXlsxMime)
+  @ApiOkResponse({ schema: { type: "string", format: "binary" } })
+  async settlement(@Param("id", ParseUUIDPipe) id: string, @Query() query: unknown, @Headers("x-user-id") actorId: string, @Headers("x-organization-id") organizationId: string) {
+    const operator = input(commissionDownloadQuerySchema, query).scope === "operator";
+    const { body, fileName } = await this.packages.exportSettlement(id, { actorId, organizationId }, operator);
+    return new StreamableFile(body, { type: commissionSettlementXlsxMime, disposition: `attachment; filename="${fileName}"` });
   }
 
   @Get(":id/documents/:kind")
