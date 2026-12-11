@@ -88,10 +88,10 @@ export function OrderDiscrepancyPanel({ api, orderId, orderVersion, canUseOrder,
           {selected?.status === "RESOLUTION_PROPOSED" && data.party === "BUYER" ? <DiscrepancyReply key={selected.id} initial={selected.resolution ?? selected.statement.requestedResolution} disabled={disabled}
             onReply={(reason, _resolution, decision) => command({ ...existing(), action: "DECIDE", accepted: decision === "AGREE", reason })} /> : null}
           {selected?.status === "REJECTED" && data.party === "BUYER" ? <><p>Отклонение не подтверждает полное получение товара. Можно подать новую связанную редакцию или обратиться в поддержку.</p><DmButton disabled={draftUnavailable} onClick={() => { setPreviousId(selected.id); setNewShipment(selected.shipmentId); setSelectedId(null); setEditing(true); }}>Создать связанную редакцию</DmButton></> : null}
-          {selected?.resupply ? <OrderResupplyPanel key={selected.id} claim={selected} supplier={data.party === "SUPPLIER"} disabled={disabled} events={events}
+          {selected?.resupply ? <OrderResupplyPanel key={`fulfillment:${selected.id}`} claim={selected} supplier={data.party === "SUPPLIER"} disabled={disabled} events={events}
             onDispatch={details => command({ ...existing(), action: "DISPATCH_RESUPPLY", ...details })}
             onShipment={id => { shipmentFocus.current = id; setSelectedId(null); setNewShipment(null); }} /> : null}
-          {selected?.resupply && api.getResupplyDocuments && api.prepareResupplyDocument && api.downloadResupplyDocument ? <ResupplyDocumentPanel key={selected.id} api={api as ResupplyDocumentApi} orderId={orderId} discrepancyId={selected.id} revision={orderVersion} onDownloadOriginal={onDownloadOriginal} /> : null}
+          {selected?.resupply && api.getResupplyDocuments && api.prepareResupplyDocument && api.downloadResupplyDocument ? <ResupplyDocumentPanel key={`documents:${selected.id}`} api={api as ResupplyDocumentApi} orderId={orderId} discrepancyId={selected.id} revision={orderVersion} onDownloadOriginal={onDownloadOriginal} /> : null}
           {selected ? <div><h3>История заявления</h3><ol>{selected.events.map(event => {
             const details = event.details && typeof event.details === "object" ? event.details as Record<string, unknown> : {};
             return <li key={event.id}><p>{formatDate(event.createdAt, true)} — {eventLabels[event.action] ?? event.action} · редакция {event.version}</p>
