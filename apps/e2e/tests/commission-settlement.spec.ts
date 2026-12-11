@@ -482,6 +482,83 @@ test("П35: банковские поступления, зачёт, выгру�
     await operatorSecond.screenshot({ path: info.outputPath("operator-second-invoice.png") });
     await supplierSecond.screenshot({ path: info.outputPath("supplier-second-invoice.png") });
     console.log(`${order.orderNumber}: receipt 3000 KZT kept on ${target.invoiceNumber} (unallocated 1000), duplicate rejected twice on ${second.invoiceNumber} (debt 5000)`);
+
+    const third = await issueCommissionInvoice(earlierMonth(5), 700_000n, "RACE");
+    const otherOperatorPage = await page.context().newPage();
+    try {
+      await otherOperatorPage.addInitScript(actor => sessionStorage.setItem("dentmarket_admin_session", JSON.stringify({
+        ...actor, user: { id: actor.userId, displayName: "Оператор П35" }, expiresAt: actor.accessTokenExpiresAt,
+      })), operator);
+      await otherOperatorPage.goto("/admin?section=analytics");
+      const otherSection = otherOperatorPage.getByRole("region", { name: "Месячные комплекты комиссии" });
+      await otherSection.getByLabel("ID поставщика").fill(supplier.organizationId);
+      await otherSection.getByRole("button", { name: "Найти комплекты" }).click();
+      const operatorThird = otherSection.locator(`#commission-${third.id}`);
+      const supplierThird = page.locator(`#commission-${third.id}`);
+      const thirdBankPath = `${root}/operator/${third.id}/bank-receipts`;
+      const reference = `${key}-p35-race`;
+      const time = new Date(Math.ceil(Date.parse(third.availableAt) / 1_000) * 1_000).toISOString();
+      const raceInput = { bankReference: reference, amountMinor: "300000", receivedAt: time };
+      const pendingWriterCount = async () => (await db.$queryRaw<{ count: number }[]>`
+        SELECT count(*)::int AS count FROM pg_locks
+        WHERE relation = '"CommissionBankReceipt"'::regclass AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+          AND mode = 'RowExclusiveLock' AND NOT granted
+      `)[0]!.count;
+
+      let locked!: () => void;
+      let release!: () => void;
+      const ready = new Promise<void>(resolve => { locked = resolve; });
+      const untilRelease = new Promise<void>(resolve => { release = resolve; });
+      // Allow both balance reads to complete, then release both competing INSERTs.
+      const holdInserts = db.$transaction(async tx => {
+        await tx.$executeRaw`LOCK TABLE "CommissionBankReceipt" IN SHARE MODE`;
+        locked();
+        await untilRelease;
+      }, { timeout: 25_000 });
+      const watchPayment = (screen: Page, path: string) =>
+        screen.waitForResponse(response => response.url().endsWith(path) && response.request().method() === "POST");
+      const screens = [
+        { invoice: second, page: operatorPage, panel: operatorSecond, supplier: supplierSecond, alert: conflict, path: secondBankPath, debt: "5 000", reducedDebt: "2 000" },
+        { invoice: third, page: otherOperatorPage, panel: operatorThird, supplier: supplierThird, alert: otherSection.getByRole("alert"), path: thirdBankPath, debt: "7 000", reducedDebt: "4 000" },
+      ];
+      const pendingResponses = Promise.allSettled(screens.map(screen => watchPayment(screen.page, screen.path)));
+      try {
+        await Promise.race([ready, holdInserts]);
+        await Promise.all(screens.map(({ panel }) => confirmPayment(panel, reference, "3000", time)));
+        await expect.poll(pendingWriterCount).toBe(2);
+      } finally {
+        release();
+        await holdInserts;
+      }
+      const results = (await pendingResponses).map(response => {
+        if (response.status === "rejected") throw response.reason;
+        expect(response.value.request().postDataJSON()).toEqual(raceInput);
+        return response.value.status();
+      });
+      expect([...results].sort()).toEqual([201, 409]);
+      const winner = screens[results.indexOf(201)]!;
+      const loser = screens[results.indexOf(409)]!;
+      await expect(loser.alert).toHaveText("Банковская операция уже учтена с другими данными");
+      await loser.alert.screenshot({ path: info.outputPath("operator-bank-reference-race.png") });
+      await api(operator, winner.path, raceInput);
+      await api(operator, loser.path, raceInput, 409);
+      await reloadSupplier();
+      for (const screen of screens) {
+        for (const view of [screen.panel, screen.supplier]) {
+          await expect(amount(view, "Подтверждено по банку")).toHaveText(money(screen === winner ? "3 000" : "0"));
+          await expect(amount(view, "Осталось оплатить")).toHaveText(money(screen === winner ? screen.reducedDebt : screen.debt));
+        }
+      }
+      const receipts = await db.commissionBankReceipt.findMany({ where: { revisionId: { in: [second.id, third.id] } } });
+      expect(receipts).toHaveLength(1);
+      expect(receipts[0]).toMatchObject({ revisionId: winner.invoice.id, bankReference: reference.toUpperCase() });
+      expect(receipts[0]!.amountMinor.toFixed(0)).toBe("300000");
+      const audits = await db.auditLog.findMany({ where: { action: "commission.payment.confirmed", entityId: { in: [second.id, third.id] } } });
+      expect(audits.map(audit => audit.entityId)).toEqual([winner.invoice.id]);
+      console.log(`${order.orderNumber}: simultaneous receipt kept on ${winner.invoice.invoiceNumber}, rejected on ${loser.invoice.invoiceNumber}`);
+    } finally {
+      await otherOperatorPage.close();
+    }
   } finally {
     const periods = { supplierOrganizationId: supplier.organizationId };
     const revisions = await db.commissionPackageRevision.findMany({ where: { period: periods }, select: { id: true, notificationId: true } });

@@ -23,6 +23,7 @@ const documentTitles = {
 } satisfies Record<CommissionDocumentKind, string>;
 const documentKinds = Object.keys(documentTitles) as CommissionDocumentKind[];
 const uploadPurpose = "commission-payment-proof";
+const bankReceiptConflict = "Банковская операция уже учтена с другими данными";
 const revisionDetails = {
   documents: { select: { kind: true, fileName: true, sha256: true } },
   notification: { select: { status: true, sentAt: true } },
@@ -255,7 +256,7 @@ export class CommissionPackagesService {
       const existing = await tx.commissionBankReceipt.findUnique({ where: { operatorOrganizationId_bankReference: key } });
       if (existing) {
         if (existing.revisionId !== id || existing.amountMinor.toFixed(0) !== input.amountMinor || +existing.receivedAt !== +receivedAt)
-          throw new ConflictException("Банковская операция уже учтена с другими данными");
+          throw new ConflictException(bankReceiptConflict);
         return this.summarize(tx, period, revision, current.id === id);
       }
       if (current.id !== id || !current.commissionMinor.gt(0)) throw new ConflictException("Требуется действующий счёт с положительной суммой");
@@ -266,7 +267,7 @@ export class CommissionPackagesService {
       const inserted = await tx.commissionBankReceipt.createMany({ skipDuplicates: true, data: {
         ...key, periodId: period.id, revisionId: id, amountMinor: input.amountMinor, receivedAt,
       } });
-      if (inserted.count !== 1) throw new ConflictException("Банковская операция уже учтена");
+      if (inserted.count !== 1) throw new ConflictException(bankReceiptConflict);
       await this.audit(tx, context, "commission.payment.confirmed", id, { bankReference: input.bankReference, amountMinor: input.amountMinor, receivedAt: input.receivedAt });
       return this.summarize(tx, period, current, true);
     });
