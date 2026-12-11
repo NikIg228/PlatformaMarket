@@ -4,7 +4,7 @@ import { applyCommissionCreditSchema, commissionCreditApplicationSchema, commiss
 import { PDFDocument } from "pdf-lib";
 import { offerPromotionFixture } from "../fixtures/offer-promotion";
 
-test("П35: два банковских поступления, кредит после возврата и однократный зачёт", async ({ page, request }, info) => {
+test("П35: банковские поступления, кредит после возврата, зачёт и переплата", async ({ page, request }, info) => {
   test.setTimeout(180_000);
   const fixture = await offerPromotionFixture();
   const { db, key, buyer, supplier, operator, main } = fixture;
@@ -103,17 +103,17 @@ test("П35: два банковских поступления, кредит п�
     const supplierItem = page.locator(`#commission-${original.id}`);
     const views = [operatorItem, supplierItem];
 
-    async function confirmPayment(reference: string, value: string) {
-      await operatorItem.getByLabel("Номер операции банка").fill(reference);
-      await operatorItem.getByLabel("Сумма, ₸").fill(value);
+    async function confirmPayment(invoice: Locator, reference: string, value: string) {
+      await invoice.getByLabel("Номер операции банка").fill(reference);
+      await invoice.getByLabel("Сумма, ₸").fill(value);
       const time = new Date(Date.now() + 5 * 3_600_000).toISOString().slice(0, 19);
-      await operatorItem.getByLabel("Поступление по времени Казахстана").fill(time);
-      await operatorItem.getByRole("button", { name: "Подтвердить поступление" }).click();
+      await invoice.getByLabel("Поступление по времени Казахстана").fill(time);
+      await invoice.getByRole("button", { name: "Подтвердить поступление" }).click();
       return new Date(`${time}+05:00`).toISOString();
     }
 
     const firstRef = `${key}-p35-one`;
-    const firstAt = await confirmPayment(firstRef, "6000");
+    const firstAt = await confirmPayment(operatorItem, firstRef, "6000");
     await expect(amount(operatorItem, "Осталось оплатить")).toHaveText(money("4 000"));
     await reloadSupplier();
     for (const view of views) {
@@ -128,7 +128,7 @@ test("П35: два банковских поступления, кредит п�
     expect(partial).toMatchObject({ confirmedPayments: [{ amountMinor: "600000" }], debtMinor: "400000", returnCreditMinor: "0" });
     expect(await settlement(operator, operatorUrl, original.id)).toEqual(partial);
 
-    await confirmPayment(`${key}-p35-two`, "4000");
+    await confirmPayment(operatorItem, `${key}-p35-two`, "4000");
     await expect(operatorItem.getByText("Оплачен", { exact: true })).toBeVisible();
     await reloadSupplier();
     for (const view of views) {
@@ -335,7 +335,48 @@ test("П35: два банковских поступления, кредит п�
     expect(await supplierTarget.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
     await supplierTarget.screenshot({ path: info.outputPath("supplier-credit-applied.png") });
     await operatorTarget.screenshot({ path: info.outputPath("operator-credit-applied.png") });
-    console.log(`${order.orderNumber}: historical cash 6000 + 4000 KZT, credit 10000 applied once, target 12000, debt 2000 KZT`);
+
+    const overpaymentReference = `${key}-p35-overpayment`;
+    const overpaymentTime = await confirmPayment(operatorTarget, overpaymentReference, "3000");
+    await expect(amount(operatorTarget, "Нераспределённое поступление")).toHaveText(money("1 000"));
+    const bankReceiptPath = `${root}/operator/${target.id}/bank-receipts`;
+    const overpayment = { bankReference: overpaymentReference, amountMinor: "300000", receivedAt: overpaymentTime };
+    const [repeat, concurrentRepeat] = await Promise.all([
+      api(operator, bankReceiptPath, overpayment),
+      api(operator, bankReceiptPath, overpayment),
+    ]);
+    expect(concurrentRepeat).toEqual(repeat);
+    expect(repeat).toMatchObject({ status: "SETTLED", confirmedMinor: "300000", outstandingMinor: "0" });
+    await api(operator, bankReceiptPath, { ...overpayment, amountMinor: "310000" }, 409);
+
+    const targetOperatorUrl = `${root}/operator?supplierId=${supplier.organizationId}&month=${targetMonth}`;
+    const balances = await settlement(operator, targetOperatorUrl, target.id);
+    expect(balances).toMatchObject({
+      appliedCreditMinor: "1000000", debtMinor: "0", returnCreditMinor: "0", unallocatedPaymentMinor: "100000",
+      confirmedPayments: [{ amountMinor: "300000", receivedAt: overpaymentTime }],
+    });
+    expect(await settlement(supplier, root, target.id)).toEqual(balances);
+    expect(await settlement(operator, operatorUrl, original.id)).toMatchObject({
+      confirmedPayments: reconciled.confirmedPayments, returnCreditMinor: "0", usedReturnCreditMinor: "1000000",
+    });
+    expect(await db.commissionBankReceipt.count({ where: { revisionId: target.id } })).toBe(1);
+    expect(await db.auditLog.count({ where: { entityId: target.id, action: "commission.payment.confirmed" } })).toBe(1);
+    expect(await db.commissionCreditApplication.count({ where: { targetPackageId: target.id } })).toBe(1);
+
+    await Promise.all([reloadOperator(), reloadSupplier()]);
+    for (const view of [operatorTarget, supplierTarget]) {
+      await expect(view.getByText("Счёт погашен", { exact: true })).toBeVisible();
+      await expect(amount(view, "Подтверждено по банку")).toHaveText(money("3 000"));
+      await expect(amount(view, "Зачтено из кредитового остатка")).toHaveText(money("10 000"));
+      await expect(amount(view, "Осталось оплатить")).toHaveText(money("0"));
+      await expect(amount(view, "Кредитовый остаток")).toHaveText(money("0"));
+      await expect(amount(view, "Нераспределённое поступление")).toHaveText(money("1 000"));
+      await view.getByText("Подтверждённые поступления по счёту").click();
+      await expect(view.getByRole("listitem").filter({ hasText: /3\s000,00/ })).toHaveCount(1);
+    }
+    await supplierTarget.screenshot({ path: info.outputPath("supplier-overpayment.png") });
+    await operatorTarget.screenshot({ path: info.outputPath("operator-overpayment.png") });
+    console.log(`${order.orderNumber}: historical bank 6000 + 4000 KZT, target 12000, credit 10000, one bank receipt 3000, debt 0, unallocated 1000 KZT`);
   } finally {
     const periods = { supplierOrganizationId: supplier.organizationId };
     const revisions = await db.commissionPackageRevision.findMany({ where: { period: periods }, select: { id: true, notificationId: true } });
