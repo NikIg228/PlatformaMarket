@@ -129,6 +129,7 @@ for (const capability of ["BUYER", "SUPPLIER", "MARKETPLACE_OPERATOR"] as const)
       expect((await request.delete(`${memberUrl}/roles/${managerRole.id}`, { headers })).ok()).toBe(true);
       expect(await db.membershipRole.count({ where: { membershipId: membership.id, roleId: managerRole.id } })).toBe(0);
     }
+    expect((await request.get("/api/auth/sessions", { headers: { authorization: `Bearer ${memberSession.accessToken}` } })).status()).toBe(401);
     await page.screenshot({ path: test.info().outputPath(`members-${width}.png`), fullPage: true });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   } finally {
