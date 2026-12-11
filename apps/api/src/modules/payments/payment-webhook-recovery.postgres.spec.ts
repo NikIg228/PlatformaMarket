@@ -147,6 +147,46 @@ describe.skipIf(!process.env.POSTGRES_TEST_DATABASE_URL)("payment webhook recove
     expect(await db.paymentCapture.count({ where: { paymentIntentId: f.intent.id } })).toBe(1);
     expect((await read(row.id)).status).toBe("PROCESSED");
   });
+  it("replays a signed capture after the commit confirmation is lost", async () => {
+    const f = await fixture();
+    const capture = await f.transaction("CAPTURE");
+    const payload = { id: randomUUID(), transactionId: capture.externalTransactionId!, status: "SUCCEEDED" };
+    const lostResponse = new Error("Synthetic connection loss after commit");
+    const client = new Proxy(db, { get(target, key) {
+      if (key !== "$transaction") return Reflect.get(target, key);
+      return async (run: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
+        await target.$transaction(run);
+        throw lostResponse;
+      };
+    } });
+    await expect(service(client).receive(code, ...signed(payload))).rejects.toBe(lostResponse);
+
+    const where = { providerId_externalEventId: { providerId, externalEventId: payload.id } };
+    const saved = await db.paymentWebhookEvent.findUniqueOrThrow({ where });
+    expect(saved).toMatchObject({ attempt: 1, status: "PROCESSED", signatureStatus: "VERIFIED", lastError: null, payload });
+    const paidOrder = await db.supplierOrder.findUniqueOrThrow({ where: { id: f.order.id } });
+    expect(paidOrder).toMatchObject({ status: "PAID", paymentStatus: "PAID", version: f.order.version + 1 });
+    const captures = { paymentIntentId: f.intent.id };
+    const ledger = { referenceType: "PaymentIntent", referenceId: f.intent.id };
+    const outbox = { aggregateId: f.intent.id, eventType: "PaymentCaptured" };
+    expect(await db.paymentCapture.count({ where: captures })).toBe(1);
+    expect(await db.financialLedgerEntry.count({ where: ledger })).toBe(2);
+    expect(await db.outboxEvent.count({ where: outbox })).toBe(1);
+
+    const restarted = service();
+    expect(await restarted.receive(code, ...signed(payload))).toEqual({ duplicate: true, eventId: saved.id, status: "PROCESSED" });
+    expect(await restarted.receive(code, ...signed({ ...payload, id: randomUUID() }))).toMatchObject({ duplicate: false, status: "PROCESSED" });
+
+    expect(await db.paymentWebhookEvent.findUniqueOrThrow({ where })).toEqual(saved);
+    expect(await db.supplierOrder.findUniqueOrThrow({ where: { id: f.order.id } })).toEqual(paidOrder);
+    expect(await db.paymentTransaction.findUniqueOrThrow({ where: { id: capture.id } })).toMatchObject({ status: "SUCCEEDED" });
+    const recorded = await db.paymentCapture.findMany({ where: captures });
+    expect(recorded).toEqual([expect.objectContaining({ paymentTransactionId: capture.id, amountMinor: capture.amountMinor })]);
+    const entries = await db.financialLedgerEntry.findMany({ where: ledger });
+    expect(entries.map(entry => entry.amountMinor.toString()).sort()).toEqual(["100", "900"]);
+    expect(await db.outboxEvent.count({ where: outbox })).toBe(1);
+    expect(await db.paymentReconciliationEntry.count({ where: { paymentIntentId: f.intent.id } })).toBe(0);
+  });
   it("signed callback before its transaction is retried and reconciliation resolves", async () => {
     const f = await fixture(), external = randomUUID();
     const received = await service().receive(code, ...signed({ id: randomUUID(), transactionId: external, status: "SUCCEEDED" }));
@@ -179,28 +219,41 @@ describe.skipIf(!process.env.POSTGRES_TEST_DATABASE_URL)("payment webhook recove
     const incoming = signed(payload);
     expect((await db.paymentIntent.findUniqueOrThrow({ where: { id: f.intent.id } })).status).toBe("PROCESSING");
 
-    let locked!: () => void, release!: () => void;
-    const ready = new Promise<void>(resolve => { locked = resolve; });
-    const resume = new Promise<void>(resolve => { release = resolve; });
-    const hold = db.$transaction(async tx => {
-      await tx.$executeRaw`LOCK TABLE "PaymentWebhookEvent" IN SHARE MODE`;
-      locked();
-      await resume;
-    }, { timeout: 15_000 });
-    await Promise.race([ready, hold]);
-    const deliveries = Promise.allSettled([service().receive(code, ...incoming), service().receive(code, ...incoming)]);
-    try {
-      const waiting = async () => (await db.$queryRaw<{ count: number }[]>`
-        SELECT count(*)::int AS count FROM pg_locks
-        WHERE relation = '"PaymentWebhookEvent"'::regclass AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
-          AND mode = 'RowExclusiveLock' AND NOT granted
-      `)[0]!.count;
-      await expect.poll(waiting).toBe(2);
-    } finally {
-      release();
-      await hold;
+    async function deliverConcurrently() {
+      const target = new URL(process.env.POSTGRES_TEST_DATABASE_URL!);
+      target.searchParams.set("connection_limit", "1");
+      const receivers = [new PrismaClient({ datasourceUrl: target.href }), new PrismaClient({ datasourceUrl: target.href })];
+      try {
+        // Other payment suites write to the same test database. Check only these two sessions.
+        const pids = await Promise.all(receivers.map(async client =>
+          (await client.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`)[0]!.pid));
+        let locked!: () => void, release!: () => void;
+        const ready = new Promise<void>(resolve => { locked = resolve; });
+        const resume = new Promise<void>(resolve => { release = resolve; });
+        const hold = db.$transaction(async tx => {
+          await tx.$executeRaw`LOCK TABLE "PaymentWebhookEvent" IN SHARE MODE`;
+          locked();
+          await resume;
+        }, { timeout: 15_000 });
+        await Promise.race([ready, hold]);
+        const deliveries = Promise.allSettled(receivers.map(client => service(client).receive(code, ...incoming)));
+        try {
+          const waiting = async () => (await db.$queryRaw<{ count: number }[]>`
+            SELECT count(*)::int AS count FROM pg_locks
+            WHERE relation = '"PaymentWebhookEvent"'::regclass AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+              AND mode = 'RowExclusiveLock' AND NOT granted AND pid IN (${Prisma.join(pids)})
+          `)[0]!.count;
+          await expect.poll(waiting).toBe(2);
+        } finally {
+          release();
+          await Promise.all([hold, deliveries]);
+        }
+        return await deliveries;
+      } finally {
+        await Promise.all(receivers.map(client => client.$disconnect()));
+      }
     }
-    const results = (await deliveries).map(delivery => {
+    const results = (await deliverConcurrently()).map(delivery => {
       if (delivery.status === "rejected") throw delivery.reason;
       return delivery.value;
     });
