@@ -14,7 +14,7 @@ process.env.PAYMENT_WEBHOOK_SECRET_T13_BROWSER ??= randomUUID();
 export default defineConfig({
   testDir: "./tests",
   testMatch: ["unified-application.spec.ts", "public-catalog.spec.ts", "workspace-rebuild.spec.ts", "supplier-capabilities.spec.ts", "identity-management.spec.ts", "conversations.spec.ts", "commerce-analytics.spec.ts", "settings-profile.spec.ts", "organization-requisites.spec.ts", "organization-requisites-real.spec.ts", "security-handoff.spec.ts", "clinic-auth-recovery.spec.ts",
-    "supplier-agent-program.spec.ts", "agent-reconciliation.spec.ts", "agent-reconciliation-dispute.spec.ts", "agent-receipt-correction.spec.ts", "order-payment-lock.spec.ts", "personal-cart.spec.ts", "pricing-tiers.spec.ts", "saved-purchase-lists.spec.ts", "order-proposal-expiry.spec.ts",
+    "supplier-agent-program.spec.ts", "agent-reconciliation.spec.ts", "agent-reconciliation-dispute.spec.ts", "agent-receipt-correction.spec.ts", "order-payment-lock.spec.ts", "personal-cart.spec.ts", "pricing-tiers.spec.ts", "saved-purchase-lists.spec.ts", "order-proposal-expiry.spec.ts", "order-response-inbox.spec.ts",
     ...(process.env.AGENT_AGREEMENT_TEST_MODE === "true" ? ["agent-agreement.spec.ts"] : []),
     ...(process.env.COMMISSION_PACKAGES_TEST_MODE === "true" ? ["commission-packages.spec.ts", "commission-settlement.spec.ts"] : []),
   ],
