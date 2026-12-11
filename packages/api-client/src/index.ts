@@ -559,6 +559,8 @@ export class MarketplaceApiClient {
   saveSupplierOfferStock(supplierId: string, offerId: string, input: import("@marketplace/schemas").SaveOfferStockInput) { return supplierApi.saveSupplierOfferStock(this, supplierId, offerId, input); }
 
   saveSupplierOfferPrice(supplierId: string, offerId: string, input: import("@marketplace/schemas").SaveOfferPriceInput) { return supplierApi.saveSupplierOfferPrice(this, supplierId, offerId, input); }
+  listSupplierOfferPriceTiers(supplierId: string, offerId: string, signal?: AbortSignal) { return supplierApi.listSupplierOfferPriceTiers(this, supplierId, offerId, signal); }
+  addSupplierOfferPriceTier(supplierId: string, offerId: string, input: import("@marketplace/schemas").CreateOfferPriceTierInput) { return supplierApi.addSupplierOfferPriceTier(this, supplierId, offerId, input); }
 
   assignSupplierOfferPackaging(supplierId: string, offerId: string, input: import("@marketplace/schemas").AssignOfferPackagingInput) { return supplierApi.assignSupplierOfferPackaging(this, supplierId, offerId, input); }
 

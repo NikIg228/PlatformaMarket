@@ -24,12 +24,13 @@ import { deferredOffer } from "./deferred-offer";
 import { offerAttention } from "./offer-summary";
 import local from "./offer-panel.module.css";
 
-type Mode = "overview" | "price" | "delivery" | "packaging" | "publication" | "shipping";
-const titles: Record<Mode, string> = { overview: "Предложение", price: "Изменение цены", delivery: "Доставка", packaging: "Упаковка предложения", publication: "Публикация", shipping: "Транспортная упаковка" };
+type Mode = "overview" | "price" | "price-tiers" | "delivery" | "packaging" | "publication" | "shipping";
+const titles: Record<Mode, string> = { overview: "Предложение", price: "Изменение цены", "price-tiers": "Цена от количества", delivery: "Доставка", packaging: "Упаковка предложения", publication: "Публикация", shipping: "Транспортная упаковка" };
 const sourceLabel = (source: string) => ({ MANUAL: "Ручной ввод", IMPORT: "Импорт", API: "API", ERP: "ERP" }[source] ?? formatStatus(source));
 export type OfferPanelProps = { offer: WorkspaceOffer | null; onClose: () => void; onChanged: () => Promise<void>; initiallyEditing?: boolean };
 const editorLoading = { label: "Загружаем редактор", cancel: (props: OfferEditorProps) => props.onCancel() };
 const OfferPriceEditor = deferredOffer(() => import("./offer-price-editor").then(module => module.OfferPriceEditor), editorLoading);
+const OfferPriceTierEditor = deferredOffer(() => import("./offer-price-tier-editor").then(module => module.OfferPriceTierEditor), editorLoading);
 const OfferDeliveryEditor = deferredOffer(() => import("./offer-delivery-editor").then(module => module.OfferDeliveryEditor), editorLoading);
 const OfferShippingEditor = deferredOffer(() => import('./offer-shipping-editor').then(module=>module.OfferShippingEditor),editorLoading);
 const OfferSettingsEditor = deferredOffer<OfferEditorProps & { mode: "packaging" | "publication" }>(() => import("./offer-settings-editor").then(module => module.OfferSettingsEditor), editorLoading);
@@ -37,8 +38,8 @@ export function OfferPanel({ offer, onClose, onChanged, initiallyEditing = false
   const has = usePermissions();
   const [mode, setMode] = useState<Mode>(initiallyEditing ? "price" : "overview"), [dirty, setDirty] = useState(false);
   const [locked, setLocked] = useState(false), [footer, setFooter] = useState<HTMLElement | null>(null), [notice, setNotice] = useState(""), [refreshError, setRefreshError] = useState(false);
-  const returnTarget = useRef<Mode>("overview"), priceButton = useRef<HTMLButtonElement>(null), deliveryButton = useRef<HTMLButtonElement>(null), menuButton = useRef<HTMLButtonElement>(null);
-  const restoreFocus = () => (returnTarget.current === "price" ? priceButton.current : returnTarget.current === "delivery" ? deliveryButton.current : menuButton.current)?.focus();
+  const returnTarget = useRef<Mode>("overview"), priceButton = useRef<HTMLButtonElement>(null), tiersButton = useRef<HTMLButtonElement>(null), deliveryButton = useRef<HTMLButtonElement>(null), menuButton = useRef<HTMLButtonElement>(null);
+  const restoreFocus = () => (returnTarget.current === "price" ? priceButton.current : returnTarget.current === "price-tiers" ? tiersButton.current : returnTarget.current === "delivery" ? deliveryButton.current : menuButton.current)?.focus();
   const editArea = useRef<HTMLDivElement>(null);
   const router = useRouter(), pendingNavigation = useRef<string | null>(null);
   const attention = offer ? offerAttention(offer) : null, price = offer?.prices.find(item => item.status === "ACTIVE");
@@ -86,6 +87,7 @@ export function OfferPanel({ offer, onClose, onChanged, initiallyEditing = false
       {mode !== "overview" ? <div ref={editArea} tabIndex={-1} className={local.editor}>
         <DmButton disabled={locked} appearance="subtle" onClick={() => edit("overview")}>← К предложению</DmButton>
         {mode === "price" ? <OfferPriceEditor key={offer.id + ":price"} offer={offer} footer={footer} onDirtyChange={setDirty} onLockChange={setLocked} onSaved={saved} onCancel={() => edit("overview")} />
+          : mode === "price-tiers" ? <OfferPriceTierEditor key={offer.id + ":tiers"} offer={offer} footer={footer} onDirtyChange={setDirty} onLockChange={setLocked} onSaved={saved} onCancel={() => edit("overview")} />
           : mode === "delivery" ? <OfferDeliveryEditor key={offer.id + ":delivery"} offer={offer} footer={footer} onDirtyChange={setDirty} onLockChange={setLocked} onSaved={saved} onCancel={() => edit("overview")} />
           : mode === "shipping" ? <OfferShippingEditor key={offer.id + ':shipping'} offer={offer} footer={footer} onDirtyChange={setDirty} onLockChange={setLocked} onSaved={saved} onCancel={()=>edit('overview')}/>
           : <OfferSettingsEditor key={offer.id + mode} mode={mode} offer={offer} footer={footer} onDirtyChange={setDirty} onLockChange={setLocked} onSaved={saved} onCancel={() => edit("overview")} />}
@@ -105,6 +107,7 @@ export function OfferPanel({ offer, onClose, onChanged, initiallyEditing = false
         </article>)}</div>{!offer.inventoryBalances.length ? <div className={local.empty}><p>Остатки ещё не указаны.</p>{has("inventory.view") ? <Link {...dmLinkButtonProps()} href={`/supplier/products/inventory?offer=${offer.id}&edit=1`}>Обновить остатки</Link> : null}</div> : null}</section>
         <section><h3>Условия продажи</h3><dl className={local.orderTerms}><div><dt>Единица продажи</dt><dd>{offer.packaging ? `${offer.packaging.name} (${offer.packaging.quantityInBaseUnit} ${offer.packaging.unit.symbol})` : `1 ${unit}`}</dd></div><div><dt>Минимальный заказ</dt><dd>{offer.minimumOrderQuantity} {unit}</dd></div><div><dt>Шаг заказа</dt><dd>{offer.orderIncrement} {unit}</dd></div></dl></section>
         <nav aria-label="Действия с товаром" className={local.related}>
+          {canPrice ? <DmAction ref={tiersButton} variant="row" type="button" onClick={() => edit("price-tiers")}><Tag24Regular aria-hidden /><span>Цена от количества</span><span aria-hidden>›</span></DmAction> : null}
           {has("delivery.view", "delivery.manage") ? <DmAction ref={deliveryButton} variant="row" type="button" onClick={() => edit("delivery")}><VehicleTruck24Regular aria-hidden /><span>Настроить доставку</span><span aria-hidden>›</span></DmAction> : null}
           {frontendFeatures.promotions && has("promotion.view", "promotion.manage") ? <Link {...dmLinkButtonProps({ appearance: "subtle" })} href={`/supplier/products/promotions?mode=new&offer=${offer.id}`}><Tag24Regular aria-hidden /><span>Создать акцию</span><span aria-hidden>›</span></Link> : null}
           {has("catalog.product.view", "catalog.offer.edit") ? <Link {...dmLinkButtonProps({ appearance: "subtle" })} href={`/supplier/products/corrections?mode=new&offer=${offer.id}`}><DocumentEdit24Regular aria-hidden /><span>Предложить исправление карточки</span><span aria-hidden>›</span></Link> : null}

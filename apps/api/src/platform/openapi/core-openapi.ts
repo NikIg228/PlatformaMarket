@@ -24,6 +24,7 @@ import { operatorOrganizationsSchema, operatorOrganizationsQuerySchema, operator
 import { personalProfileSchema, updatePersonalProfileSchema, requestProfileEmailSchema, profileEmailRequestedSchema, uploadProfileAvatarSchema, profileAvatarSchema } from "@marketplace/schemas";
 import { sessionLogoutRequestSchema, sessionLogoutResponseSchema } from "@marketplace/schemas";
 import { personalCartAccountSchema, personalCartAddSchema, personalCartCreateSchema, personalCartRepriceSchema, personalCartSchema, personalCartUpdateSchema, personalCartValidationSchema, personalCartVersionSchema } from "@marketplace/schemas";
+import { createOfferPriceTierSchema, offerPriceTierListSchema, offerPriceTierSchema } from "@marketplace/schemas";
 import { notificationInboxQuerySchema, notificationInboxSchema, notificationReadAllSchema, notificationReadAllResultSchema } from "@marketplace/schemas";
 import { commerceAnalyticsQuerySchema, commerceAnalyticsResponseSchema, supplierImportPreviewInputSchema, supplierImportPreviewSchema } from "@marketplace/schemas";
 import { applyCommissionCreditSchema, commissionCreditApplicationSchema, commissionDownloadQuerySchema, commissionPackageListSchema, commissionPackageQuerySchema, commissionPackageViewSchema, correctCommissionPackageSchema, publishCommissionPackageSchema, reconcileCommissionPaymentSchema, uploadCommissionReceiptSchema } from "@marketplace/schemas";
@@ -406,6 +407,9 @@ const coreZodSchemas = {
   PersonalCartUpdateRequest: personalCartUpdateSchema,
   PersonalCartRepriceRequest: personalCartRepriceSchema,
   PersonalCartValidation: personalCartValidationSchema,
+  CreateOfferPriceTierRequest: createOfferPriceTierSchema,
+  OfferPriceTier: offerPriceTierSchema,
+  OfferPriceTierList: offerPriceTierListSchema,
   RepriceCartRequest: repriceCartSchema,
   CheckoutCartRequest: checkoutCartSchema,
   ConfirmSupplierOrderRequest: confirmSupplierOrderSchema,

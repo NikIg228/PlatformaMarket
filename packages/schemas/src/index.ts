@@ -88,7 +88,8 @@ export { setInventoryBalanceSchema, createInventoryLotSchema, createInventoryRes
 export type { SetInventoryBalanceInput, CreateInventoryLotInput, CreateInventoryReservationInput, RecomputeFreshnessInput, CreateLotRecallInput, ResolveLotRecallInput, UpsertFreshnessPolicyInput, CreateDataOverrideInput } from "./commands/inventory.js";
 export { approveProductCandidateSchema, approveImportProductCandidateSchema, catalogImportReviewSchema, catalogImportReviewQueueResponseSchema, rejectProductCandidateSchema, productCorrectionFieldSchema, submitProductCorrectionSchema, decideProductCorrectionSchema, productCandidateHistoryQuerySchema, productCandidateSummarySchema, productCandidateHistoryResponseSchema, manualProductReviewQueueSchema, approveProductCandidateResponseSchema } from "./commands/catalog-moderation.js";
 export type { ApproveProductCandidateInput, ApproveImportProductCandidateInput, CatalogImportReview, CatalogImportReviewQueueResponse, RejectProductCandidateInput, SubmitProductCorrectionInput, DecideProductCorrectionInput, ProductCandidateHistoryQuery, ProductCandidateHistoryResponse, ProductCandidateSummary, ManualProductReviewQueue, ApproveProductCandidateResponse } from "./commands/catalog-moderation.js";
-export { createOfferPriceTierSchema, createContractPriceSchema, resolveOfferPriceSchema } from "./commands/supplier-pricing.js";
+export { createOfferPriceTierSchema, offerPriceTierSchema, offerPriceTierListSchema, createContractPriceSchema, resolveOfferPriceSchema } from "./commands/supplier-pricing.js";
+export type { OfferPriceTier } from "./commands/supplier-pricing.js";
 export type { CreateOfferPriceTierInput, CreateContractPriceInput, ResolveOfferPriceInput } from "./commands/supplier-pricing.js";
 export { searchCatalogSchema, compareOffersSchema } from "./commands/catalog-search.js";
 export type { SearchCatalogInput, CompareOffersInput, SearchCatalogRequest, CompareOffersRequest } from "./commands/catalog-search.js";

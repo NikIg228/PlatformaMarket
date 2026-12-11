@@ -10,6 +10,14 @@ export const createOfferPriceTierSchema = z.object({
 }).refine((value) => value.maximumQuantity == null || value.minimumQuantity <= value.maximumQuantity, "Tier minimum cannot exceed maximum")
   .refine((value) => !value.validFrom || !value.validTo || value.validFrom <= value.validTo, "Tier start must not be after end");
 
+export const offerPriceTierSchema = z.object({
+  id: z.uuid(), offerId: z.uuid(), minimumQuantity: z.string(), maximumQuantity: z.string().nullable(),
+  unitPriceMinor: z.string().regex(/^\d+$/), currency: z.string().regex(/^[A-Z]{3}$/),
+  validFrom: z.iso.datetime(), validTo: z.iso.datetime().nullable(), createdAt: z.iso.datetime(),
+});
+export const offerPriceTierListSchema = z.array(offerPriceTierSchema);
+export type OfferPriceTier = z.infer<typeof offerPriceTierSchema>;
+
 export const createContractPriceSchema = z.object({
   buyerOrganizationId: z.uuid(),
   contractReference: z.string().trim().max(160).nullable().optional(),

@@ -3,7 +3,7 @@ import type { CreateContractPriceInput, CreateOfferPriceTierInput, ResolveOfferP
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../../platform/prisma/prisma.service";
 import { SupplierAccessService, type SupplierActorContext } from "../suppliers/supplier-access.service";
-import { numericRangesOverlap, resolvePriceRules } from "./price-resolver";
+import { resolvePriceRules } from "./price-resolver";
 
 @Injectable()
 export class PricingService {
@@ -23,15 +23,22 @@ export class PricingService {
 
   async createTier(supplierOrganizationId: string, offerId: string, input: CreateOfferPriceTierInput, context: SupplierActorContext) {
     await this.access.assertCanManage(supplierOrganizationId, context);
-    await this.requireOffer(supplierOrganizationId, offerId);
-    const existing = await this.prisma.offerPriceTier.findMany({ where: { offerId, currency: input.currency } });
-    if (existing.some((tier) => numericRangesOverlap(input, { minimumQuantity: Number(tier.minimumQuantity), maximumQuantity: tier.maximumQuantity == null ? null : Number(tier.maximumQuantity) }))) throw new ConflictException("Price tier quantity range overlaps an existing tier");
     return this.prisma.$transaction(async (tx) => {
+      const offers = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "SupplierOffer" WHERE id = ${offerId}::uuid AND "supplierOrganizationId" = ${supplierOrganizationId}::uuid FOR UPDATE`;
+      if (!offers.length) throw new NotFoundException("Supplier offer not found");
+      const overlaps = await tx.offerPriceTier.findFirst({ where: {
+        offerId, currency: input.currency,
+        OR: [{ maximumQuantity: null }, { maximumQuantity: { gte: input.minimumQuantity } }],
+        ...(input.maximumQuantity == null ? {} : { minimumQuantity: { lte: input.maximumQuantity } }),
+      }, select: { id: true } });
+      if (overlaps)
+        throw new ConflictException("Диапазон пересекается с существующей ступенью цены.");
       const tier = await tx.offerPriceTier.create({ data: { offerId, minimumQuantity: input.minimumQuantity, maximumQuantity: input.maximumQuantity ?? null, unitPriceMinor: input.unitPriceMinor, currency: input.currency, validFrom: input.validFrom ? new Date(input.validFrom) : new Date(), validTo: input.validTo ? new Date(input.validTo) : null } });
+      await tx.supplierOffer.update({ where: { id: offerId }, data: { version: { increment: 1 } } });
       await tx.auditLog.create({ data: { ...context, action: "pricing.tier.created", entityType: "SupplierOffer", entityId: offerId, after: tier } });
       await tx.outboxEvent.create({ data: { aggregateType: "SupplierOffer", aggregateId: offerId, eventType: "OfferPriceTierCreated", payload: { supplierOrganizationId, offerId, tierId: tier.id } } });
       return tier;
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   }
 
   async contracts(supplierOrganizationId: string, offerId: string, context: SupplierActorContext) {
