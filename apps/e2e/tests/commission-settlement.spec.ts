@@ -6,7 +6,7 @@ import ExcelJS from "exceljs";
 import { PDFDocument } from "pdf-lib";
 import { offerPromotionFixture } from "../fixtures/offer-promotion";
 
-test("П35: банковские поступления, зачёт, переплата и выгрузка сверки Excel", async ({ page, request }, info) => {
+test("П35: банковские поступления, зачёт, выгрузка Excel и отказ повторно провести платёж по другому счёту", async ({ page, request }, info) => {
   test.setTimeout(180_000);
   const fixture = await offerPromotionFixture();
   const { db, key, buyer, supplier, operator, main } = fixture;
@@ -36,6 +36,19 @@ test("П35: банковские поступления, зачёт, переп�
     expect(item, "сверка по исходному счёту").toBeDefined();
     return item!;
   };
+  async function issueCommissionInvoice(period: string, commissionMinor: bigint, label: string) {
+    const amountMinor = (commissionMinor * 10n).toString();
+    const cart = await db.cart.create({ data: { buyerOrganizationId: buyer.organizationId, createdById: buyer.userId, status: "CHECKED_OUT" } });
+    await db.supplierOrder.create({ data: {
+      orderNumber: `P35-${label}-${key.slice(0, 12)}`, status: "DELIVERED", paymentStatus: "PAID", subtotalAmountMinor: amountMinor, currency: "KZT", commerceDataset: "TEST",
+      supplier: { connect: { id: supplier.organizationId } }, buyer: { connect: { id: buyer.organizationId } },
+      checkout: { create: { cartId: cart.id, buyerOrganizationId: buyer.organizationId, totalAmountMinor: amountMinor,
+        currency: "KZT", status: "COMPLETED", idempotencyKey: randomUUID(), pricingSnapshot: {} } },
+      metricEvents: { create: { sourceKey: `p35:${label}:${key}`, kind: "RECEIVED", occurredAt: new Date(`${period}-12T10:00:00+05:00`),
+        goodsAmountMinor: amountMinor, commissionAmountMinor: commissionMinor.toString() } },
+    } });
+    return commissionPackageViewSchema.parse(await api(operator, `${root}/operator/publish`, { supplierId: supplier.organizationId, month: period }));
+  }
 
   try {
     await db.organization.updateMany({ where: { id: { in: [supplier.organizationId, operator.organizationId] } }, data: { commerceDataset: "TEST" } });
@@ -105,10 +118,10 @@ test("П35: банковские поступления, зачёт, переп�
     const supplierItem = page.locator(`#commission-${original.id}`);
     const views = [operatorItem, supplierItem];
 
-    async function confirmPayment(invoice: Locator, reference: string, value: string) {
+    async function confirmPayment(invoice: Locator, reference: string, value: string, receivedAt = new Date().toISOString()) {
       await invoice.getByLabel("Номер операции банка").fill(reference);
       await invoice.getByLabel("Сумма, ₸").fill(value);
-      const time = new Date(Date.now() + 5 * 3_600_000).toISOString().slice(0, 19);
+      const time = new Date(Date.parse(receivedAt) + 5 * 3_600_000).toISOString().slice(0, 19);
       await invoice.getByLabel("Поступление по времени Казахстана").fill(time);
       await invoice.getByRole("button", { name: "Подтвердить поступление" }).click();
       return new Date(`${time}+05:00`).toISOString();
@@ -207,17 +220,11 @@ test("П35: банковские поступления, зачёт, переп�
 
     // Model the elapsed time between the confirmed return and the next closed invoice.
     await db.commerceMetricEvent.update({ where: { id: events[0]!.id }, data: { occurredAt: new Date(`${returnMonth}-12T10:00:00+05:00`) } });
-    const nextCart = await db.cart.create({ data: { buyerOrganizationId: buyer.organizationId, createdById: buyer.userId, status: "CHECKED_OUT" } });
-    await db.supplierOrder.create({ data: {
-      orderNumber: `P35-CREDIT-${key.slice(0, 12)}`, status: "DELIVERED", paymentStatus: "PAID", subtotalAmountMinor: "12000000", currency: "KZT", commerceDataset: "TEST",
-      supplier: { connect: { id: supplier.organizationId } }, buyer: { connect: { id: buyer.organizationId } },
-      checkout: { create: { cartId: nextCart.id, buyerOrganizationId: buyer.organizationId, totalAmountMinor: "12000000",
-        currency: "KZT", status: "COMPLETED", idempotencyKey: randomUUID(), pricingSnapshot: {} } },
-      metricEvents: { create: { sourceKey: `p35-credit-target:${key}`, kind: "RECEIVED", occurredAt: new Date(`${targetMonth}-12T10:00:00+05:00`),
-        goodsAmountMinor: "12000000", commissionAmountMinor: "1200000" } },
-    } });
-    const target = commissionPackageViewSchema.parse(await api(operator, `${root}/operator/publish`, { supplierId: supplier.organizationId, month: targetMonth }));
+    const target = await issueCommissionInvoice(targetMonth, 1_200_000n, "CREDIT");
     expect(target).toMatchObject({ invoiceMinor: "1200000", confirmedMinor: "0", outstandingMinor: "1200000" });
+    const secondMonth = earlierMonth(4);
+    const second = await issueCommissionInvoice(secondMonth, 500_000n, "SECOND");
+    expect(second).toMatchObject({ invoiceMinor: "500000", confirmedMinor: "0", outstandingMinor: "500000" });
     const creditPath = `${root}/operator/${target.id}/credit-applications`;
     const exportPath = `${root}/${target.id}/settlement.xlsx`;
     const payload = { sourcePackageId: original.id, amountMinor: "1000000" };
@@ -347,6 +354,7 @@ test("П35: банковские поступления, зачёт, переп�
 
     const overpaymentReference = `${key}-p35-overpayment`;
     const overpaymentTime = await confirmPayment(operatorTarget, overpaymentReference, "3000");
+    expect(Date.parse(overpaymentTime)).toBeGreaterThanOrEqual(Date.parse(second.availableAt));
     await expect(amount(operatorTarget, "Нераспределённое поступление")).toHaveText(money("1 000"));
     const bankReceiptPath = `${root}/operator/${target.id}/bank-receipts`;
     const overpayment = { bankReference: overpaymentReference, amountMinor: "300000", receivedAt: overpaymentTime };
@@ -428,7 +436,52 @@ test("П35: банковские поступления, зачёт, переп�
     expect(await db.commissionBankReceipt.count({ where: { revisionId: target.id } })).toBe(1);
     expect(await db.auditLog.count({ where: { entityId: target.id, action: "commission.payment.confirmed" } })).toBe(1);
     expect(await supplierTarget.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
-    console.log(`${order.orderNumber}: statement ${target.invoiceNumber}, four XLSX downloads, one 3000 KZT receipt, debt 0, unallocated 1000 KZT`);
+
+    await Promise.all([reloadOperator(), reloadSupplier()]);
+    const operatorSecond = operatorSection.locator(`#commission-${second.id}`);
+    const supplierSecond = page.locator(`#commission-${second.id}`);
+    const secondBankPath = `${root}/operator/${second.id}/bank-receipts`;
+    const conflict = operatorSection.getByRole("alert");
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const [response] = await Promise.all([
+        operatorPage.waitForResponse(result => result.url().endsWith(secondBankPath) && result.request().method() === "POST"),
+        confirmPayment(operatorSecond, overpaymentReference, "3000", overpaymentTime),
+      ]);
+      expect(response.status()).toBe(409);
+      expect(response.request().postDataJSON()).toEqual(overpayment);
+      await expect(conflict).toHaveText("Банковская операция уже учтена с другими данными");
+    }
+    await conflict.screenshot({ path: info.outputPath("operator-bank-reference-conflict.png") });
+    await Promise.all([reloadOperator(), reloadSupplier()]);
+    for (const view of [operatorTarget, supplierTarget]) {
+      await expect(amount(view, "Осталось оплатить")).toHaveText(money("0"));
+      await expect(amount(view, "Подтверждено по банку")).toHaveText(money("3 000"));
+      await expect(amount(view, "Нераспределённое поступление")).toHaveText(money("1 000"));
+      const history = view.getByText("Подтверждённые поступления по счёту");
+      if (await history.evaluate(element => !element.closest("details")?.open)) await history.click();
+      await expect(view.getByRole("listitem").filter({ hasText: /3\s000,00/ })).toHaveCount(1);
+    }
+    for (const view of [operatorSecond, supplierSecond]) {
+      await expect(amount(view, "Осталось оплатить")).toHaveText(money("5 000"));
+      await expect(amount(view, "Подтверждено по банку")).toHaveText(money("0"));
+      await expect(view.getByText("Подтверждённые поступления по счёту")).toHaveCount(0);
+    }
+    const secondOperatorUrl = `${root}/operator?supplierId=${supplier.organizationId}&month=${secondMonth}`;
+    expect(await settlement(operator, targetOperatorUrl, target.id)).toEqual(balances);
+    expect(await settlement(supplier, root, target.id)).toEqual(balances);
+    const secondBalance = await settlement(operator, secondOperatorUrl, second.id);
+    expect(secondBalance).toMatchObject({ debtMinor: "500000", confirmedPayments: [], unallocatedPaymentMinor: "0" });
+    expect(await settlement(supplier, root, second.id)).toEqual(secondBalance);
+    const periodReceipts = await db.commissionBankReceipt.findMany({
+      where: { revisionId: { in: [target.id, second.id] } }, select: { revisionId: true, bankReference: true, amountMinor: true },
+    });
+    expect(periodReceipts.map(receipt => ({ ...receipt, amountMinor: receipt.amountMinor.toFixed(0) }))).toEqual([
+      { revisionId: target.id, bankReference: overpaymentReference.toUpperCase(), amountMinor: "300000" },
+    ]);
+    expect(await db.auditLog.count({ where: { entityId: second.id, action: "commission.payment.confirmed" } })).toBe(0);
+    await operatorSecond.screenshot({ path: info.outputPath("operator-second-invoice.png") });
+    await supplierSecond.screenshot({ path: info.outputPath("supplier-second-invoice.png") });
+    console.log(`${order.orderNumber}: receipt 3000 KZT kept on ${target.invoiceNumber} (unallocated 1000), duplicate rejected twice on ${second.invoiceNumber} (debt 5000)`);
   } finally {
     const periods = { supplierOrganizationId: supplier.organizationId };
     const revisions = await db.commissionPackageRevision.findMany({ where: { period: periods }, select: { id: true, notificationId: true } });
