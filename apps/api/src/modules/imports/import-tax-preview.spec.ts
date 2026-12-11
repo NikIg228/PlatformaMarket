@@ -22,6 +22,13 @@ describe("tax import preview", () => {
       rows: [2, 3].map(rowNumber => ({ rowNumber, rawData: { id: "same", name: "Товар", price: "10000" } })) });
     expect(result.counts.errors).toBe(2); expect(result.items.every(item => item.issue?.includes("Несколько строк"))).toBe(true);
   });
+  it("rejects a reused external code even when the rows match different variants", async () => {
+    const db = fixture();
+    const result = await previewImportTax(db as never, "supplier", "actor", { columnMapping: { ...mapping, supplierSku: "sku" },
+      rows: ["one", "two"].map((sku, index) => ({ rowNumber: index + 2, rawData: { id: "same", sku, name: "Товар", price: "10000" } })) });
+    expect(result.items.map(item => item.variantId)).toEqual(["one", "two"]);
+    expect(result.items.every(item => item.kind === "ERROR" && item.issue?.includes("используют один код"))).toBe(true);
+  });
   it("shows explicit, inherited and invalid rows before any mutation", async () => {
     const db = fixture();
     const rows: import("@marketplace/schemas").SupplierImportTaxPreviewInput["rows"] = [{ rowNumber: 2, rawData: { id: "1", name: "Товар", price: "10000" } },

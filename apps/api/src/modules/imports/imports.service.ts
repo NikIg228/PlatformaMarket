@@ -9,7 +9,7 @@ import {
 import {
   supplierColumnMappingSchema,
   supplierImportPreviewSchema, type SupplierImportPreviewInput,
-  importVatSelection, type SupplierImportTaxPreviewInput, type SupplierImportTaxPreview,
+  importTaxPreviewIssue, importVatSelection, type SupplierImportTaxPreviewInput, type SupplierImportTaxPreview,
   IMPORT_UPLOAD_MAX_BYTES,
   supplierImportRollbackResponseSchema,
   type ConfirmSupplierItemMatchInput,
@@ -411,7 +411,8 @@ export class ImportsService implements OnModuleInit {
         const reviewedTax = await previewImportTax(tx, supplierOrganizationId, context.actorId,
           { columnMapping: input.columnMapping, rows: rows.map((rawData, index) => ({ rowNumber: parsedFile.rowNumbers?.[index] ?? index + 2, rawData })) });
         const taxPreview = input.taxPreviewHash ? reviewedTax : null;
-        if (taxPreview && (taxPreview.previewHash !== input.taxPreviewHash || taxPreview.counts.errors)) throw new ConflictException("Налоговые условия или товары изменились после предпросмотра. Проверьте файл повторно");
+        if (taxPreview && taxPreview.previewHash !== input.taxPreviewHash) throw new ConflictException("Налоговые условия или товары изменились после предпросмотра. Проверьте файл повторно");
+        if (taxPreview && taxPreview.items.every(item => importTaxPreviewIssue(item))) throw new BadRequestException("В файле нет строк, готовых к обработке. Исправьте ошибки и проверьте файл повторно.");
         const initialTax = reviewedTax.items.some(item => item.kind === "INHERITED")
           ? await resolveImportPrice(tx, supplierOrganizationId, context.actorId, {}, { ...input.columnMapping, priceIncludesVat: true }, "0", null) : null;
         const batch = await tx.importBatch.create({
@@ -559,6 +560,7 @@ export class ImportsService implements OnModuleInit {
     const taxActorId = vatContext?.actorId ?? context.actorId;
     const frozenDefault = vatContext ? storedVat(vatContext.defaultTax) : undefined;
     const taxPreview = storedMapping.taxPreview as unknown as SupplierImportTaxPreview | null;
+    const previewByRow = new Map(taxPreview?.items.map(item => [item.rowNumber, item]));
     const variants = await this.prisma.productVariant.findMany({
       include: { product: { include: { brand: true, manufacturer: true } } },
     });
@@ -608,6 +610,9 @@ export class ImportsService implements OnModuleInit {
       let formatError = rowFormatError(normalized);
       try { importVatSelection(row.rawData as RawRow, mappingResult.data); }
       catch { formatError = { code: "INVALID_VAT_TERMS", message: "Проверьте режим, ставку и основание НДС в строке" }; }
+      const expectedTax = previewByRow.get(row.rowNumber);
+      const previewIssue = importTaxPreviewIssue(expectedTax);
+      if (!formatError && previewIssue) formatError = { code: "IMPORT_PREVIEW_REJECTED", message: previewIssue };
       if (formatError) {
         errorRows += 1;
         await this.prisma.importRow.update({
@@ -693,7 +698,6 @@ export class ImportsService implements OnModuleInit {
               },
             });
             const exactMatch = isConfidentAutomaticMatch(candidates);
-            const expectedTax = taxPreview?.items.find(item => item.rowNumber === row.rowNumber);
             if (expectedTax && expectedTax.variantId !== (exactMatch && best ? best.variant.id : null))
               throw new ConflictException("Сопоставление изменилось после предпросмотра. Проверьте строку повторно");
             if (exactMatch && best) {

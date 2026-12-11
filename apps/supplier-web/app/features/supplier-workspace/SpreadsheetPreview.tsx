@@ -159,13 +159,15 @@ export function SpreadsheetPreview({
         </div>
       ) : null}
       {errors ? (
-        <DmFeedback presentation="inline" tone="warning" alert title="Проверьте импорт" description={`Исправьте ${errors} ошибок в исходном файле или сопоставлении столбцов.`} />
+        <DmFeedback presentation="inline" tone="warning" alert title="В файле есть ошибки" description={errors === rows.length
+          ? "Исправьте хотя бы одну строку в файле или проверьте сопоставление столбцов."
+          : "Строки с ошибками будут пропущены. Их причины сохранятся в результате загрузки."} />
       ) : null}
       <div className={styles.footer}>
         <DmButton onClick={() => setStep(1)}>Изменить столбцы</DmButton>
         <DmButton
           appearance="primary"
-          disabled={!rows.length || errors > 0}
+          disabled={errors === rows.length}
           onClick={() => setStep(3)}
         >
           Далее: подтверждение

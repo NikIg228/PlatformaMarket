@@ -15,6 +15,7 @@ import type {
 } from "@marketplace/api-client";
 import {
   importPriceMinor,
+  importTaxPreviewIssue,
   type SupplierColumnMappingInput,
   type SupplierImportPreview,
   type SupplierImportTaxPreview,
@@ -231,12 +232,7 @@ export function SpreadsheetImport({
     const tax = taxPreview?.items.find(
       (item) => item.rowNumber === row.rowNumber,
     );
-    const taxIssue =
-      tax?.kind === "ERROR"
-        ? tax.issue
-        : tax?.kind === "UNKNOWN"
-          ? "Укажите налоговый режим нового предложения"
-          : null;
+    const taxIssue = importTaxPreviewIssue(tax);
     return {
       ...row,
       name: value("name"),
@@ -263,7 +259,7 @@ export function SpreadsheetImport({
           !file ||
           !preview ||
           !rows.length ||
-          errors ||
+          errors === rows.length ||
           !taxPreview ||
           !taxOptions
         )
@@ -615,6 +611,7 @@ export function SpreadsheetImport({
                 <SpreadsheetConfirmation
                   file={file}
                   rows={rows}
+                  errors={errors}
                   availableSources={availableSources}
                   sourceId={sourceId}
                   priceUnit={priceUnit}

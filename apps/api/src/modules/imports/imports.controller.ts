@@ -28,7 +28,7 @@ export class ImportsController {
   @ApiUuidParam("supplierOrganizationId", "Supplier organization identifier")
   @RequirePermissions("import.manage")
   @ApiCoreBody("SupplierImportTaxPreviewInput")
-  @ApiCoreResponse("SupplierImportTaxPreview", 201, "Read-only tax preview binds raw rows, mapping, profile, defaults and existing offer/price versions. Create batch returns 409 for stale preview.")
+  @ApiCoreResponse("SupplierImportTaxPreview", 201, "Read-only tax preview binds raw rows, mapping, profile, defaults and existing offer/price versions. Create batch returns 409 for stale preview and 400 when no reviewed row can be processed. A valid mixed preview keeps each rejected row for diagnostics.")
   previewTax(@Param("supplierOrganizationId") supplierOrganizationId: string, @Body() body: unknown, @Headers("x-user-id") actorId: string, @Headers("x-organization-id") organizationId: string) {
     const parsed = supplierImportTaxPreviewInputSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.flatten());

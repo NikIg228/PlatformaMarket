@@ -8,6 +8,7 @@ import type { Dispatch, SetStateAction } from "react";
 type Props = {
   file: File | null;
   rows: SpreadsheetPreviewRow[];
+  errors: number;
   availableSources: SupplierDataSource[];
   sourceId: string;
   priceUnit: "MAJOR" | "MINOR";
@@ -22,6 +23,7 @@ type Props = {
 export function SpreadsheetConfirmation({
   file,
   rows,
+  errors,
   availableSources,
   sourceId,
   priceUnit,
@@ -40,6 +42,7 @@ export function SpreadsheetConfirmation({
         <dd>{file?.name}</dd>
         <dt>Строк</dt>
         <dd>{rows.length}</dd>
+        {errors > 0 ? <><dt>Будет пропущено</dt><dd>{errors}</dd></> : null}
         <dt>Источник</dt>
         <dd>
           {availableSources.find((source) => source.id === sourceId)?.name ??

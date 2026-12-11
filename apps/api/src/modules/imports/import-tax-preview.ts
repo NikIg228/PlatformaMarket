@@ -40,12 +40,18 @@ export async function previewImportTax(db: Prisma.TransactionClient, supplierId:
   }
   const targets = new Map<string, number[]>();
   for (const [index, row] of input.rows.entries()) {
-    const key = items[index].variantId ? `variant:${items[index].variantId}` : `external:${normalizeRow(row.rawData, input.columnMapping).externalId}`;
-    targets.set(key, [...(targets.get(key) ?? []), index]);
+    const externalId = normalizeRow(row.rawData, input.columnMapping).externalId;
+    const variantId = items[index].variantId;
+    for (const key of [externalId && `external:${externalId}`, variantId && `variant:${variantId}`]) {
+      if (!key) continue;
+      const indexes = targets.get(key);
+      if (indexes) indexes.push(index);
+      else targets.set(key, [index]);
+    }
   }
   for (const indexes of targets.values()) if (indexes.length > 1) for (const index of indexes) {
     items[index].kind = "ERROR";
-    items[index].issue = "Несколько строк обновляют одно предложение. Оставьте одну строку для каждого товара";
+    items[index].issue = "Несколько строк обновляют одно предложение или используют один код. Оставьте одну строку для каждого товара";
   }
   const canonical = (value: unknown): unknown => Array.isArray(value) ? value.map(canonical) : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, entry]) => [key, canonical(entry)])) : value;
   const previewHash = createHash("sha256").update(JSON.stringify(canonical({ supplierId, actorId, date: vatCalendarDate(), input, items, declarations }))).digest("hex");

@@ -8,6 +8,7 @@ import {
   type APIResponse,
 } from "@playwright/test";
 import { PrismaClient } from "@prisma/client";
+import type { SupplierColumnMappingInput } from "@marketplace/schemas";
 import ExcelJS from "exceljs";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:4012/api";
@@ -18,7 +19,8 @@ const databaseUrl =
 process.env.DATABASE_URL = databaseUrl;
 
 const prisma = new PrismaClient();
-const localStorageRoot = resolve(process.cwd(), "../..", ".local-storage");
+const localStorageRoot = process.env.FLOW_B3_STORAGE_ROOT
+  ? resolve(process.env.FLOW_B3_STORAGE_ROOT) : resolve(process.cwd(), "../..", ".local-storage");
 const permissionCodes = ["import.manage", "matching.manage", "catalog.offer.edit", "pricing.manage"];
 const exactPriceMinor = "9007199254740993";
 
@@ -207,6 +209,8 @@ async function cleanupFixtures() {
     await prisma.uploadAsset.deleteMany({
       where: { organizationId: { in: organizationIds } },
     });
+    await prisma.organizationRequisitesRevision.deleteMany({ where: { organizationId: { in: organizationIds } } });
+    await prisma.organizationRequisites.deleteMany({ where: { organizationId: { in: organizationIds } } });
     await prisma.organization.deleteMany({
       where: { id: { in: organizationIds } },
     });
@@ -323,7 +327,7 @@ test("manual offer creation and price updates preserve tenant boundaries and his
   expect(await prisma.offerPriceHistory.count({ where: { offerId: offer.id } })).toBe(2);
 });
 
-for (const fileType of ["CSV", "EXCEL"] as const) test(`supplier ${fileType} is staged, validated, matched, and reprocessed idempotently`, async ({
+for (const [fileType, bindPreview] of [["CSV", false], ["EXCEL", false], ["CSV", true]] as const) test(`supplier ${fileType}${bindPreview ? " with a mixed signed-off preview" : ""} is staged, validated, matched, and reprocessed idempotently`, async ({
   request,
 }: {
   request: APIRequestContext;
@@ -392,26 +396,57 @@ for (const fileType of ["CSV", "EXCEL"] as const) test(`supplier ${fileType} is 
     bytes = Buffer.from(await workbook.xlsx.writeBuffer());
   }
   const checksum = createHash("sha256").update(bytes).digest("hex");
+  const root = `${API_URL}/suppliers/${supplier.organizationId}`;
+  const fileName = `flow-b3-${suffix}.${fileType === "CSV" ? "csv" : "xlsx"}`;
+  const columnMapping: SupplierColumnMappingInput = {
+    externalId: "externalId", name: "name", supplierSku: "supplierSku", gtin: "gtin",
+    priceMinor: "priceMinor", currency: "currency", quantityOnHand: "quantityOnHand", expirationDate: "expirationDate",
+  };
+  const contentBase64 = bytes.toString("base64");
+  let taxPreviewHash: string | undefined;
+  if (bindPreview) {
+    const headers = identity(supplier);
+    const preview = await responseJson<{ rows: object[] }>(await request.post(`${root}/import-preview`, { headers, data: { fileName, fileType, contentBase64 } }));
+    const getTax = async () => responseJson<{ previewHash: string; counts: { errors: number; unknown: number; inherited: number } }>(
+      await request.post(`${root}/import-tax-preview`, { headers, data: { columnMapping, rows: preview.rows } }));
+    const unidentified = await getTax();
+    expect(unidentified.counts).toMatchObject({ errors: 2, unknown: 2 });
+    const blocked = await request.post(`${root}/import-batches`, { headers,
+      data: { sourceId, fileName, fileType, contentBase64, columnMapping, taxPreviewHash: unidentified.previewHash } });
+    expect(blocked.status(), await blocked.text()).toBe(400);
+    const organization = await prisma.organization.findUniqueOrThrow({ where: { id: supplier.organizationId } });
+    await prisma.$transaction([
+      prisma.organizationRequisites.create({ data: { organizationId: organization.id, version: 1 } }),
+      prisma.organizationRequisitesRevision.create({ data: {
+        organizationId: organization.id, version: 1, confirmedAt: new Date(),
+        createdById: supplier.userId, createdByName: "Test supplier", confirmedById: supplier.userId, confirmedByName: "Test supplier",
+        source: { organizationVersion: organization.version, legalName: organization.legalName, displayName: organization.displayName,
+          identifier: organization.bin, profile: null, legalAddressText: null, deliveryAddressText: null, profileComplete: true, requiresPaymentDetails: false },
+        fields: { legalForm: "LEGAL_ENTITY", bankAccounts: [], defaultBankAccountId: null,
+          taxPeriods: [{ id: randomUUID(), status: "NOT_VAT_PAYER", effectiveFrom: "2026-01-01", effectiveTo: null, reference: null }] },
+      } }),
+    ]);
+    Object.assign(columnMapping, { defaultVat: { mode: "NOT_VAT_PAYER", rate: null, basis: null }, expectedRequisitesVersion: 1, taxAcknowledged: true });
+    const tax = await getTax();
+    expect(tax.counts).toMatchObject({ errors: 2, inherited: 2, unknown: 0 });
+    taxPreviewHash = tax.previewHash;
+    const stale = await request.post(`${root}/import-batches`, { headers,
+      data: { sourceId, fileName, fileType, contentBase64, columnMapping, taxPreviewHash: unidentified.previewHash } });
+    expect(stale.status(), await stale.text()).toBe(409);
+    expect(await prisma.importBatch.count({ where: { sourceId } })).toBe(0);
+  }
 
   const createdResponse = await request.post(
-    `${API_URL}/suppliers/${supplier.organizationId}/import-batches`,
+    `${root}/import-batches`,
     {
       headers: identity(supplier),
       data: {
         sourceId,
-        fileName: `flow-b3-${suffix}.${fileType === "CSV" ? "csv" : "xlsx"}`,
+        fileName,
         fileType,
-        contentBase64: bytes.toString("base64"),
-        columnMapping: {
-          externalId: "externalId",
-          name: "name",
-          supplierSku: "supplierSku",
-          gtin: "gtin",
-          priceMinor: "priceMinor",
-          currency: "currency",
-          quantityOnHand: "quantityOnHand",
-          expirationDate: "expirationDate",
-        },
+        contentBase64,
+        columnMapping,
+        ...(taxPreviewHash ? { taxPreviewHash } : {}),
       },
     },
   );

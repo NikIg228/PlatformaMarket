@@ -78,6 +78,46 @@ test("VAT import net preview and stale confirmation preserve file and mapping", 
   expect(base.writes.find(write => write.path.endsWith("/import-batches"))?.body).toMatchObject({ taxPreviewHash: "b".repeat(64) }); expect(base.unexpected).toEqual([]);
 });
 
+test("mixed import preview explains skipped rows and allows confirmation by keyboard", async ({ page }, info) => {
+  const base = await productFixture(page);
+  await taxFixture(page);
+  const root = `**/api/suppliers/${organizationId}`;
+  const invalidReason = "Проверьте налоговые условия строки";
+  const rows = [
+    { rowNumber: 2, rawData: { Код: "A", Название: "Пригодная строка", Цена: "10", Валюта: "KZT" } },
+    { rowNumber: 3, rawData: { Код: "B", Название: "Строка с ошибкой", Цена: "12", Валюта: "KZT" } },
+  ];
+  await page.route(`${root}/import-preview`, route => route.fulfill({ json: { headers: Object.keys(rows[0]!.rawData), rows } }));
+  const hash = "c".repeat(64);
+  await page.route(`${root}/import-tax-preview`, route => route.fulfill({ json: {
+    previewHash: hash, counts: { inherited: 1, individual: 0, unchanged: 0, errors: 1, unknown: 0 },
+    items: [
+      { rowNumber: 2, kind: "INHERITED", amountMinor: "1000", selection: taxDeclaration.selection, issue: null, offerId: null, offerVersion: null, priceId: null, variantId: id(4) },
+      { rowNumber: 3, kind: "ERROR", amountMinor: "1200", selection: null, issue: invalidReason, offerId: null, offerVersion: null, priceId: null, variantId: null },
+    ],
+  } }));
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.goto("/supplier/products/import");
+  await page.getByLabel("Таблица поставщика").setInputFiles({ name: "mixed.csv", mimeType: "text/csv", buffer: Buffer.from("Код,Название,Цена,Валюта\nA,Пригодная строка,10,KZT\nB,Строка с ошибкой,12,KZT") });
+  await page.getByRole("button", { name: "Настроить столбцы", exact: true }).click();
+  await choose(page, "НДС в цене файла", "Конечная цена с применимым НДС");
+  await page.getByRole("checkbox", { name: "Подтверждаю налоговые условия строк и формат цен этого прайса" }).check();
+  const preview = page.getByRole("button", { name: "Проверить данные", exact: true });
+  await expect(preview).toBeEnabled();
+  await preview.click();
+  await expect(page.getByText("Строки с ошибками будут пропущены. Их причины сохранятся в результате загрузки.")).toBeVisible();
+  await expect(page.getByRole("row").filter({ hasText: "Строка с ошибкой" })).toContainText(invalidReason);
+  await noOverflow(page);
+  await page.screenshot({ path: info.outputPath("mixed-import-preview-390.png"), fullPage: true });
+  const next = page.getByRole("button", { name: "Далее: подтверждение", exact: true });
+  await next.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("dl").filter({ hasText: "Будет пропущено" }).getByText("1", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Подтвердить и обработать", exact: true }).click();
+  await expect.poll(() => base.writes.find(write => write.path.endsWith("/import-batches"))?.body).toMatchObject({ taxPreviewHash: hash });
+  expect(base.unexpected).toEqual([]);
+});
+
 for (const width of [1440, 390]) test(`VAT buyer consent and immutable order breakdown ${width}`, async ({ page }, info) => {
   const base = await productFixture(page, ["order.create", "order.view", "document.view"]);
   await page.addInitScript(({ organizationId }) => sessionStorage.setItem("dentmarket:buyer-session", JSON.stringify({ capability: "BUYER", organizationId, sessionId: "22222222-2222-4222-8222-222222222222", accessToken: "vat-ui-fixture", accessTokenExpiresAt: Date.now() + 3600000 })), { organizationId });

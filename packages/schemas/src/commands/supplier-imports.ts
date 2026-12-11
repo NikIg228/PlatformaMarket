@@ -55,6 +55,12 @@ export type SupplierImportTaxPreviewInput = z.infer<typeof supplierImportTaxPrev
 
 export type SupplierImportTaxPreview = z.infer<typeof supplierImportTaxPreviewSchema>;
 
+export function importTaxPreviewIssue(item: SupplierImportTaxPreview["items"][number] | undefined): string | null {
+  if (item?.kind === "ERROR") return item.issue ?? "Проверьте данные строки импорта";
+  if (item?.kind === "UNKNOWN") return "Укажите налоговый режим нового предложения";
+  return null;
+}
+
 export const createImportBatchSchema = z.object({
   taxPreviewHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   sourceId: z.uuid(),
