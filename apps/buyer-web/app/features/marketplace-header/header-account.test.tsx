@@ -5,10 +5,11 @@ import type { CurrentSession } from "@marketplace/schemas/workspace-session";
 const state = vi.hoisted(() => ({
   slots: [] as unknown[],
   buyer: { ready: true, session: null as null | { organizationId: string; organizationDisplayName: string } },
-  personal: { ready: true, error: null as string | null, session: { user: { id: "user", displayName: "Nikita Dent" } } as null | { user: { id: string; displayName: string } } },
+  personal: { account: null as null | { id: string }, ready: true, error: false },
 }));
 vi.mock("react", async original => ({ ...await original<typeof import("react")>(), useState: () => [state.slots.shift(), vi.fn()] }));
 vi.mock("../../use-buyer-session", () => ({ useBuyerSession: () => state.buyer }));
+vi.mock("../personal-cart/personal-account", () => ({ usePersonalCartAccount: (enabled: boolean) => ({ ...state.personal, account: enabled ? state.personal.account : null }) }));
 vi.mock("../../public-links", () => ({ loginUrl: "/login" }));
 vi.mock("@marketplace/ui/loading-state", async () => {
   const { createElement } = await import("react");
@@ -29,7 +30,7 @@ function render(current: CurrentSession | null, { ready = true, error = "", show
 }
 beforeEach(() => {
   state.buyer = { ready: true, session: null };
-  state.personal = { ready: true, error: null, session: { user: { id: "user", displayName: "Nikita Dent" } } };
+  state.personal = { account: null, ready: true, error: false };
 });
 afterEach(() => vi.unstubAllGlobals());
 describe("catalog header cart", () => {
@@ -68,10 +69,13 @@ describe("account navigation follows verified workspace, independently of cart m
     expect(html).toContain('href="/login?returnTo=%2Fsupplier"');
     expect(html).not.toContain("Старая клиника");
   });
-  it("requires workspace login instead of a personal shopping account", () => {
+  it("opens the personal cart for a verified personal shopping account", () => {
+    state.personal.account = { id: "personal" };
     const html = render(null);
-    expect(html).toContain("Войти");
-    expect(html).not.toContain("/personal/cart");
+    expect(html).toContain('href="/personal/cart"');
+    expect(html).toContain("Жеке себет");
+    expect(html).not.toContain("%2Fclinic%2Fcart");
+    expect(render(session(["BUYER"]), { showClinicCart: true })).not.toContain("/personal/cart");
   });
   it("offers a choice for a dual-capability organization", () => {
     const html = render(session(["BUYER", "SUPPLIER"]));
@@ -92,7 +96,6 @@ describe("account navigation follows verified workspace, independently of cart m
     expect(render(current)).not.toContain("/personal/cart");
   });
   it("offers login to a signed-out visitor", () => {
-    state.personal.session = null;
     const html = render(null);
     expect(html).toContain("Войти"); expect(html).not.toContain("/personal/cart");
   });

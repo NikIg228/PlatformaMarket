@@ -20,6 +20,7 @@ vi.mock("react", async original => ({
   },
 }));
 vi.mock("../../use-buyer-session", () => ({ useBuyerSession: () => state.buyer }));
+vi.mock("../personal-cart/personal-account", () => ({ usePersonalCartAccount: () => ({ account: null, ready: true, error: false }) }));
 vi.mock("../../resilient-get", () => ({ resilientGet: state.get }));
 vi.mock("../../public-links", () => ({ loginUrl: "/login" }));
 vi.mock("@marketplace/ui/controls", () => ({ DmButton: "button" }));
