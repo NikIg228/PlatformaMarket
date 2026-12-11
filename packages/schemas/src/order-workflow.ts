@@ -55,6 +55,7 @@ export const orderWorkflowCommandSchema = z.discriminatedUnion("action", [
   z.object({ ...command, action: z.literal("SEND_RETURN_GOODS"), returnId: z.uuid() }),
   z.object({ ...command, action: z.literal("RECEIVE_RETURN_GOODS"), returnId: z.uuid() }),
   z.object({ ...command, action: z.literal("SEND_MANUAL_REFUND"), returnId: z.uuid(), documentId: z.uuid() }),
+  z.object({ ...command, action: z.literal("REPORT_MANUAL_REFUND_NOT_RECEIVED"), returnId: z.uuid() }),
   z.object({ ...command, action: z.literal("RECEIVE_MANUAL_REFUND"), returnId: z.uuid() }),
   z.object({ ...command, action: z.literal("REORDER") }),
   z.object({ ...command, action: z.literal("RECEIVE_SHIPMENT"), shipmentId: z.string().uuid(), items: z.array(z.object({ shipmentItemId: z.string().uuid(), deliveredQuantity: z.string().regex(/^\d{1,12}(\.\d{1,6})?$/) })).min(1).max(500) }),

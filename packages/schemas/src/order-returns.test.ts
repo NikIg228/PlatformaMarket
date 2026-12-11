@@ -11,4 +11,9 @@ describe("manual return contract", () => {
     expect(orderWorkflowCommandSchema.safeParse({ action: "SEND_MANUAL_REFUND", returnId: id, expectedVersion: 1, idempotencyKey: id }).success).toBe(false);
     expect(orderWorkflowCommandSchema.safeParse({ action: "RECEIVE_MANUAL_REFUND", returnId: id, expectedVersion: 1, idempotencyKey: id }).success).toBe(true);
   });
+  it("identifies the sent refund to dispute without accepting an amount", () => {
+    const report = { action: "REPORT_MANUAL_REFUND_NOT_RECEIVED", returnId: id, expectedVersion: 1, idempotencyKey: id };
+    expect(orderWorkflowCommandSchema.parse({ ...report, amountMinor: "1" })).toEqual(report);
+    expect(orderWorkflowCommandSchema.safeParse({ ...report, returnId: "invalid" }).success).toBe(false);
+  });
 });

@@ -64,6 +64,9 @@ export class OrderWorkflowService {
       this.prisma.orderPaidPart.findMany({ where: { supplierOrderId: order.id }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] }),
       platformaDeliveryProgress(this.prisma, order)]);
     const contactProfile = await this.prisma.organizationProfile.findUnique({ where: { organizationId: order.supplierOrganizationId }, select: { ...publicContactSelect, additionalContacts: true } });
+    const disputedRefundIds = new Set(workflowEvents.flatMap(({ action, details }) =>
+      action === "REPORT_MANUAL_REFUND_NOT_RECEIVED" && details && typeof details === "object" && "returnId" in details
+        ? [details.returnId] : []));
     return { orderId: order.id, order: { ...detail, payableAmountMinor: supplierOrderPayableMinor(order), items: items.map(({ reservation, ...item }) => item) }, supplierContacts: supplierOrderContacts(contactProfile), version: order.version, status: order.status, paymentStatus: order.paymentStatus, paymentChannel: paymentAllocation ? "CARD" : "BANK_TRANSFER", invoiceDocumentId: order.manualInvoiceDocumentId,
       claims: transferClaims.map(({ reviewPolicySnapshot, reviewStartedAt, reportedById, remindedAt, backupNotifiedAt, ...claim }) => claim),
       events: workflowEvents, reservationState: orderReservationState(order),
@@ -86,7 +89,7 @@ export class OrderWorkflowService {
       platformaDelivery,
       ...(testWaybillEnabled(order) ? { testWaybillSigning: true } : {}),
       reductions: reductions.map(({ itemsSnapshot, ...value }) => ({ ...value, items: itemsSnapshot })),
-      returns: returns.map(({ itemsSnapshot, ...value }) => ({ ...value, items: itemsSnapshot })) };
+      returns: returns.map(({ itemsSnapshot, ...value }) => ({ ...value, items: itemsSnapshot, refundDisputed: disputedRefundIds.has(value.id) })) };
   }
 
   async execute(orderId: string, input: OrderWorkflowCommand, context: SupplierActorContext) {

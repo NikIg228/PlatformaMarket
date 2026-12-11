@@ -9,9 +9,11 @@ import { manualPaymentSummary, partialCancellationRefundMinor } from "./manual-p
 import { assertShipmentLotsUsable, lockInventoryBalances, lotIsUsable } from "../inventory/lot-eligibility";
 import { calculateLineTotal } from "./commerce-rules";
 import { refreshFulfillmentStatus } from "../logistics/order-fulfillment-state";
+import { operatorAudience } from "../support/conversation-review";
 
 export const manualReturnActions = ["REQUEST_RETURN", "DECLARE_LATE_REFUND", "DECIDE_RETURN", "WITHDRAW_PARTIAL_CANCELLATION", "CONFIRM_PICKUP_RESUMPTION",
-  "PROPOSE_PICKUP_DEFECT_REDUCTION", "DECIDE_PICKUP_DEFECT_REDUCTION", "SEND_RETURN_GOODS", "RECEIVE_RETURN_GOODS", "SEND_MANUAL_REFUND", "RECEIVE_MANUAL_REFUND"];
+  "PROPOSE_PICKUP_DEFECT_REDUCTION", "DECIDE_PICKUP_DEFECT_REDUCTION", "SEND_RETURN_GOODS", "RECEIVE_RETURN_GOODS", "SEND_MANUAL_REFUND", "RECEIVE_MANUAL_REFUND",
+  "REPORT_MANUAL_REFUND_NOT_RECEIVED"];
 const lines = returnLineSchema.array();
 type ReturnLine = ReturnType<typeof returnLineSchema.parse>;
 type CancellationReservation = NonNullable<Order["items"][number]["reservation"]>;
@@ -280,6 +282,25 @@ export async function manualReturn(tx: Prisma.TransactionClient, order: Order, i
     if (!await tx.uploadAsset.findFirst({ where: { storageKey: doc.storageKey!, organizationId: order.supplierOrganizationId, checksumSha256: doc.checksumSha256 ?? "", status: "CLEAN" } })) fail("Файл квитанции не прошёл проверку.");
     if (returns.some(value => value.refundDocumentId === doc.id) || order.transferClaims.some(value => value.documentId === doc.id)) fail("Эта квитанция уже использована.");
     await tx.orderManualReturn.update({ where: { id: current.id }, data: { status: "REFUND_SENT", refundDocumentId: doc.id, refundSentAt: now } });
+  } else if (input.action === "REPORT_MANUAL_REFUND_NOT_RECEIVED") {
+    if (current.status !== "REFUND_SENT" || !current.refundDocumentId || !current.refundSentAt)
+      fail("Сообщить о непоступлении можно после отправки возврата поставщиком.");
+    const number = `MANUAL-REFUND-${current.id}`;
+    if (await tx.supportTicket.findUnique({ where: { number }, select: { id: true } }))
+      fail("Возврат уже передан оператору Market на сверку.");
+    const subject = `Клиника не получила возврат по заказу ${order.orderNumber}`;
+    const description = `Клиника сообщила, что возврат на сумму ${current.amountMinor.div(100).toFixed(2)} ${current.currency} не поступил. Проверьте квитанцию поставщика и уточните поступление денег у клиники.`;
+    const ticket = await tx.supportTicket.create({ data: { number, organizationId: order.buyerOrganizationId,
+      requesterId: context.actorId, category: "MANUAL_REFUND_NOT_RECEIVED", priority: "HIGH", subject, description, createdAt: now } });
+    await tx.supportLink.createMany({ data: [
+      { ticketId: ticket.id, entityType: "SupplierOrder", entityId: order.id, label: order.orderNumber },
+      { ticketId: ticket.id, entityType: "Document", entityId: current.refundDocumentId, label: "Квитанция возврата" },
+    ] });
+    await tx.supportMessage.create({ data: { ticketId: ticket.id, authorId: context.actorId, body: description } });
+    await tx.auditLog.create({ data: { ...context, action: "support.ticket.created", entityType: "SupportTicket",
+      entityId: ticket.id, after: { number, category: ticket.category, orderId: order.id, returnId: current.id, documentId: current.refundDocumentId } } });
+    await tx.outboxEvent.create({ data: { aggregateType: "SupportTicket", aggregateId: ticket.id, eventType: "SupportTicketCreated",
+      payload: { ticketId: ticket.id, orderId: order.id, organizationId: order.buyerOrganizationId, ...await operatorAudience(tx) } } });
   } else if (input.action === "RECEIVE_MANUAL_REFUND") {
     if (current.status !== "REFUND_SENT") fail("Поставщик ещё не подтвердил отправку денег.");
     await tx.orderManualReturn.update({ where: { id: current.id }, data: { status: "REFUND_RECEIVED", refundReceivedAt: now } });

@@ -44,6 +44,9 @@ describe("business notification inbox", () => {
   it("does not equate a reported transfer or sent refund with received money", () => {
     expect(inboxPresentation({ ...base, eventType: "OrderWorkflowChanged", payload: { action: "REPORT_TRANSFER" } }).description).toContain("требует проверки");
     expect(inboxPresentation({ ...base, eventType: "OrderWorkflowChanged", payload: { action: "SEND_MANUAL_REFUND" } }).description).toContain("требует подтверждения");
+    expect(inboxPresentation({ ...base, eventType: "OrderWorkflowChanged", payload: { action: "REPORT_MANUAL_REFUND_NOT_RECEIVED" } })).toMatchObject({
+      category: "payments", title: "Клиника сообщила, что возврат не поступил",
+    });
     expect(inboxPresentation({ ...base, eventType: "OrderWorkflowChanged", payload: { action: "CONFIRM_TRANSFER" } }).description).toContain("подтверждённую поставщиком сумму");
   });
   it("links shipment to the order, not a made-up shipment route", () => {

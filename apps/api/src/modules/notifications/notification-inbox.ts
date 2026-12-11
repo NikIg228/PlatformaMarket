@@ -10,7 +10,7 @@ const allEvents = Object.values(notificationEvents).flat();
 const workflowCategories: Partial<Record<NotificationInboxItem["category"], string[]>> = {
   orders: ["ACCEPT_COMPOSITION", "CANCEL", "REORDER", "PROPOSE_PICKUP_DEFECT_REDUCTION", "DECIDE_PICKUP_DEFECT_REDUCTION", "PROPOSE_PICKUP_DEFECT_WAIT", "DECIDE_PICKUP_DEFECT_WAIT", "SECURE_PICKUP_DEFECT_STOCK", "PROPOSE_PICKUP_DEFECT_REPLACEMENT", "DECIDE_PICKUP_DEFECT_REPLACEMENT"],
   delivery: ["RECEIVE_SHIPMENT"],
-  payments: ["ISSUE_INVOICE", "REPORT_TRANSFER", "CONFIRM_TRANSFER", "RECORD_LATE_TRANSFER", "DECLARE_LATE_REFUND", "REQUEST_PAYMENT_DETAILS", "RECORD_TRANSFER_CHECK", "REQUEST_RETURN", "DECIDE_RETURN", "WITHDRAW_PARTIAL_CANCELLATION", "CONFIRM_PICKUP_RESUMPTION", "SEND_RETURN_GOODS", "RECEIVE_RETURN_GOODS", "SEND_MANUAL_REFUND", "RECEIVE_MANUAL_REFUND", "OPEN_PAYMENT_DISPUTE", "PROPOSE_PAYMENT_REDUCTION", "DECIDE_PAYMENT_REDUCTION"],
+  payments: ["ISSUE_INVOICE", "REPORT_TRANSFER", "CONFIRM_TRANSFER", "RECORD_LATE_TRANSFER", "DECLARE_LATE_REFUND", "REQUEST_PAYMENT_DETAILS", "RECORD_TRANSFER_CHECK", "REQUEST_RETURN", "DECIDE_RETURN", "WITHDRAW_PARTIAL_CANCELLATION", "CONFIRM_PICKUP_RESUMPTION", "SEND_RETURN_GOODS", "RECEIVE_RETURN_GOODS", "SEND_MANUAL_REFUND", "REPORT_MANUAL_REFUND_NOT_RECEIVED", "RECEIVE_MANUAL_REFUND", "OPEN_PAYMENT_DISPUTE", "PROPOSE_PAYMENT_REDUCTION", "DECIDE_PAYMENT_REDUCTION"],
 };
 function categoryWhere(category: NotificationInboxItem["category"]): Prisma.NotificationWhereInput {
   return { OR: [
@@ -77,6 +77,7 @@ const actions: Record<string, [string, string]> = {
   SEND_RETURN_GOODS: ["Товар отправлен обратно", "Проверьте сведения о возврате товара."],
   RECEIVE_RETURN_GOODS: ["Возвращённый товар получен", "Поставщик подтвердил получение товара."],
   SEND_MANUAL_REFUND: ["Поставщик сообщил об отправке возврата", "Получение денег ещё требует подтверждения клиники."],
+  REPORT_MANUAL_REFUND_NOT_RECEIVED: ["Клиника сообщила, что возврат не поступил", "Оператор Market проверит квитанцию и поступление денег."],
   RECEIVE_MANUAL_REFUND: ["Получение возврата подтверждено", "Клиника подтвердила получение денег."],
   OPEN_PAYMENT_DISPUTE: ["Открыт спор по переводу", "Посмотрите подробности и необходимые действия."],
   PROPOSE_PAYMENT_REDUCTION: ["Предложено уменьшение заказа", "Проверьте новый состав и сумму до согласования."],

@@ -20,7 +20,7 @@ export async function verifyOrderReturns({ prisma, workflow, cases, pickup, crea
   };
   const prepare = async shipment => { for (const state of ["PLANNED", "PACKING", "READY"]) await transit(shipment, state); };
   const send = async shipment => { await prepare(shipment); await transit(shipment, "DISPATCHED"); };
-  const refund = async (value, record) => {
+  const refund = async (value, record, afterSend) => {
     const recipient = value.buyerContext ?? buyerContext;
     await reject(() => execute(value, { action: "RECEIVE_MANUAL_REFUND", returnId: record.id }, recipient), 409, "Receipt before sent");
     const badProof = await proof(value, record.amountMinor.toString(), recipient.organizationId);
@@ -28,6 +28,7 @@ export async function verifyOrderReturns({ prisma, workflow, cases, pickup, crea
     const doc = await proof(value, record.amountMinor.toString(), supplierContext.organizationId);
     await execute(value, { action: "SEND_MANUAL_REFUND", returnId: record.id, documentId: doc.id });
     assert((await latestReturn(value)).status === "REFUND_SENT", "Supplier fabricated refund receipt");
+    await afterSend?.(doc);
     await reject(() => execute(value, { action: "RECEIVE_MANUAL_REFUND", returnId: record.id }), 403, "Supplier received own refund");
     const receive = await command(value, { action: "RECEIVE_MANUAL_REFUND", returnId: record.id });
     const results = await Promise.all([workflow.execute(value.order.id, receive, recipient), workflow.execute(value.order.id, receive, recipient)]);
@@ -335,7 +336,7 @@ export async function verifyOrderReturns({ prisma, workflow, cases, pickup, crea
   await verifyPickupReplacementExpiry({ prisma, read, createReplacementPickup, pickupShipment, prepare, transit, command,
     supplierContext, replacementOffer, request, reject, assert });
   await verifyExpiredPickupReduction({ prisma, read, createReplacementPickup, pickupShipment, prepare, send, readShipment,
-    transit, command, supplierContext, replacementOffer, request, execute, refund, proof, reject, assert });
+    transit, command, supplierContext, replacementOffer, request, execute, refund, proof, reject, assert, buyer });
 }
 
 async function verifyPickupReplacement({ prisma, read, createReplacementPickup, pickupShipment, prepare, send, readShipment, transit, command,
@@ -492,7 +493,7 @@ async function verifyPickupReplacementExpiry({ prisma, read, createReplacementPi
 }
 
 async function verifyExpiredPickupReduction({ prisma, read, createReplacementPickup, pickupShipment, prepare, send, readShipment,
-  transit, command, supplierContext, replacementOffer, request, execute, refund, proof, reject, assert }) {
+  transit, command, supplierContext, replacementOffer, request, execute, refund, proof, reject, assert, buyer }) {
   const { OrderProposalTimersService } = require("../../apps/api/dist/src/modules/commerce/order-proposal-timers.service.js");
   const timer = new OrderProposalTimersService(prisma);
   const seller = { userId: supplierContext.actorId, organizationId: supplierContext.organizationId };
@@ -546,7 +547,10 @@ async function verifyExpiredPickupReduction({ prisma, read, createReplacementPic
       await send(remaining);
       await execute(paid, { action: "RECEIVE_SHIPMENT", shipmentId: remaining.id,
         items: [{ shipmentItemId: remaining.items[0].id, deliveredQuantity: "2" }] }, paid.buyerContext);
-      await refund(paid, record);
+      const dispute = { action: "REPORT_MANUAL_REFUND_NOT_RECEIVED", returnId: record.id };
+      assert((await post(paid.purchaser, await command(paid, dispute))).status === 409, "Dispute reported before supplier sent money");
+      await refund(paid, record, doc => verifyRefundDispute({ prisma, read, command, request, post, paid, seller, buyer, dispute, doc, assert }));
+      assert((await post(paid.purchaser, await command(paid, dispute))).status === 409, "Dispute opened after buyer confirmed receipt");
       const proofAgain = await proof(paid, "150000", supplierContext.organizationId);
       await reject(() => execute(paid, { action: "SEND_MANUAL_REFUND", returnId: record.id, documentId: proofAgain.id }), 409, "A second refund can be started for a settled reduction");
       const final = await read(paid);
@@ -569,4 +573,47 @@ async function verifyExpiredPickupReduction({ prisma, read, createReplacementPic
     "Recovery changed stock, duplicated the existing operator ticket or lost the link to the expired offer");
   }
   console.log("P08 expired replacement to reduction: exact defect, continuous hold, clinic consent/refusal, two units issued and 1500 KZT refunded once PASS");
+}
+
+async function verifyRefundDispute({ prisma, read, command, request, post, paid, seller, buyer, dispute, doc, assert }) {
+  const orderId = paid.order.id;
+  const report = await command(paid, dispute);
+  const key = { number: `MANUAL-REFUND-${dispute.returnId}` };
+  const state = await read(paid);
+  assert(!state.returns[0].refundDisputed && !await prisma.supportTicket.findUnique({ where: key }), "Silence opened a dispute");
+  assert((await post(buyer, report)).status === 404 && (await post(seller, report)).status === 403, "Another party disputed the clinic refund");
+  assert((await post(paid.purchaser, { ...report, returnId: randomUUID() })).status === 409, "Dispute accepted a foreign return ID");
+
+  const failing = new Proxy(prisma, { get(target, key) {
+    if (key !== "$transaction") return Reflect.get(target, key);
+    return (callback, options) => target.$transaction(tx => callback(new Proxy(tx, { get(client, property) {
+      if (property !== "outboxEvent") return Reflect.get(client, property);
+      return { create: () => { throw new Error("Synthetic refund dispute outbox failure"); } };
+    } })), options);
+  } });
+  const { OrderWorkflowService } = require("../../apps/api/dist/src/modules/commerce/order-workflow.service.js");
+  const { AccessControlService } = require("../../apps/api/dist/src/modules/access-control/access-control.service.js");
+  let failure;
+  try { await new OrderWorkflowService(failing, new AccessControlService(prisma)).execute(orderId, report, paid.buyerContext); } catch (error) { failure = error; }
+  assert(failure?.message === "Synthetic refund dispute outbox failure" && !await prisma.supportTicket.findUnique({ where: key }) &&
+    (await read(paid)).version === state.version, "Dispute partially persisted after outbox failure");
+
+  const reports = await Promise.all([post(paid.purchaser, report), post(paid.purchaser, report)]);
+  assert(reports.every(value => value.status === 201 && value.body.eventId === reports[0].body.eventId), "Dispute did not replay under concurrency");
+  assert((await post(paid.purchaser, await command(paid, dispute))).status === 409, "Fresh key opened a second dispute");
+  const ticket = await prisma.supportTicket.findUniqueOrThrow({ where: key });
+  const links = await prisma.supportLink.findMany({ where: { ticketId: ticket.id } });
+  assert(ticket.category === "MANUAL_REFUND_NOT_RECEIVED" && ticket.status === "OPEN" && ticket.organizationId === paid.purchaser.organizationId &&
+    links.length === 2 && links.some(link => link.entityType === "SupplierOrder" && link.entityId === orderId) &&
+    links.some(link => link.entityType === "Document" && link.entityId === doc.id) &&
+    await prisma.outboxEvent.count({ where: { aggregateType: "SupportTicket", aggregateId: ticket.id, eventType: "SupportTicketCreated" } }) === 1,
+  "Expected one operator case with the order and original refund proof");
+  for (const identity of [paid.purchaser, seller]) {
+    const value = await request(`/supplier-orders/${orderId}/workflow`, { identity });
+    const [refund] = value.body.returns;
+    assert(value.status === 200 && refund.refundDisputed === true && refund.status === "REFUND_SENT" && refund.refundReceivedAt === null &&
+      refund.refundDocumentId === doc.id && refund.amountMinor === "150000" && value.body.paymentStatus === state.paymentStatus &&
+      value.body.order.subtotalAmountMinor === state.order.subtotalAmountMinor.toString(), "Dispute changed confirmed money, proof or order");
+  }
+  console.log("P08 T15 refund dispute: role and tenant boundaries, rollback, single case, proof links, concurrent replay, both parties still unconfirmed PASS");
 }

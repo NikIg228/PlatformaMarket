@@ -208,6 +208,7 @@ function ReturnCard(props: Props & { value: OrderReturn }) {
   const withdrawal = value.status === "WITHDRAWAL_REQUESTED" || value.status === "WITHDRAWN";
   const awaitingCancellation = cancellation && value.status === "REQUESTED";
   const awaitingRefund = (cancellation || defect) && value.status === "AGREED";
+  const refundOnReview = value.status === "REFUND_SENT" && value.refundDisputed;
   const acceptLabel = value.kind === "PARTIAL_CANCELLATION" ? "Согласовать частичную отмену и возврат"
     : value.kind === "CANCELLATION" ? "Подтвердить остановку заказа и возврат" : "Согласовать условия и сумму";
   const send = async () => {
@@ -228,6 +229,7 @@ function ReturnCard(props: Props & { value: OrderReturn }) {
   return <article style={{ borderBottom: "1px solid var(--colorNeutralStroke2)", paddingBottom: "var(--dm-space-4)", marginBottom: "var(--dm-space-4)" }}>
     <h3>{kindLabels[value.kind]}{withdrawal || defectPending || defectDeclined ? "" : ` · ${formatMoney(value.amountMinor, value.currency)}`}</h3>
     <p>{defectPending ? "Ожидает решения клиники. Выдача приостановлена." : awaitingRefund ? "Согласован. Ожидается отправка денег." : statusLabels[value.status]}</p><p>{value.reason}</p>
+    {refundOnReview ? <p role="status">Клиника сообщила, что деньги не поступили. Возврат на сверке у Market.</p> : null}
     {awaitingCancellation ? <p>Передача заказа приостановлена до решения поставщика.</p> : null}
     {withdrawal ? <p>Состав и оплата заказа сохранены. Возврат денег по этому запросу не требуется.</p> : null}
     {value.items.map(line => <p key={line.orderItemId}>{data.order.items.find(item => item.id === line.orderItemId)?.offer?.productVariant.product.canonicalName ?? "Товар"}: {defect
@@ -257,6 +259,11 @@ function ReturnCard(props: Props & { value: OrderReturn }) {
     {buyer && value.kind === "GOODS" && value.status === "AGREED" ? <DmButton disabled={busy || !canAct("SEND_RETURN_GOODS")} onClick={() => void perform({ action: "SEND_RETURN_GOODS", returnId: value.id })}>Подтвердить отправку товара обратно</DmButton> : null}
     {supplier && value.status === "GOODS_SENT" ? <><p>Подтверждайте получение только при совпадении количества и состояния с согласованным. При расхождении обратитесь в поддержку. Товар не возвращается в продажу автоматически.</p><DmButton disabled={busy || !canAct("RECEIVE_RETURN_GOODS")} onClick={() => void perform({ action: "RECEIVE_RETURN_GOODS", returnId: value.id })}>Подтвердить получение согласованного товара</DmButton></> : null}
     {hasRefundAction ? <><DmField label={{ htmlFor: fileId, children: "Квитанция возврата, PDF до 10 МБ" }}><DmFileInput id={fileId}  accept=".pdf,application/pdf" disabled={busy || uploading} onChange={event => { setFile(event.target.files?.[0] ?? null); upload.current = null; }} /></DmField><DmButton disabled={busy || uploading || !file || !canAct("SEND_MANUAL_REFUND")} onClick={() => void send()}>Приложить квитанцию отправленного возврата</DmButton></> : null}
-    {buyer && value.status === "REFUND_SENT" ? <><DmCheckbox checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} label="Деньги в указанной сумме поступили на счёт клиники" /><DmButton disabled={busy || !confirmed || !canAct("RECEIVE_MANUAL_REFUND")} onClick={() => void perform({ action: "RECEIVE_MANUAL_REFUND", returnId: value.id })}>Подтвердить получение возврата</DmButton></> : null}
+    {buyer && value.status === "REFUND_SENT" ? <div style={{ display: "grid", justifyItems: "start", gap: "var(--dm-space-2)" }}>
+      <DmCheckbox checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} label="Деньги в указанной сумме поступили на счёт клиники" />
+      <DmButton disabled={busy || !confirmed || !canAct("RECEIVE_MANUAL_REFUND")} onClick={() => void perform({ action: "RECEIVE_MANUAL_REFUND", returnId: value.id })}>Подтвердить получение возврата</DmButton>
+      {!refundOnReview && canAct("REPORT_MANUAL_REFUND_NOT_RECEIVED") ?
+        <DmButton disabled={busy || confirmed} onClick={() => void perform({ action: "REPORT_MANUAL_REFUND_NOT_RECEIVED", returnId: value.id })}>Деньги не поступили</DmButton> : null}
+    </div> : null}
   </article>;
 }

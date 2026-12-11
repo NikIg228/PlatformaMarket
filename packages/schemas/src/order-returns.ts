@@ -12,5 +12,6 @@ export const orderReturnSchema = z.object({ id: z.uuid(), supplierOrderId: z.uui
   reason: z.string(), decisionReason: z.string().nullable(), amountMinor: z.string(), currency: z.string(), items: z.array(returnLineSchema.extend({ previousQuantity: z.string().optional(), remainingQuantity: z.string().optional() })),
   requestedById: z.uuid(), createdAt: z.string(), decidedAt: z.string().nullable(), goodsSentAt: z.string().nullable(), goodsReceivedAt: z.string().nullable(),
   refundDocumentId: z.uuid().nullable(), refundSentAt: z.string().nullable(), refundReceivedAt: z.string().nullable(),
+  refundDisputed: z.boolean().optional(),
 });
 export type OrderReturn = z.infer<typeof orderReturnSchema>;

@@ -129,6 +129,7 @@ Object.assign(labels, {
   SEND_RETURN_GOODS: "Клиника отправила товар обратно",
   RECEIVE_RETURN_GOODS: "Поставщик получил возвращённый товар",
   SEND_MANUAL_REFUND: "Поставщик сообщил об отправке денег",
+  REPORT_MANUAL_REFUND_NOT_RECEIVED: "Клиника сообщила, что возврат не поступил",
   RECEIVE_MANUAL_REFUND: "Клиника подтвердила получение возврата",
   REORDER: "Создана корзина для повторной закупки",
 });
