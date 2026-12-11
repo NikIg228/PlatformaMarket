@@ -38,7 +38,7 @@ describe("commission settlement workbook", () => {
     expect(totals.get("Нераспределённое поступление")).toBe(1000);
     const receipts = workbook.getWorksheet("Поступления")!;
     expect(receipts.rowCount).toBe(2);
-    expect(receipts.getRow(2).values).toEqual([, "receipt", receivedAt, 3000]);
+    expect([1, 2, 3].map(column => receipts.getCell(2, column).value)).toEqual(["receipt", receivedAt, 3000]);
     expect(workbook.getWorksheet("Поздние возвраты")!.rowCount).toBe(1);
   });
 
@@ -54,7 +54,7 @@ describe("commission settlement workbook", () => {
     expect(totals.get("Осталось оплатить")).toBe("Требуется сверка");
     expect(totals.get("Кредитовый остаток")).toBe("Требуется сверка");
     const returned = workbook.getWorksheet("Поздние возвраты")!.getRow(2);
-    expect(returned.values).toEqual([, "return", orderNumber, receivedAt, -1.03]);
+    expect([1, 2, 3, 4].map(column => returned.getCell(column).value)).toEqual(["return", orderNumber, receivedAt, -1.03]);
     expect(returned.getCell(2).type).toBe(ExcelJS.ValueType.String);
   });
 });
