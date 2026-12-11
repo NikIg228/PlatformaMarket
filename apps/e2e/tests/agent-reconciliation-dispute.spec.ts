@@ -101,9 +101,24 @@ test("R6.2: сервер хранит результат пробной ЭЦП �
     expect(await db.agentReconciliationDraft.findUniqueOrThrow({ where: key })).toEqual(initial);
     const restored = await browser.newContext({ baseURL });
     try {
-      await login(restored.request, actor);
+      const restoredHeaders = await login(restored.request, actor);
       const read = agentReconciliationSchema.parse(await (await restored.request.get(readPath)).json());
       expect(read).toMatchObject({ rows, rateStatus: "UNAPPROVED", testSignatureStatus: "VERIFIED", testSignatureReceipt: receipt });
+      const expiredPreparation = await restored.request.post(verifyPath, { data: sent, headers: restoredHeaders });
+      expect(expiredPreparation.status()).toBe(409);
+      const refreshed = await restored.request.post(preparePath, { data: { expectedAccountId: actor }, headers: restoredHeaders });
+      expect(refreshed.status()).toBe(201);
+      const { pdfBase64: refreshedPdf, ...refreshedProof } = await refreshed.json();
+      expect(Buffer.from(refreshedPdf, "base64")).toEqual(original);
+      expect(refreshedProof.proof).not.toBe(sent.proof);
+      const recovered = await restored.request.post(verifyPath, {
+        data: { ...refreshedProof, expectedAccountId: actor, cmsBase64 }, headers: restoredHeaders,
+      });
+      expect(recovered.status()).toBe(201);
+      expect(await recovered.json()).toEqual(receipt);
+      expect(await db.agentReconciliationTestSignature.findUniqueOrThrow({ where: key })).toEqual(evidence);
+      expect(await db.auditLog.count({ where: { actorId: actor, action: "agent.reconciliation.test_signature_verified" } })).toBe(1);
+      expect(await db.agentReconciliationDraft.findUniqueOrThrow({ where: key })).toEqual(initial);
       const freshPage = await restored.newPage();
       await freshPage.goto("/personal/agent");
       await freshPage.getByLabel("Расчётный месяц").fill(month);

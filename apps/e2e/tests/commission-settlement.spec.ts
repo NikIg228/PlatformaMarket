@@ -559,6 +559,35 @@ test("П35: банковские поступления, зачёт, выгру�
     } finally {
       await otherOperatorPage.close();
     }
+
+    const mixed = await issueCommissionInvoice(returnMonth, 1_200_000n, "MIXED");
+    expect(mixed).toMatchObject({ invoiceMinor: "200000" });
+    const review = await settlement(operator, operatorUrl, original.id);
+    expect(review).toMatchObject({
+      accruedAfterReturnsMinor: null, debtMinor: null, returnCreditMinor: null,
+      usedReturnCreditMinor: "1000000", confirmedPayments: reconciled.confirmedPayments, lateReturns: [],
+    });
+    expect(await settlement(supplier, root, original.id)).toEqual(review);
+    const denied = await api(operator, creditPath, { sourcePackageId: original.id, amountMinor: "1", idempotencyKey: randomUUID() }, 409);
+    expect(denied.message).toBe("Кредитовый остаток требует сверки или относится к более позднему периоду");
+    await api(operator, `${root}/operator/${original.id}/correct`, { expectedRevision: 1, reason: "Требуется сверка смешанного месяца" }, 409);
+    await Promise.all([reloadOperator(), reloadSupplier()]);
+    for (const view of views) {
+      await expect(amount(view, "Комиссия с учётом поздних возвратов")).toHaveText("Требуется сверка");
+      await expect(amount(view, "Осталось оплатить")).toHaveText("Требуется сверка");
+      await expect(amount(view, "Подтверждено по банку")).toHaveText(money("10 000"));
+      await expect(amount(view, "Использовано из кредитового остатка")).toHaveText(money("10 000"));
+    }
+    await expect(operatorItem.getByText("Исправление комплекта после зачёта требует отдельной сверки.")).toBeVisible();
+    await expect(operatorItem.getByRole("button", { name: "Выпустить исправление" })).toHaveCount(0);
+    expect(await settlement(operator, targetOperatorUrl, target.id)).toEqual(balances);
+    expect(await settlement(supplier, root, target.id)).toEqual(balances);
+    expect(await db.commissionCreditApplication.count({ where: { sourcePackageId: original.id } })).toBe(1);
+    expect(await db.commissionPackageRevision.count({ where: { periodId: sourcePeriod.id } })).toBe(1);
+    const archivedAfterReview = await request.get(invoicePath, { headers: { authorization: `Bearer ${supplier.accessToken}` } });
+    expect(archivedAfterReview.status()).toBe(200);
+    expect(createHash("sha256").update(await archivedAfterReview.body()).digest("hex")).toBe(originalChecksum);
+    console.log(`${order.orderNumber}: mixed return month moved source to review, preserving the original PDF, receipts and one credit application`);
   } finally {
     const periods = { supplierOrganizationId: supplier.organizationId };
     const revisions = await db.commissionPackageRevision.findMany({ where: { period: periods }, select: { id: true, notificationId: true } });

@@ -9,6 +9,7 @@ describe.skipIf(!process.env.POSTGRES_TEST_DATABASE_URL)("payment webhook recove
   let db: PrismaClient;
   let providerId: string;
   let organizationId: string;
+  let cardMerchantId: string;
   const code = `WEBHOOK_TEST_${randomUUID().replaceAll("-", "")}`.toUpperCase();
   const secret = randomUUID();
   const service = (client = db) => new PaymentWebhooksService(client as PrismaService,
@@ -50,9 +51,11 @@ describe.skipIf(!process.env.POSTGRES_TEST_DATABASE_URL)("payment webhook recove
       (!hostedCi && !["/dentmarket_audit_20260914", "/market_cdek_local_20261118"].includes(target.pathname)) ||
       process.env.NODE_ENV === "production") throw new Error("Disposable local payment test database required");
     db = new PrismaClient({ datasourceUrl: target.toString() });
-    providerId = (await db.paymentProvider.create({ data: { code, name: "Synthetic webhook recovery", capabilities: {} } })).id;
+    providerId = (await db.paymentProvider.create({ data: { code, name: "Synthetic webhook recovery", capabilities: { supports_partial_refund: true } } })).id;
     organizationId = (await db.organization.create({ data: { legalName: "Webhook test", displayName: "Webhook test",
       bin: String(randomInt(100_000_000_000, 999_999_999_999)), commerceDataset: "TEST" } })).id;
+    cardMerchantId = (await db.paymentMerchantAccount.create({ data: { providerId, organizationId, onboardingStatus: "ACTIVE",
+      verificationStatus: "VERIFIED", payoutStatus: "READY", capabilities: {} } })).id;
     process.env[`PAYMENT_WEBHOOK_SECRET_${code}`] = secret;
   });
   afterAll(async () => { delete process.env[`PAYMENT_WEBHOOK_SECRET_${code}`]; await db?.$disconnect(); });
@@ -200,9 +203,7 @@ describe.skipIf(!process.env.POSTGRES_TEST_DATABASE_URL)("payment webhook recove
     expect(await db.paymentReconciliationEntry.findFirst({ where: { providerId, externalRef: external } })).toMatchObject({ status: "RESOLVED" });
   });
   it("reconciles the early signed card webhook after the original capture call returns", async () => {
-    const merchant = await db.paymentMerchantAccount.create({ data: { providerId, organizationId, onboardingStatus: "ACTIVE",
-      verificationStatus: "VERIFIED", payoutStatus: "READY", capabilities: {} } });
-    const f = await fixture(merchant.id);
+    const f = await fixture(cardMerchantId);
     const bankRef = randomUUID();
     const payload = { id: randomUUID(), transactionId: bankRef, status: "SUCCEEDED" };
     let adapterCalled!: () => void, releaseReply!: () => void;
@@ -369,6 +370,64 @@ describe.skipIf(!process.env.POSTGRES_TEST_DATABASE_URL)("payment webhook recove
     expect((await db.paymentIntent.findUniqueOrThrow({ where: { id: f.intent.id } })).status).toBe("REFUNDED");
     expect((await db.paymentAllocation.findUniqueOrThrow({ where: { id: f.allocation.id } })).refundedAmountMinor.toString()).toBe("1000");
     expect(await db.financialLedgerEntry.count({ where: { referenceId: f.intent.id } })).toBe(4);
+  });
+  it("books a pending partial card refund only after the signed confirmation", async () => {
+    const f = await fixture(cardMerchantId);
+    const refundBankRef = randomUUID();
+    const adapter = {
+      capture: vi.fn().mockResolvedValue({ status: "SUCCEEDED", externalId: randomUUID(), data: {} }),
+      refund: vi.fn().mockResolvedValue({ status: "PENDING", externalId: refundBankRef, data: {} }),
+    };
+    const settlement = new PaymentSettlementService(db as PrismaService, { resolve: () => ({ adapter, context: {} }) } as never,
+      { assertActive: async () => undefined } as never);
+    const supplier = { organizationId, actorId: randomUUID() };
+    const command = { amountMinor: 400, reason: "Synthetic partial refund", idempotencyKey: randomUUID() };
+    const replayAsNew = (amountMinor: number) => ({ ...command, amountMinor, idempotencyKey: randomUUID() });
+    const ledgerWhere = { referenceType: "PaymentIntent", referenceId: f.intent.id };
+    const outbox = { eventType: "RefundCompleted" };
+    const paid = await settlement.capture(f.intent.id, { idempotencyKey: randomUUID() }, supplier);
+    const paidOrder = await db.supplierOrder.findUniqueOrThrow({ where: { id: f.order.id } });
+    await expect(settlement.refund(f.allocation.id, command, { ...supplier, organizationId: randomUUID() })).rejects.toMatchObject({ status: 403 });
+    const pending = await settlement.refund(f.allocation.id, command, supplier);
+    expect(pending).toMatchObject({ status: "PROCESSING", externalRefundId: refundBankRef, completedAt: null });
+    expect((await settlement.refund(f.allocation.id, command, supplier)).id).toBe(pending.id);
+    for (const changed of [{ amountMinor: 500 }, { reason: "Different reason" }, { supplierOrderItemId: randomUUID() }, { quantity: 1 }]) {
+      await expect(settlement.refund(f.allocation.id, { ...command, ...changed }, supplier)).rejects.toMatchObject({ status: 409 });
+    }
+    await expect(settlement.refund(f.allocation.id, replayAsNew(600), supplier)).rejects.toMatchObject({ status: 409 });
+    const refundTx = await db.paymentTransaction.findUniqueOrThrow({ where: { id: pending.paymentTransactionId! } });
+    expect(refundTx).toMatchObject({ type: "REFUND", parentTransactionId: paid.transactions[0].id, providerId, status: "PROCESSING" });
+    expect(refundTx.amountMinor.toString()).toBe("400");
+
+    const webhook = service();
+    expect(await webhook.receive(code, ...signed({ id: randomUUID(), transactionId: refundBankRef, status: "PROCESSING" }))).toMatchObject({ status: "PROCESSED" });
+    expect(await db.supplierOrder.findUniqueOrThrow({ where: { id: f.order.id } })).toEqual(paidOrder);
+    expect((await db.paymentAllocation.findUniqueOrThrow({ where: { id: f.allocation.id } })).refundedAmountMinor.toString()).toBe("0");
+    const payout = () => db.payout.findFirstOrThrow({ where: { paymentAllocationId: f.allocation.id } });
+    expect((await payout()).amountMinor.toString()).toBe("1000");
+    expect(await db.outboxEvent.count({ where: { ...outbox, aggregateId: pending.id } })).toBe(0);
+    expect(await db.financialLedgerEntry.count({ where: ledgerWhere })).toBe(1);
+
+    const event = { id: randomUUID(), transactionId: refundBankRef, status: "SUCCEEDED" };
+    expect(await webhook.receive(code, ...signed(event))).toMatchObject({ status: "PROCESSED", duplicate: false });
+    expect(await service().receive(code, ...signed(event))).toMatchObject({ status: "PROCESSED", duplicate: true });
+    expect(await webhook.receive(code, ...signed({ ...event, id: randomUUID() }))).toMatchObject({ status: "PROCESSED" });
+    const completed = await settlement.refund(f.allocation.id, command, supplier);
+    expect(completed).toMatchObject({ id: pending.id, status: "COMPLETED", completedAt: expect.any(Date) });
+    await expect(settlement.refund(f.allocation.id, { ...command, amountMinor: 500 }, supplier)).rejects.toMatchObject({ status: 409 });
+    await expect(settlement.refund(f.allocation.id, replayAsNew(601), supplier)).rejects.toThrow("Refund exceeds the remaining captured allocation amount");
+    const allocation = await db.paymentAllocation.findUniqueOrThrow({ where: { id: f.allocation.id } });
+    expect(allocation.refundedAmountMinor.toString()).toBe("400");
+    expect(allocation.status).toBe("PARTIALLY_REFUNDED");
+    expect(await db.supplierOrder.findUniqueOrThrow({ where: { id: f.order.id } })).toMatchObject({
+      status: "PAID", paymentStatus: "PARTIALLY_REFUNDED", version: paidOrder.version + 1,
+    });
+    expect((await payout()).amountMinor.toString()).toBe("600");
+    const ledger = await db.financialLedgerEntry.findMany({ where: ledgerWhere });
+    expect(ledger.map(row => row.amountMinor.toString()).sort()).toEqual(["1000", "400"]);
+    expect(await db.outboxEvent.count({ where: { ...outbox, aggregateId: pending.id } })).toBe(1);
+    expect(await db.refund.count({ where: { paymentAllocationId: f.allocation.id } })).toBe(1);
+    expect(adapter.refund).toHaveBeenCalledTimes(1);
   });
   it("rejects void after captured funds without undoing payment", async () => {
     const f = await fixture(), capture = await f.transaction("CAPTURE"), cancel = await f.transaction("VOID");

@@ -5,6 +5,7 @@ import type { OrderProposalDraft } from "@marketplace/schemas";
 import { AccessControlService } from "../access-control/access-control.service";
 import { OrderProposalsService } from "./order-proposals.service";
 import { OrderProposalTimersService } from "./order-proposal-timers.service";
+import { OrderWorkflowService } from "./order-workflow.service";
 import { ReservationExpiryService } from "../inventory/reservation-expiry.service";
 import { InventoryService } from "../inventory/inventory.service";
 import { OrderPaymentService } from "../payments/order-payment.service";
@@ -35,7 +36,7 @@ it.skipIf(!process.env.POSTGRES_TEST_DATABASE_URL)("proposal PostgreSQL: immutab
     expect((await db.$queryRaw<{ name: string }[]>`SELECT current_database() AS name`)[0].name).toBe(database);
     await db.organization.createMany({ data: organizations.map(id => ({ id, legalName: "Synthetic proposal", displayName: "Synthetic proposal", bin: String(randomInt(100_000_000_000, 999_999_999_999)), status: "ACTIVE" })) });
     await db.user.createMany({ data: actors.map(id => ({ id, email: `${id}@proposal.test.invalid`, displayName: "Synthetic proposal", status: "ACTIVE" })) });
-    for (const [actor, codes] of [[supplier, ["order.confirm"]], [buyer, ["order.approve", "payment.view"]], [foreign, ["order.approve"]]] as const) {
+    for (const [actor, codes] of [[supplier, ["order.confirm"]], [buyer, ["order.approve", "order.create", "payment.view"]], [foreign, ["order.approve", "order.create"]]] as const) {
       const role = await db.role.create({ data: { organizationId: actor.organizationId, code: randomUUID(), name: "Synthetic proposal",
         permissions: { create: codes.map(code => ({ permission: { connect: { code } } })) } } });
       await db.organizationMembership.create({ data: { userId: actor.actorId, organizationId: actor.organizationId, status: "ACTIVE", roles: { create: { roleId: role.id } } } });
@@ -121,6 +122,27 @@ it.skipIf(!process.env.POSTGRES_TEST_DATABASE_URL)("proposal PostgreSQL: immutab
     expect((await db.supplierOrderItem.findUniqueOrThrow({ where: { id: giftId } })).giftForItemId).toBe(itemId);
     expect((await current()).subtotalAmountMinor.toString()).toBe("360");
     expect((await db.inventoryBalance.findUniqueOrThrow({ where: { id: balanceId } })).quantityReserved.toString()).toBe("5");
+    const reorderRollback = new Error("Rollback synthetic reorder fixtures");
+    await expect(db.$transaction(async tx => {
+      const client = new Proxy(tx, { get(target, key) {
+        if (key === "$transaction") return (work: (unit: Prisma.TransactionClient) => Promise<unknown>) => work(tx);
+        return Reflect.get(target, key);
+      } });
+      await tx.cart.update({ where: { id: cartId }, data: { status: "CHECKED_OUT" } });
+      const delivered = await tx.supplierOrder.update({ where: { id: orderId }, data: { status: "DELIVERED", paymentStatus: "PAID" } });
+      const orderWorkflow = new OrderWorkflowService(client as never, new AccessControlService(db as never),
+        {} as never, {} as never, {} as never, {} as never);
+      const reorder = { action: "REORDER" as const, expectedVersion: delivered.version, idempotencyKey: randomUUID() };
+      await expect(orderWorkflow.execute(orderId, reorder, foreign)).rejects.toMatchObject({ status: 404 });
+      const result = await orderWorkflow.execute(orderId, reorder, buyer);
+      expect(await orderWorkflow.execute(orderId, reorder, buyer)).toEqual(result);
+      const repeated = await tx.cart.findUniqueOrThrow({ where: { id: result.cartId }, include: { items: true } });
+      expect(repeated.buyerOrganizationId).toBe(buyer.organizationId);
+      expect(repeated.items).toEqual([expect.objectContaining({ offerId, quantity: new Prisma.Decimal(4),
+        unitPriceMinor: new Prisma.Decimal(90), totalPriceMinor: new Prisma.Decimal(360) })]);
+      expect(await tx.outboxEvent.count({ where: { aggregateId: repeated.id, eventType: "OrderReordered" } })).toBe(1);
+      throw reorderRollback;
+    })).rejects.toBe(reorderRollback);
     const timerDraft = (await domain.get(orderId, buyer)).agreed!.proposal;
     timerDraft.lines[0].quantity = "4";
     const timerStart = new Date("2026-11-17T16:00:00Z");
@@ -276,6 +298,23 @@ it.skipIf(!process.env.POSTGRES_TEST_DATABASE_URL)("proposal PostgreSQL: immutab
     const allocation = await db.paymentAllocation.findUniqueOrThrow({ where: { activeSupplierOrderId: orderId } });
     expect(allocation.paymentIntentId).toBe(payment.paymentIntentId);
     expect(allocation.grossAmountMinor.toString()).toBe(amount);
+
+    const held = await db.inventoryReservation.findMany({ where: { status: "ACTIVE", supplierOrderItem: { supplierOrderId: orderId } }, orderBy: { id: "asc" } });
+    expect(held.length).toBeGreaterThan(0);
+    const inventoryDeadline = new Date(Math.min(...held.map(reservation => +reservation.expiresAt)));
+    const cardIntent = await db.paymentIntent.findUniqueOrThrow({ where: { id: payment.paymentIntentId } });
+    expect(cardIntent.expiresAt).toBeInstanceOf(Date);
+    const bothExpired = new Date(Math.max(...held.map(reservation => +reservation.expiresAt), +cardIntent.expiresAt!) + 1);
+    expect(await expiry.expireOrder(orderId, inventoryDeadline)).toBe(false);
+    expect(await expiry.expireBatch(bothExpired, 25, supplier.organizationId)).toEqual({ orders: 0, standalone: 0 });
+    expect(await expiry.expireOrder(orderId, bothExpired)).toBe(false);
+    expect(await current()).toEqual(onReview);
+    expect(await db.inventoryReservation.findMany({ where: { id: { in: held.map(reservation => reservation.id) } }, orderBy: { id: "asc" } })).toEqual(held);
+    expect(await db.inventoryBalance.findUniqueOrThrow({ where: { id: balanceId } })).toEqual(stock);
+    vi.setSystemTime(bothExpired);
+    await expect(card(db).start(orderId, start(onReview.version), buyer)).rejects.toThrow("Срок оплаты истёк");
+    expect(sessions.createSession).toHaveBeenCalledTimes(1);
+    expect(await db.paymentIntent.count({ where: { providerId } })).toBe(1);
 
     const rollback = new Error("Rollback synthetic capture and immutable ledger records");
     await expect(db.$transaction(async tx => {

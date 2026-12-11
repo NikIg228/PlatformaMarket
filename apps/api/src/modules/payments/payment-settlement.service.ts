@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import type { AuthorizePaymentInput, CancelPaymentIntentInput, CapturePaymentInput, CreateRefundInput, PaymentOperationsQueryInput, PaymentReconciliationImportInput, ProcessPayoutInput } from "@marketplace/schemas";
-import { Prisma, type PaymentTransactionType } from "@prisma/client";
+import { Prisma, type PaymentTransactionType, type Refund } from "@prisma/client";
 import { PrismaService } from "../../platform/prisma/prisma.service";
 import type { SupplierActorContext } from "../suppliers/supplier-access.service";
 import { PaymentAdapterRegistry } from "./adapters/payment-adapter-registry.service";
@@ -358,16 +358,23 @@ export class PaymentSettlementService {
     return this.get(paymentIntentId, context);
   }
 
+  private refundReplay(refund: Refund, allocationId: string, input: CreateRefundInput) {
+    if (refund.paymentAllocationId !== allocationId) throw new ConflictException("Refund key belongs to another allocation");
+    const sameQuantity = input.quantity == null ? refund.quantity === null : refund.quantity?.eq(input.quantity);
+    if (!refund.amountMinor.eq(input.amountMinor) || refund.reason !== input.reason ||
+      refund.supplierOrderItemId !== (input.supplierOrderItemId ?? null) || !sameQuantity) {
+      throw new ConflictException("Refund key was already used with different data");
+    }
+    return refund;
+  }
+
   async refund(allocationId: string, input: CreateRefundInput, context: SupplierActorContext) {
     requireExternalIntegrations();
     const allocation = await this.prisma.paymentAllocation.findUnique({ where: { id: allocationId }, include: { paymentIntent: { include: { provider: true } }, supplierOrder: true, refunds: { where: { status: "COMPLETED" } }, payouts: true } });
     if (!allocation) throw new NotFoundException("Payment allocation not found");
     if (allocation.recipientOrganizationId !== context.organizationId && !(await this.isOperator(context.organizationId))) throw new ForbiddenException("Refund belongs to another supplier");
     const replay = await this.prisma.refund.findUnique({ where: { paymentIntentId_idempotencyKey: { paymentIntentId: allocation.paymentIntentId, idempotencyKey: input.idempotencyKey } } });
-    if (replay) {
-      if (replay.paymentAllocationId !== allocation.id) throw new ConflictException("Refund key belongs to another allocation");
-      return replay;
-    }
+    if (replay) return this.refundReplay(replay, allocation.id, input);
     // A durable successful result may be applied again after a local commit failure,
     // but it never authorizes another provider call or a different client's request.
     const refundTarget = `${allocation.id}:${allocation.refundedAmountMinor.toString()}:${BigInt(input.amountMinor).toString()}`;
@@ -413,10 +420,7 @@ export class PaymentSettlementService {
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "PaymentIntent" WHERE "id" = ${allocation.paymentIntentId}::uuid FOR UPDATE`;
       const completed = await tx.refund.findUnique({ where: { paymentIntentId_idempotencyKey: { paymentIntentId: allocation.paymentIntentId, idempotencyKey: input.idempotencyKey } } });
-      if (completed) {
-        if (completed.paymentAllocationId !== allocation.id) throw new ConflictException("Refund key belongs to another allocation");
-        return completed;
-      }
+      if (completed) return this.refundReplay(completed, allocation.id, input);
       const captureTransaction = await tx.paymentTransaction.findFirst({ where: { paymentIntentId: allocation.paymentIntentId, type: "CAPTURE", status: "SUCCEEDED" }, orderBy: { createdAt: "desc" } });
       const transaction = await tx.paymentTransaction.create({ data: { paymentIntentId: allocation.paymentIntentId, paymentAllocationId: allocation.id, providerId: allocation.paymentIntent.providerId, parentTransactionId: captureTransaction?.id, type: "REFUND", status: result.status === "SUCCEEDED" ? "SUCCEEDED" : "PROCESSING", amountMinor: new Prisma.Decimal(amount.toString()), currency: allocation.paymentIntent.currency, externalTransactionId: result.externalId, idempotencyKey: input.idempotencyKey, requestPayload: { ...request, clientIdempotencyKey: input.idempotencyKey } as Prisma.InputJsonValue, responsePayload: result.data as Prisma.InputJsonValue, processedAt: result.status === "SUCCEEDED" ? new Date() : null } });
       const refund = await tx.refund.create({ data: { paymentIntentId: allocation.paymentIntentId, paymentAllocationId: allocation.id, supplierOrderId: allocation.supplierOrderId, supplierOrderItemId: input.supplierOrderItemId, paymentTransactionId: transaction.id, amountMinor: new Prisma.Decimal(amount.toString()), platformFeeRefundMinor: new Prisma.Decimal(feeRefund.toString()), netRefundMinor: new Prisma.Decimal(netRefund.toString()), quantity: input.quantity, reason: input.reason, status: result.status === "SUCCEEDED" ? "COMPLETED" : "PROCESSING", idempotencyKey: input.idempotencyKey, externalRefundId: result.externalId, completedAt: result.status === "SUCCEEDED" ? new Date() : null } });

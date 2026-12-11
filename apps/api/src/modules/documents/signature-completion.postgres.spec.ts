@@ -1,6 +1,6 @@
 import { randomInt, randomUUID } from "node:crypto";
 import { Prisma, PrismaClient } from "@prisma/client";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { DocumentsService } from "./documents.service";
 
 it.skipIf(!process.env.POSTGRES_TEST_DATABASE_URL)("signature completion is atomic, replayable and rejects revoked access and superseded versions", async () => {
@@ -47,6 +47,33 @@ it.skipIf(!process.env.POSTGRES_TEST_DATABASE_URL)("signature completion is atom
     const next = await db.document.create({ data: { ownerOrganizationId: actor.organizationId, kind: "OTHER", format: "PDF", source: "GENERATED", title: "New synthetic version", documentNumber: stale.doc.documentNumber, version: 2, previousVersionId: stale.doc.id } });
     docs.push(next.id);
     await expect(service().completeSignature(stale.sig.id, input, actor, true)).rejects.toThrow("no longer available");
+
+    const expired = await fixture();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(expired.sig.expiresAt!);
+      await expect(service().completeSignature(expired.sig.id, input, actor, true)).rejects.toThrow("session has expired");
+      expect(await db.documentSignature.findUniqueOrThrow({ where: { id: expired.sig.id } })).toEqual(expired.sig);
+      expect(await db.outboxEvent.count({ where: { aggregateId: expired.doc.id } })).toBe(0);
+      const retry = await service().createLocalEdsSignatureSession(expired.doc.id, { method: "EDS", expiresInMinutes: 10 }, actor);
+      expect(retry.signature.id).not.toBe(expired.sig.id);
+      expect(retry.signature).toMatchObject({ documentId: expired.doc.id, status: "SESSION_CREATED",
+        evidence: { provider: "ncalayer-local", format: "CMS", checksumSha256: expired.doc.checksumSha256 } });
+      expect(retry.document).toMatchObject({ version: expired.doc.version, checksumSha256: expired.doc.checksumSha256 });
+
+      const proof = { ...input, externalSignatureId: "synthetic-fresh-session" };
+      const signed = await service().completeSignature(retry.signature.id, proof, actor, true);
+      expect(signed.document).toMatchObject({ status: "SIGNED", version: expired.doc.version, checksumSha256: expired.doc.checksumSha256 });
+      expect((await service().completeSignature(retry.signature.id, proof, actor, true)).signature.id).toBe(retry.signature.id);
+      await expect(service().completeSignature(expired.sig.id, input, actor, true)).rejects.toThrow("session has expired");
+      expect(await db.documentSignature.count({ where: { documentId: expired.doc.id, status: "SIGNED" } })).toBe(1);
+      expect(await db.outboxEvent.count({ where: { aggregateId: expired.doc.id, eventType: "DocumentSigned" } })).toBe(1);
+      expect(await db.document.findUniqueOrThrow({ where: { id: expired.doc.id } })).toMatchObject({
+        status: "SIGNED", storageKey: expired.doc.storageKey, version: expired.doc.version, checksumSha256: expired.doc.checksumSha256,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
     const revoked = await fixture();
     await db.rolePermission.deleteMany({ where: { roleId } });
     await expect(service().completeSignature(revoked.sig.id, input, actor, true)).rejects.toThrow("no longer active");
