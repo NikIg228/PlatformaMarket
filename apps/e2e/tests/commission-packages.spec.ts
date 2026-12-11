@@ -77,17 +77,45 @@ test("П34: выпуск, доставка уведомления, банков�
     expect(await db.notification.count({ where: { aggregateId: first.id } })).toBe(1);
     expect(await db.notificationDeliveryAttempt.count({ where: { notificationId: revision.notificationId, status: "SENT" } })).toBe(1);
 
-    // Disconnect one file in the disposable fixture. The real endpoint must clear the deadline.
+    await page.addInitScript(actor => sessionStorage.setItem("dentmarket:supplier-session", JSON.stringify(actor)), supplier);
+    const operatorPage = await page.context().newPage();
+    await operatorPage.addInitScript(actor => sessionStorage.setItem("dentmarket_admin_session", JSON.stringify({
+      ...actor, user: { id: actor.userId, displayName: "Тестовый оператор" }, expiresAt: actor.accessTokenExpiresAt,
+    })), operator);
+    await Promise.all([page.goto(`/supplier/analytics#commission-${first.id}`), operatorPage.goto("/admin?section=analytics")]);
+    const item = page.locator(`#commission-${first.id}`);
+    const operatorSection = operatorPage.getByRole("region", { name: "Месячные комплекты комиссии" });
+    await operatorSection.getByLabel("ID поставщика").fill(supplier.organizationId);
+    await operatorSection.getByLabel("Расчётный месяц").fill(month);
+    const bankForm = operatorSection.locator(`#commission-${first.id}`);
+    const reloadSupplier = () => page.getByRole("button", { name: "Обновить комплекты" }).click();
+    const reloadOperator = () => operatorSection.getByRole("button", { name: "Найти комплекты" }).click();
+    await expect(item.getByText("Ожидает оплаты")).toBeVisible();
+
+    // Temporarily remove only the act for this disposable fixture after sending the notification.
     const fileKey = { revisionId: first.id, kind: "ACT" as const };
     const act = await db.commissionPackageFile.delete({ where: { revisionId_kind: fileKey } });
-    try { expect((await api(supplier, root)).packages[0].dueAt).toBeNull(); }
-    finally { await db.commissionPackageFile.create({ data: act }); }
-
-    await page.addInitScript(actor => sessionStorage.setItem("dentmarket:supplier-session", JSON.stringify(actor)), supplier);
-    await page.goto(`/supplier/analytics#commission-${first.id}`);
-    const item = page.locator(`#commission-${first.id}`);
-    await expect(item.getByText("Ожидает оплаты")).toBeVisible();
-    await expect(item.locator("time")).toHaveAttribute("datetime", dispatched.dueAt);
+    try {
+      expect((await api(supplier, root)).packages[0]).toMatchObject({ noticeStatus: "SENT", dueAt: null });
+      await Promise.all([reloadSupplier(), reloadOperator()]);
+      for (const [card, name] of [[item, "supplier"], [bankForm, "operator"]] as const) {
+        await expect(card.getByText("Ожидается полный комплект документов", { exact: true })).toBeVisible();
+        await expect(card.getByText("Не хватает «Акт оказанных услуг».", { exact: true })).toBeVisible();
+        await expect(card.getByText("Ожидается отправка уведомления", { exact: true })).toHaveCount(0);
+        await expect(card.locator("time")).toHaveCount(0);
+        await expect(card.getByRole("button", { name: "Акт оказанных услуг", exact: true })).toHaveCount(0);
+        await card.screenshot({ path: info.outputPath(`${name}-missing-act.png`) });
+      }
+    } finally {
+      await db.commissionPackageFile.create({ data: act });
+    }
+    await Promise.all([reloadSupplier(), reloadOperator()]);
+    for (const card of [item, bankForm]) {
+      await expect(card.locator("time")).toHaveAttribute("datetime", dispatched.dueAt);
+      await expect(card.getByText("Не хватает «Акт оказанных услуг».", { exact: true })).toHaveCount(0);
+      await expect(card.getByRole("button", { name: "Акт оказанных услуг", exact: true })).toBeEnabled();
+    }
+    expect(await db.notificationDeliveryAttempt.count({ where: { notificationId: revision.notificationId, status: "SENT" } })).toBe(1);
     const originalHashes: Record<string, string> = {};
     for (const [label, kind] of [["Счёт на оплату комиссии", "INVOICE"], ["Расчёт комиссии по заказам", "CALCULATION"], ["Акт оказанных услуг", "ACT"]]) {
       const downloading = page.waitForEvent("download");
@@ -122,17 +150,7 @@ test("П34: выпуск, доставка уведомления, банков�
     await page.getByRole("button", { name: "Обновить комплекты" }).click();
     await expect(item.getByText("Частично оплачен")).toBeVisible();
     await expect(item.getByText(/4\s000,00/)).toBeVisible();
-    const operatorPage = await page.context().newPage();
-    await operatorPage.addInitScript(actor => sessionStorage.setItem("dentmarket_admin_session", JSON.stringify({
-      ...actor, user: { id: actor.userId, displayName: "Тестовый оператор" }, expiresAt: actor.accessTokenExpiresAt,
-    })), operator);
-    await operatorPage.goto("/admin?section=analytics");
-    const operatorSection = operatorPage.getByRole("region", { name: "Месячные комплекты комиссии" });
-    await expect(operatorSection).toBeVisible();
-    await operatorSection.getByLabel("ID поставщика").fill(supplier.organizationId);
-    await operatorSection.getByLabel("Расчётный месяц").fill(month);
-    await operatorSection.getByRole("button", { name: "Найти комплекты" }).click();
-    const bankForm = operatorSection.locator(`#commission-${first.id}`);
+    await reloadOperator();
     await bankForm.getByLabel("Номер операции банка").fill(`${key}-two`);
     await bankForm.getByLabel("Сумма, ₸").fill("4000");
     await bankForm.getByLabel("Поступление по времени Казахстана").fill(new Date(Date.now() + 5 * 3_600_000).toISOString().slice(0, 19));

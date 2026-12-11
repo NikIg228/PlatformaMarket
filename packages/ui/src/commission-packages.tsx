@@ -189,6 +189,11 @@ export function CommissionPackages({ api, operator = false }: { api: CommissionA
       const debtMinor = settlement ? settlement.debtMinor : item.outstandingMinor;
       const appliedCredit = settlement?.appliedCreditMinor ?? "0";
       const hasCreditApplication = appliedCredit !== "0" || (settlement?.usedReturnCreditMinor ?? "0") !== "0";
+      const missingDocuments = (Object.keys(titles) as CommissionDocumentKind[])
+        .filter(kind => !item.documents.some(document => document.kind === kind));
+      const duePending = missingDocuments.length
+        ? "Ожидается полный комплект документов"
+        : item.noticeStatus === "FAILED" ? "Ожидается повторная отправка уведомления" : "Ожидается отправка уведомления";
       let status = statuses[item.status];
       if (appliedCredit !== "0") {
         if (debtMinor === null) status = "Требуется сверка";
@@ -213,8 +218,9 @@ export function CommissionPackages({ api, operator = false }: { api: CommissionA
           {appliedCredit !== "0" ? <><dt>Зачтено из кредитового остатка</dt><dd>{formatMoney(appliedCredit)}</dd></> : null}
           <dt>Осталось оплатить</dt><dd>{debtMinor === null ? "Требуется сверка" : formatMoney(debtMinor)}</dd>
           <dt>Срок оплаты</dt><dd>{item.dueAt ? <time dateTime={item.dueAt}>{date.format(new Date(item.dueAt))}</time>
-            : item.noticeStatus === "FAILED" ? "Ожидается повторная отправка уведомления" : "Ожидается отправка уведомления"}</dd>
+            : duePending}</dd>
         </dl>
+        {missingDocuments.length ? <p role="status">Не хватает {missingDocuments.map(kind => `«${titles[kind]}»`).join(", ")}.</p> : null}
         {settlement ? <SettlementDetails settlement={settlement} date={date} /> : null}
         <div style={rowStyle}>
           {item.documents.map(file => <DmButton type="button" appearance="secondary" key={file.kind} disabled={busy}
