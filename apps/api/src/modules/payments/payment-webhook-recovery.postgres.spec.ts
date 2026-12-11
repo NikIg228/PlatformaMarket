@@ -1,6 +1,6 @@
 import { randomInt, randomUUID, createHmac } from "node:crypto";
 import { Prisma, PrismaClient } from "@prisma/client";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PrismaService } from "../../platform/prisma/prisma.service";
 import { PaymentSettlementService } from "./payment-settlement.service";
 import { PaymentWebhooksService } from "./payment-webhooks.service";
@@ -23,16 +23,19 @@ describe.skipIf(!process.env.POSTGRES_TEST_DATABASE_URL)("payment webhook recove
     return [body, { "x-payment-timestamp": timestamp,
       "x-payment-signature": createHmac("sha256", secret).update(timestamp).update(".").update(body).digest("hex") }];
   };
-  async function fixture() {
+  async function fixture(merchantAccountId?: string) {
     const cart = await db.cart.create({ data: { buyerOrganizationId: organizationId, status: "CHECKED_OUT" } });
     const checkout = await db.checkout.create({ data: { cartId: cart.id, buyerOrganizationId: organizationId,
       totalAmountMinor: 1000, currency: "KZT", idempotencyKey: randomUUID(), pricingSnapshot: {} } });
-    const intent = await db.paymentIntent.create({ data: { checkoutId: checkout.id, buyerOrganizationId: organizationId,
-      providerId, totalAmountMinor: 1000, currency: "KZT", idempotencyKey: randomUUID(), status: "PROCESSING" } });
+    const intent = await db.paymentIntent.create({ data: {
+      ...(merchantAccountId ? { cardPayerType: "ORGANIZATION", status: "PENDING" } : { checkoutId: checkout.id, status: "PROCESSING" }),
+      buyerOrganizationId: organizationId, providerId, totalAmountMinor: 1000, currency: "KZT", idempotencyKey: randomUUID() } });
     const order = await db.supplierOrder.create({ data: { checkoutId: checkout.id, buyerOrganizationId: organizationId,
+      ...(merchantAccountId ? { status: "CONFIRMED", paymentStatus: "PROCESSING", proposalState: "AGREED" } : {}),
       supplierOrganizationId: organizationId, subtotalAmountMinor: 1000, currency: "KZT", orderNumber: randomUUID() } });
     const allocation = await db.paymentAllocation.create({ data: { paymentIntentId: intent.id, supplierOrderId: order.id,
-      recipientOrganizationId: organizationId, grossAmountMinor: 1000, netAmountMinor: 900, platformFeeMinor: 100 } });
+      recipientOrganizationId: organizationId, grossAmountMinor: 1000,
+      ...(merchantAccountId ? { merchantAccountId, netAmountMinor: 1000, platformFeeMinor: 0 } : { netAmountMinor: 900, platformFeeMinor: 100 }) } });
     const transaction = async (type: "AUTHORIZATION" | "CAPTURE" | "REFUND" | "VOID", externalTransactionId = randomUUID()) =>
       db.paymentTransaction.create({ data: { paymentIntentId: intent.id, providerId, type, externalTransactionId,
         status: "PROCESSING", amountMinor: 1000, currency: "KZT", idempotencyKey: randomUUID(), requestPayload: { allocationIds: [allocation.id] } } });
@@ -195,6 +198,74 @@ describe.skipIf(!process.env.POSTGRES_TEST_DATABASE_URL)("payment webhook recove
     await service().process(received.eventId);
     expect((await read(received.eventId)).status).toBe("PROCESSED");
     expect(await db.paymentReconciliationEntry.findFirst({ where: { providerId, externalRef: external } })).toMatchObject({ status: "RESOLVED" });
+  });
+  it("reconciles the early signed card webhook after the original capture call returns", async () => {
+    const merchant = await db.paymentMerchantAccount.create({ data: { providerId, organizationId, onboardingStatus: "ACTIVE",
+      verificationStatus: "VERIFIED", payoutStatus: "READY", capabilities: {} } });
+    const f = await fixture(merchant.id);
+    const bankRef = randomUUID();
+    const payload = { id: randomUUID(), transactionId: bankRef, status: "SUCCEEDED" };
+    let adapterCalled!: () => void, releaseReply!: () => void;
+    const adapterReady = new Promise<void>(resolve => { adapterCalled = resolve; });
+    const bankReply = new Promise<void>(resolve => { releaseReply = resolve; });
+    const adapter = { capture: vi.fn(async () => {
+      adapterCalled();
+      await bankReply;
+      return { externalId: bankRef, status: "SUCCEEDED", data: { confirmed: true } };
+    }) };
+    const settlement = new PaymentSettlementService(db as PrismaService, { resolve: () => ({ adapter, context: {} }) } as never,
+      { assertActive: async () => undefined } as never);
+    const context = { organizationId, actorId: randomUUID() };
+    const command = { idempotencyKey: randomUUID() };
+    const intentWhere = { paymentIntentId: f.intent.id };
+    const ledgerWhere = { referenceType: "PaymentIntent", referenceId: f.intent.id };
+    const caseWhere = { providerId, externalRef: bankRef };
+    const capture = Promise.allSettled([settlement.capture(f.intent.id, command, context)]);
+    let eventId: string;
+    try {
+      await Promise.race([adapterReady, capture.then(() => { throw new Error("Capture ended before calling the synthetic bank"); })]);
+      const before = await service().receive(code, ...signed(payload));
+      eventId = before.eventId;
+      expect(before).toMatchObject({ duplicate: false, status: "FAILED" });
+      expect(await service().receive(code, ...signed(payload))).toEqual({ duplicate: true, eventId, status: "FAILED" });
+      expect(await read(eventId)).toMatchObject({ signatureStatus: "VERIFIED", payload, attempt: 1 });
+      expect(await db.paymentReconciliationEntry.findMany({ where: caseWhere })).toEqual([
+        expect.objectContaining({ status: "MISSING_INTERNAL", actual: { webhookEventId: eventId } }),
+      ]);
+      expect(await db.paymentAttempt.findFirstOrThrow({ where: intentWhere })).toMatchObject({ status: "PROCESSING" });
+      expect(await db.paymentTransaction.count({ where: intentWhere })).toBe(0);
+      expect(await db.financialLedgerEntry.count({ where: ledgerWhere })).toBe(0);
+      expect(await db.supplierOrder.findUniqueOrThrow({ where: { id: f.order.id } })).toEqual(f.order);
+    } finally {
+      releaseReply();
+      await capture;
+    }
+    const [completed] = await capture;
+    if (completed.status === "rejected") throw completed.reason;
+    expect(completed.value).toMatchObject({ status: "CAPTURED" });
+
+    const restarted = service();
+    await Promise.all([restarted.process(eventId), service().process(eventId)]);
+    expect(await restarted.receive(code, ...signed(payload))).toEqual({ duplicate: true, eventId, status: "PROCESSED" });
+    expect(await restarted.receive(code, ...signed({ ...payload, id: randomUUID() }))).toMatchObject({ status: "PROCESSED" });
+    expect(await settlement.capture(f.intent.id, command, context)).toMatchObject({ status: "CAPTURED" });
+    expect(adapter.capture).toHaveBeenCalledTimes(1);
+    expect(await read(eventId)).toMatchObject({ status: "PROCESSED", attempt: 2, lastError: null });
+    expect(await db.paymentReconciliationEntry.findMany({ where: caseWhere })).toEqual([
+      expect.objectContaining({ status: "RESOLVED", resolvedAt: expect.any(Date), actual: { webhookEventId: eventId } }),
+    ]);
+    const transactions = await db.paymentTransaction.findMany({ where: intentWhere });
+    expect(transactions).toEqual([expect.objectContaining({ externalTransactionId: bankRef, type: "CAPTURE", status: "SUCCEEDED" })]);
+    expect(await db.paymentCapture.findMany({ where: intentWhere })).toEqual([
+      expect.objectContaining({ paymentTransactionId: transactions[0].id, amountMinor: f.intent.totalAmountMinor }),
+    ]);
+    const ledger = await db.financialLedgerEntry.findMany({ where: ledgerWhere });
+    expect(ledger.map(row => row.amountMinor.toString())).toEqual(["1000"]);
+    expect(await db.payout.count({ where: { paymentAllocationId: f.allocation.id } })).toBe(1);
+    expect(await db.outboxEvent.count({ where: { aggregateId: f.intent.id, eventType: "PaymentCaptured" } })).toBe(1);
+    expect(await db.supplierOrder.findUniqueOrThrow({ where: { id: f.order.id } })).toMatchObject({
+      status: "PAID", paymentStatus: "PAID", version: f.order.version + 1,
+    });
   });
   it("does not revert captured funds on late authorization or stale status callbacks", async () => {
     const f = await fixture(), auth = await f.transaction("AUTHORIZATION"), capture = await f.transaction("CAPTURE");
