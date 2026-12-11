@@ -74,6 +74,7 @@ export function OrderPaymentChoice({ api, orderId, version, locale = "ru", onSta
   const card = data.cardPayment;
   return <section aria-label={t.title}>
     {error ? <DmFeedback tone="danger" title={t.failed} description={error} action={<DmButton disabled={busy || loading} onClick={() => void load()}>{t.retry}</DmButton>} /> : null}
+    {card && (card.status !== "PENDING" || !card.checkoutUrl) ? <p role="status">{paymentStatus[card.status]?.[locale === "kk" ? 1 : 0] ?? t.pending}</p> : null}
     {data.selectable || card ? <DmField label={t.title} >
       {presentation === "choices" ? <div className="dm-order-payment-choices" role="group" aria-label={t.title}>
         {data.methods.map(item => <DmAction key={item.method} variant="choice" aria-pressed={method === item.method} disabled={busy || loading || !!card || !!pending.current} onClick={() => setMethod(item.method)}>{t[item.method]}</DmAction>)}
@@ -84,8 +85,7 @@ export function OrderPaymentChoice({ api, orderId, version, locale = "ru", onSta
     </DmField> : <p>{locale === "kk" ? "Төлем қазір қолжетімсіз. Тапсырыс күйін тексеріңіз." : data.reason}</p>}
     {method === "BANK_TRANSFER" ? (data.selectable ? children ?? <p>{t.waiting}</p> : null) : method ? <>
       {!card && !selected?.available ? <p role="status">{locale === "kk" ? t.unavailable : selected?.reason}</p> : null}
-      {card?.status === "PENDING" && !card.checkoutUrl ? <p role="status">{t.pending}</p> : null}
-      {card && card.status !== "PENDING" ? <p role="status">{paymentStatus[card.status]?.[locale === "kk" ? 1 : 0] ?? t.pending}</p> : renderAction(<DmButton appearance="primary" disabled={busy || loading || (!card && !selected?.available)} onClick={() => void start()}>
+      {(!card || card.status === "PENDING") && renderAction(<DmButton appearance="primary" disabled={busy || loading || (!card && !selected?.available)} onClick={() => void start()}>
         {busy ? <LoadingState presentation="inline" label={t.opening} /> : card || pending.current ? t.resume : t.pay}
       </DmButton>)}
     </> : renderAction(<DmButton appearance="primary" disabled>{t.choose}</DmButton>)}

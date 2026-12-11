@@ -461,24 +461,26 @@ function OrderWorkflowSession({
   const platformaPanel = buyer || supplier ? <PlatformaDeliveryPanel data={data} buyer={buyer} supplier={supplier} busy={busy} canAct={canAct} perform={perform} /> : null;
   const deliveryPlan = <SupplierDeliveryPlan snapshot={data.order.agreedProposalSnapshot} supplierName={data.order.supplier?.displayName}
     confirmedAmountMinor={data.paymentSummary?.confirmedAmountMinor} timezone={data.order.responseCalendar?.calendar.timezone} />;
+  const cardPayment = data.paymentChannel === "CARD";
   const unpaid = data.paymentStatus === "UNPAID";
   const reserveOverdue = ["DUE", "EXPIRED"].includes(
     data.reservationState?.status ?? "",
   );
-  const invoiceNeedsReview = Boolean(data.manualInvoiceReservation && reserveOverdue);
+  const invoiceNeedsReview = Boolean(!cardPayment && data.manualInvoiceReservation && reserveOverdue);
   const replacementInvoice =
     !data.invoiceDocumentId &&
     data.claims.length > 0 &&
     data.claims.every((claim) => claim.status === "CONFIRMED");
   const mayInvoice =
     supplier &&
+    !cardPayment &&
     !reserveOverdue &&
     (unpaid || replacementInvoice) &&
     ["CONFIRMED", "AWAITING_PAYMENT", "PAID"].includes(data.status) &&
     (!data.claims.length || replacementInvoice);
   const mayReport =
     buyer &&
-    data.paymentChannel !== "CARD" &&
+    !cardPayment &&
     (!reserveOverdue || invoiceNeedsReview) &&
     Boolean(data.invoiceDocumentId) &&
     (invoiceNeedsReview && data.status === "CANCELLED" && unpaid || [
@@ -544,6 +546,7 @@ function OrderWorkflowSession({
       </Suspense>
     </details>
   ) : null;
+  if (paymentOnly && cardPayment) return <p role="status">{overview.payment.label}</p>;
   if (paymentOnly) return <div className="dm-order-detail">
     {readError ? <DmFeedback tone="warning" title="Не удалось обновить заказ" description={readError} action={<DmButton onClick={() => void refresh()}>Повторить загрузку</DmButton>} /> : null}
     <OrderWorkflowFeedback error={error} notice={notice} busy={busy}
@@ -705,7 +708,7 @@ function OrderWorkflowSession({
             </DmTabList>
           </div>
           <div {...panel("payment")}>
-            {supplier ? (
+            {supplier && !cardPayment ? (
               <details className="dm-order-disclosure" open={mayInvoice}>
               <DmDisclosureSummary>Счёт на оплату</DmDisclosureSummary>
               <OrderInvoicePanel
@@ -720,7 +723,7 @@ function OrderWorkflowSession({
               />
               </details>
             ) : null}
-            {!mayInvoice && !mayReport && !data.claims.length && !(buyer && ["CONFIRMED", "AWAITING_PAYMENT"].includes(data.status)) ? (
+            {!cardPayment && !mayInvoice && !mayReport && !data.claims.length && !(buyer && ["CONFIRMED", "AWAITING_PAYMENT"].includes(data.status)) ? (
               <p className="dm-order-muted">
                 {overview.terminal
                   ? "Заказ закрыт. Оплата не требуется."

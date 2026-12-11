@@ -121,6 +121,29 @@ it.skipIf(!process.env.POSTGRES_TEST_DATABASE_URL)("clinic payments: tenant, con
       throw rollback;
     })).rejects.toBe(rollback);
     expect(await db.financialLedgerEntry.count({ where: { referenceType: "PaymentIntent", referenceId: intent.id } })).toBe(0);
+
+    const unknown = await order();
+    const start = request(unknown.version);
+    sessions.createSession.mockRejectedValueOnce(new Error("Synthetic gateway timeout"));
+    await expect(service().start(unknown.id, start, buyer)).rejects.toThrow("Synthetic gateway timeout");
+    const pending = await service().options(unknown.id, buyer);
+    expect(pending).toMatchObject({ selectable: false, cardPayment: { method: "CORPORATE_CARD", status: "PENDING", checkoutUrl: null } });
+    expect(pending.methods.every(method => !method.available)).toBe(true);
+    await expect(service().start(unknown.id, request(pending.version, "PERSONAL_CARD"), buyer)).rejects.toMatchObject({ status: 409 });
+    await expect(checkoutPayments.createIntent(unknown.checkoutId, { providerCode, idempotencyKey: randomUUID() }, buyer)).rejects.toMatchObject({ status: 409 });
+    expect(await service().start(unknown.id, start, buyer)).toEqual(pending.cardPayment);
+    expect(sessions.createSession).toHaveBeenLastCalledWith(pending.cardPayment!.paymentIntentId, { idempotencyKey: `order-session:${pending.cardPayment!.paymentIntentId}` }, buyer);
+    await db.paymentIntent.update({ where: { id: pending.cardPayment!.paymentIntentId }, data: { expiresAt: new Date(0) } });
+    await expect(service().start(unknown.id, start, buyer)).rejects.toMatchObject({ status: 409 });
+    expect((await service().options(unknown.id, buyer)).selectable).toBe(false);
+    expect(await db.paymentAllocation.count({ where: { supplierOrderId: unknown.id } })).toBe(1);
+
+    const reported = await order();
+    await db.orderTransferClaim.create({ data: { supplierOrderId: reported.id, invoiceDocumentId: randomUUID(), amountMinor: "100", currency: "KZT", paidAt: new Date(), status: "PENDING", comment: "Синтетический перевод на сверке" } });
+    expect((await service().options(reported.id, buyer)).selectable).toBe(false);
+    await expect(service().start(reported.id, request(reported.version), buyer)).rejects.toMatchObject({ status: 409 });
+    await expect(checkoutPayments.createIntent(reported.checkoutId, { providerCode, idempotencyKey: randomUUID() }, buyer)).rejects.toMatchObject({ status: 409 });
+    expect(await db.paymentAllocation.count({ where: { supplierOrderId: reported.id } })).toBe(0);
     await db.organizationMembership.updateMany({ where: { userId: buyer.actorId }, data: { status: "BLOCKED" } });
     await expect(service().options(first.id, buyer)).rejects.toMatchObject({ status: 403 });
   } finally {
@@ -130,6 +153,7 @@ it.skipIf(!process.env.POSTGRES_TEST_DATABASE_URL)("clinic payments: tenant, con
     await db.paymentFee.deleteMany({ where: { paymentIntentId: { in: ids } } });
     await db.paymentAllocation.deleteMany({ where: { supplierOrderId: { in: orders } } });
     await db.paymentIntent.deleteMany({ where: { providerId } });
+    await db.orderTransferClaim.deleteMany({ where: { supplierOrderId: { in: orders } } });
     await db.supplierOrder.deleteMany({ where: { id: { in: orders } } });
     await db.checkout.deleteMany({ where: { cartId: { in: carts } } }); await db.cart.deleteMany({ where: { id: { in: carts } } });
     await db.paymentMerchantAccount.deleteMany({ where: { providerId } }); await db.paymentProvider.deleteMany({ where: { id: providerId } });

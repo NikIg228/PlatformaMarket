@@ -49,9 +49,12 @@ export class PaymentsService {
         // after acquiring it: the preflight above is not a concurrency guard.
         for (const order of [...payableOrders].sort((a, b) => a.id.localeCompare(b.id))) {
           await tx.$queryRaw`SELECT id FROM "SupplierOrder" WHERE id = ${order.id}::uuid FOR UPDATE`;
-          const current = await tx.supplierOrder.findUniqueOrThrow({ where: { id: order.id } });
+          const current = await tx.supplierOrder.findUniqueOrThrow({ where: { id: order.id }, include: {
+            paymentAllocation: { select: { id: true } }, _count: { select: { transferClaims: true } },
+          } });
           assertProposalPaymentAllowed(current);
-          if (current.version !== order.version || current.paymentStatus !== "UNPAID" || current.manualInvoiceDocumentId) throw new ConflictException("Order payment conditions changed; refresh before paying");
+          if (current.version !== order.version || current.paymentStatus !== "UNPAID" || current.manualInvoiceDocumentId ||
+            current.paymentAllocation || current._count.transferClaims) throw new ConflictException("Order payment conditions changed; refresh before paying");
         }
         const created = await tx.paymentIntent.create({ data: { checkoutId, buyerOrganizationId: checkout.buyerOrganizationId, providerId: provider.id, totalAmountMinor: total, currency: checkout.currency, idempotencyKey: input.idempotencyKey, expiresAt: new Date(Date.now() + 30 * 60_000) } });
         for (const order of payableOrders) {
