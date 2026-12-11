@@ -17,6 +17,7 @@ export const orderPaymentOptionsSchema = z.object({
   selectable: z.boolean(), reason: z.string().nullable(),
   methods: z.array(z.object({ method: clinicPaymentMethodSchema, available: z.boolean(), reason: z.string().nullable() })),
   cardPayment: orderCardPaymentResultSchema.nullable(),
+  declinedCardPaymentId: z.uuid().optional(),
 });
 export type ClinicPaymentMethod = z.infer<typeof clinicPaymentMethodSchema>;
 export type OrderCardPaymentInput = z.infer<typeof orderCardPaymentSchema>;

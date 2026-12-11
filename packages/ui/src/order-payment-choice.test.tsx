@@ -60,6 +60,23 @@ it("retains the payment key and blocks changing method after an unknown result",
   await vi.waitFor(() => expect(api.startOrderCardPayment).toHaveBeenCalledTimes(2));
   expect(api.startOrderCardPayment.mock.calls[1]).toEqual(api.startOrderCardPayment.mock.calls[0]);
 });
+it("clears the retained payment key only when the server reports a confirmed decline", async () => {
+  api.startOrderCardPayment.mockRejectedValueOnce(Error("timeout"));
+  await ready();
+  choose("CORPORATE_CARD");
+  await (find(view(), "button")!.onClick as () => Promise<void>)();
+  const feedback = find(view(), "feedback")!;
+  expect(find(view(), "dropdown")?.disabled).toBe(true);
+  api.orderPaymentOptions.mockResolvedValue({ ...options, version: 5, declinedCardPaymentId: "declined-intent" });
+  (find(feedback.action as ReactNode, "button")!.onClick as () => void)();
+  await vi.waitFor(() => expect(find(view(), "dropdown")?.disabled).toBe(false));
+  expect(find(view(), "p")?.children).toBe("Банк отклонил оплату. Выберите способ оплаты.");
+  choose("PERSONAL_CARD");
+  await (find(view(), "button")!.onClick as () => Promise<void>)();
+  const [first, second] = api.startOrderCardPayment.mock.calls.map(call => call[1]);
+  expect(second).toMatchObject({ method: "PERSONAL_CARD", expectedVersion: 5 });
+  expect(second.idempotencyKey).not.toBe(first.idempotencyKey);
+});
 it("shows unavailable acquiring without an enabled payment action", async () => {
   api.orderPaymentOptions.mockResolvedValue({ ...options, methods: options.methods.map(m => ({ ...m, available: m.method === "BANK_TRANSFER", reason: "Provider unavailable" })) });
   await ready(); choose("PERSONAL_CARD"); expect(find(view(), "button")?.disabled).toBe(true);

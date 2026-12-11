@@ -2653,7 +2653,8 @@ model SupplierOrder {
   buyer                    Organization            @relation("SupplierOrderBuyer", fields: [buyerOrganizationId], references: [id], onDelete: Restrict)
   buyerSupplierAgreement   BuyerSupplierAgreement? @relation(fields: [buyerSupplierAgreementId], references: [id], onDelete: SetNull)
   items                    SupplierOrderItem[]
-  paymentAllocation        PaymentAllocation?
+  paymentAllocation        PaymentAllocation? @relation("ActiveOrderPaymentAllocation")
+  paymentAllocations       PaymentAllocation[] @relation("OrderPaymentAllocations")
   refunds                  Refund[]
   shipments                Shipment[]
   documents                Document[]
@@ -3171,7 +3172,8 @@ model PaymentIntent {
 model PaymentAllocation {
   id                      String                  @id @default(uuid()) @db.Uuid
   paymentIntentId         String                  @db.Uuid
-  supplierOrderId         String                  @unique @db.Uuid
+  supplierOrderId         String                  @db.Uuid
+  activeSupplierOrderId   String?                 @unique @db.Uuid
   recipientOrganizationId String                  @db.Uuid
   grossAmountMinor        Decimal                 @db.Decimal(20, 0)
   platformFeeMinor        Decimal                 @db.Decimal(20, 0)
@@ -3181,7 +3183,8 @@ model PaymentAllocation {
   payoutStatus            PaymentPayoutStatus     @default(NOT_READY)
   status                  PaymentAllocationStatus @default(PENDING)
   paymentIntent           PaymentIntent           @relation(fields: [paymentIntentId], references: [id], onDelete: Restrict)
-  supplierOrder           SupplierOrder           @relation(fields: [supplierOrderId], references: [id], onDelete: Restrict)
+  supplierOrder           SupplierOrder           @relation("OrderPaymentAllocations", fields: [supplierOrderId], references: [id], onDelete: Restrict)
+  activeSupplierOrder     SupplierOrder?          @relation("ActiveOrderPaymentAllocation", fields: [activeSupplierOrderId], references: [id], onDelete: Restrict)
   recipient               Organization            @relation("PaymentAllocationRecipient", fields: [recipientOrganizationId], references: [id], onDelete: Restrict)
   merchantAccount         PaymentMerchantAccount? @relation(fields: [merchantAccountId], references: [id], onDelete: SetNull)
   transactions            PaymentTransaction[]
@@ -3192,6 +3195,7 @@ model PaymentAllocation {
   updatedAt               DateTime                @updatedAt
 
   @@unique([paymentIntentId, recipientOrganizationId])
+  @@index([supplierOrderId])
   @@index([recipientOrganizationId, status])
 }
 

@@ -1,12 +1,13 @@
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { PDFDocument } from "pdf-lib";
 import { offerPromotionFixture } from "../fixtures/offer-promotion";
 
-test("T13: clinic cannot switch payment methods while the card outcome is unknown", async ({ page, request }, info) => {
+test("T13: unknown card outcome locks payment and a confirmed decline reopens the choice", async ({ page, request }, info) => {
   const fixture = await offerPromotionFixture();
-  const { db, buyer, supplier, main, key } = fixture;
+  const { db, buyer, supplier, main } = fixture;
   const providerId = randomUUID();
+  const providerCode = "T13_BROWSER";
   let orderId: string | undefined;
   const api = async (actor: typeof buyer, path: string, data?: object, status = data ? 201 : 200) => {
     const headers = { authorization: `Bearer ${actor.accessToken}` };
@@ -60,7 +61,7 @@ test("T13: clinic cannot switch payment methods while the card outcome is unknow
 
     // Persist the state left after a gateway timeout, with no external calls in CI.
     const intent = await db.$transaction(async tx => {
-      await tx.paymentProvider.create({ data: { id: providerId, code: `T13_${key}`, name: "Synthetic bank", capabilities: {} } });
+      await tx.paymentProvider.create({ data: { id: providerId, code: providerCode, name: "Synthetic bank", capabilities: {} } });
       const result = await tx.paymentIntent.create({ data: { buyerOrganizationId: buyer.organizationId, providerId, status: "PENDING", cardPayerType: "ORGANIZATION", totalAmountMinor: "200000", currency: "KZT", idempotencyKey: randomUUID(), expiresAt: new Date(Date.now() + 1_800_000) } });
       await tx.paymentAllocation.create({ data: { paymentIntentId: result.id, supplierOrderId: order.id, recipientOrganizationId: supplier.organizationId, grossAmountMinor: "200000", netAmountMinor: "200000", platformFeeMinor: 0 } });
       await tx.supplierOrder.update({ where: { id: order.id }, data: { paymentStatus: "PROCESSING", version: { increment: 1 } } });
@@ -98,7 +99,40 @@ test("T13: clinic cannot switch payment methods while the card outcome is unknow
     await page.goto(`/supplier/orders/${orderId}`);
     await expect(page.getByRole("status").filter({ hasText: "Ожидаем подтверждения банка" })).toBeVisible();
     await expect(invoiceDownload).toHaveCount(0);
-    console.log(`${order.orderNumber}: one pending card, transfer and alternate card rejected, historical invoice retained`);
+
+    const authorization = await db.paymentTransaction.create({ data: { paymentIntentId: intent.id, providerId, type: "AUTHORIZATION",
+      status: "PROCESSING", externalTransactionId: randomUUID(), amountMinor: "200000", currency: "KZT", idempotencyKey: randomUUID() } });
+    const secret = process.env.PAYMENT_WEBHOOK_SECRET_T13_BROWSER;
+    expect(secret).toBeTruthy();
+    const rawBody = JSON.stringify({ id: randomUUID(), transactionId: authorization.externalTransactionId, status: "FAILED" });
+    const timestamp = String(Date.now());
+    const signature = createHmac("sha256", secret!).update(timestamp).update(".").update(rawBody).digest("hex");
+    const webhook = await request.post(`/api/payments/webhooks/${providerCode}`, { data: rawBody,
+      headers: { "content-type": "application/json", "x-payment-timestamp": timestamp, "x-payment-signature": signature } });
+    expect(webhook.status()).toBe(201);
+    expect(await webhook.json()).toMatchObject({ status: "PROCESSED" });
+    const reopened = await api(buyer, `${path}/payment-options`);
+    expect(reopened).toMatchObject({ selectable: true, cardPayment: null, declinedCardPaymentId: intent.id });
+    await page.goto(`/clinic/orders/${orderId}`);
+    await expect(page.getByRole("status").filter({ hasText: "Банк отклонил оплату. Выберите способ оплаты." })).toBeInViewport({ ratio: 1 });
+    await expect(transfer).toBeEnabled();
+    await transfer.click();
+    await expect(invoiceDownload).toBeVisible();
+    await page.screenshot({ path: info.outputPath("clinic-payment-choice-after-decline.png") });
+    await page.getByRole("button", { name: "Перевод по счёту" }).click();
+    await expect(transferDialog).toBeVisible();
+    await expect(transferDialog.getByRole("button", { name: "Сообщить о переводе", exact: true })).toBeVisible();
+    await page.screenshot({ path: info.outputPath("clinic-transfer-after-decline.png") });
+    await api(buyer, `${path}/workflow`, { action: "REPORT_TRANSFER", invoiceDocumentId: invoice.id, expectedVersion: reopened.version,
+      amountMinor: "200000", paidAt: new Date().toISOString(), idempotencyKey: randomUUID() });
+    await page.goto(`/supplier/orders/${orderId}`);
+    await expect(page.getByRole("status").filter({ hasText: "Клиника сообщила о переводе" })).toBeVisible();
+    expect(await db.orderTransferClaim.count({ where: { supplierOrderId: orderId, status: "PENDING" } })).toBe(1);
+    expect(await db.paymentAllocation.findFirstOrThrow({ where: { paymentIntentId: intent.id } })).toMatchObject({
+      supplierOrderId: orderId, activeSupplierOrderId: null, status: "FAILED",
+    });
+    expect(await db.financialLedgerEntry.count({ where: { referenceId: intent.id } })).toBe(0);
+    console.log(`${order.orderNumber}: timeout locked both alternatives, signed decline reopened transfer and preserved the card attempt`);
   } finally {
     if (orderId) {
       await db.paymentAllocation.deleteMany({ where: { supplierOrderId: orderId } });
@@ -107,6 +141,9 @@ test("T13: clinic cannot switch payment methods while the card outcome is unknow
       await db.document.deleteMany({ where: { supplierOrderId: orderId } });
       await db.uploadAsset.deleteMany({ where: { organizationId: supplier.organizationId } });
     }
+    await db.paymentWebhookEvent.deleteMany({ where: { providerId } });
+    await db.auditLog.deleteMany({ where: { action: "payment.clinic.authorization_declined", organizationId: buyer.organizationId } });
+    await db.paymentTransaction.deleteMany({ where: { providerId } });
     await db.paymentIntent.deleteMany({ where: { providerId } });
     await db.paymentProvider.deleteMany({ where: { id: providerId } });
     await fixture.dispose();

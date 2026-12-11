@@ -1,4 +1,4 @@
-import { randomInt, randomUUID } from "node:crypto";
+import { createHmac, randomInt, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { Prisma, PrismaClient } from "@prisma/client";
 import { expect, it, vi } from "vitest";
@@ -6,6 +6,8 @@ import { AccessControlService } from "../access-control/access-control.service";
 import { OrderPaymentService } from "./order-payment.service";
 import { PaymentsService } from "./payments.service";
 import { PaymentSettlementService } from "./payment-settlement.service";
+import { PaymentMerchantService } from "./payment-merchant.service";
+import { PaymentWebhooksService } from "./payment-webhooks.service";
 
 it.skipIf(!process.env.POSTGRES_TEST_DATABASE_URL)("clinic payments: tenant, concurrent payer, exact amount and atomic rollback on PostgreSQL", async () => {
   const url = new URL(process.env.POSTGRES_TEST_DATABASE_URL!);
@@ -15,6 +17,8 @@ it.skipIf(!process.env.POSTGRES_TEST_DATABASE_URL)("clinic payments: tenant, con
   const db = new PrismaClient({ datasourceUrl: url.href });
   const buyer = { actorId: randomUUID(), organizationId: randomUUID() }, foreign = { actorId: randomUUID(), organizationId: randomUUID() };
   const supplierId = randomUUID(), providerId = randomUUID();
+  const providerCode = `TEST_${randomUUID().replaceAll("-", "").toUpperCase()}`;
+  const secretKey = `PAYMENT_WEBHOOK_SECRET_${providerCode}`;
   const organizations = [buyer.organizationId, foreign.organizationId, supplierId];
   const orders: string[] = [], carts: string[] = [];
   const sessions = { createSession: vi.fn().mockResolvedValue({}) };
@@ -44,7 +48,6 @@ it.skipIf(!process.env.POSTGRES_TEST_DATABASE_URL)("clinic payments: tenant, con
         permissions: { create: ["order.approve", "payment.view"].map(code => ({ permission: { connect: { code } } })) } } });
       await db.organizationMembership.create({ data: { organizationId: actor.organizationId, userId: actor.actorId, status: "ACTIVE", roles: { create: { roleId: role.id } } } });
     }
-    const providerCode = `TEST_${randomUUID()}`;
     await db.paymentProvider.create({ data: { id: providerId, code: providerCode, name: "Synthetic acquiring", capabilities: {} } });
     await db.paymentMerchantAccount.create({ data: { providerId, organizationId: supplierId, onboardingStatus: "ACTIVE", verificationStatus: "VERIFIED", payoutStatus: "READY", capabilities: {} } });
     const first = await order();
@@ -72,7 +75,7 @@ it.skipIf(!process.env.POSTGRES_TEST_DATABASE_URL)("clinic payments: tenant, con
     const race = await Promise.allSettled([service().start(first.id, request(first.version), buyer), service().start(first.id, request(first.version, "PERSONAL_CARD"), buyer)]);
     expect(race.filter(row => row.status === "fulfilled")).toHaveLength(1);
     expect((race.find(row => row.status === "rejected") as PromiseRejectedResult).reason).toMatchObject({ status: 409 });
-    const allocation = await db.paymentAllocation.findUniqueOrThrow({ where: { supplierOrderId: first.id }, include: { paymentIntent: true } });
+    const allocation = await db.paymentAllocation.findUniqueOrThrow({ where: { activeSupplierOrderId: first.id }, include: { paymentIntent: true } });
     expect(allocation.grossAmountMinor.toString()).toBe("9007199254740993");
     expect(allocation.platformFeeMinor.toString()).toBe("0");
     expect(allocation.netAmountMinor.equals(allocation.grossAmountMinor)).toBe(true);
@@ -138,6 +141,59 @@ it.skipIf(!process.env.POSTGRES_TEST_DATABASE_URL)("clinic payments: tenant, con
     expect((await service().options(unknown.id, buyer)).selectable).toBe(false);
     expect(await db.paymentAllocation.count({ where: { supplierOrderId: unknown.id } })).toBe(1);
 
+    const declined = await order();
+    const originalInput = request(declined.version);
+    const original = await service().start(declined.id, originalInput, buyer);
+    const declinedSession = await db.paymentSession.create({ data: { paymentIntentId: original.paymentIntentId,
+      status: "ACTIVE", checkoutUrl: "https://bank.example.invalid/t13", idempotencyKey: randomUUID() } });
+    const auth = await db.paymentTransaction.create({ data: { paymentIntentId: original.paymentIntentId, providerId, type: "AUTHORIZATION",
+      status: "PROCESSING", externalTransactionId: randomUUID(), amountMinor: "9007199254740993", currency: "KZT", idempotencyKey: randomUUID() } });
+    const secret = randomUUID();
+    process.env[secretKey] = secret;
+    const webhook = new PaymentWebhooksService(db as never, new PaymentSettlementService(db as never, {} as never, {} as never));
+    const send = (status: string, id = randomUUID(), externalTransactionId = auth.externalTransactionId) => {
+      const timestamp = String(Date.now());
+      const body = Buffer.from(JSON.stringify({ id, transactionId: externalTransactionId, status }));
+      const signature = createHmac("sha256", secret).update(timestamp).update(".").update(body).digest("hex");
+      return webhook.receive(providerCode, body, { "x-payment-timestamp": timestamp, "x-payment-signature": signature });
+    };
+    const eventId = randomUUID();
+    expect(await send("FAILED", eventId)).toMatchObject({ status: "PROCESSED" });
+    expect(await send("FAILED", eventId)).toMatchObject({ status: "PROCESSED", duplicate: true });
+    const reopened = await service().options(declined.id, buyer);
+    expect(reopened).toMatchObject({ selectable: true, cardPayment: null, version: declined.version + 2, declinedCardPaymentId: original.paymentIntentId });
+    expect(await db.paymentSession.findUniqueOrThrow({ where: { id: declinedSession.id } })).toMatchObject({ status: "FAILED", checkoutUrl: null });
+    const merchantService = new PaymentMerchantService(db as never, {} as never);
+    await expect(merchantService.createSession(original.paymentIntentId, { idempotencyKey: declinedSession.idempotencyKey }, buyer)).rejects.toMatchObject({ status: 409 });
+    expect(reopened.methods.every(method => method.available)).toBe(true);
+    await expect(service().start(declined.id, originalInput, buyer)).rejects.toMatchObject({ status: 409 });
+    const [alternate] = await Promise.all([service().start(declined.id, request(reopened.version, "PERSONAL_CARD"), buyer), send("FAILED")]);
+    expect(alternate).toMatchObject({ method: "PERSONAL_CARD", status: "PENDING" });
+    expect(alternate.paymentIntentId).not.toBe(original.paymentIntentId);
+    expect(await db.paymentAllocation.count({ where: { activeSupplierOrderId: declined.id } })).toBe(1);
+    await send("SUCCEEDED");
+    await send("SUCCEEDED");
+    expect((await service().options(declined.id, buyer)).cardPayment).toEqual(alternate);
+    expect(await db.paymentTransaction.findUniqueOrThrow({ where: { id: auth.id } })).toMatchObject({ status: "FAILED" });
+    expect(await db.paymentAllocation.count({ where: { supplierOrderId: declined.id, paymentIntentId: original.paymentIntentId, status: "FAILED" } })).toBe(1);
+    expect(await db.paymentReconciliationEntry.count({ where: { providerId, paymentIntentId: original.paymentIntentId, status: "MISMATCH" } })).toBe(1);
+    expect(await db.financialLedgerEntry.count({ where: { referenceId: original.paymentIntentId } })).toBe(0);
+
+    const uncertainCapture = await db.paymentTransaction.create({ data: { paymentIntentId: pending.cardPayment!.paymentIntentId, providerId, type: "CAPTURE",
+      status: "PROCESSING", externalTransactionId: randomUUID(), amountMinor: "9007199254740993", currency: "KZT", idempotencyKey: randomUUID() } });
+    const uncertainAuth = await db.paymentTransaction.create({ data: { paymentIntentId: uncertainCapture.paymentIntentId, providerId, type: "AUTHORIZATION",
+      status: "PROCESSING", externalTransactionId: randomUUID(), amountMinor: "9007199254740993", currency: "KZT", idempotencyKey: randomUUID() } });
+    await send("FAILED", randomUUID(), uncertainAuth.externalTransactionId);
+    expect((await service().options(unknown.id, buyer)).selectable).toBe(false);
+    expect(await db.paymentTransaction.findUniqueOrThrow({ where: { id: uncertainCapture.id } })).toMatchObject({ status: "PROCESSING" });
+
+    const synchronous = await order();
+    const syncCard = await service().start(synchronous.id, request(synchronous.version), buyer);
+    const authorizationAdapter = { authorize: vi.fn().mockResolvedValue({ status: "FAILED", externalId: randomUUID(), data: {} }) };
+    const authorization = new PaymentSettlementService(db as never, { resolve: () => ({ adapter: authorizationAdapter, context: {} }) } as never, {} as never);
+    await expect(authorization.authorize(syncCard.paymentIntentId, { idempotencyKey: randomUUID() }, buyer)).rejects.toMatchObject({ status: 409 });
+    expect(await service().options(synchronous.id, buyer)).toMatchObject({ selectable: true, cardPayment: null, declinedCardPaymentId: syncCard.paymentIntentId });
+
     const reported = await order();
     await db.orderTransferClaim.create({ data: { supplierOrderId: reported.id, invoiceDocumentId: randomUUID(), amountMinor: "100", currency: "KZT", paidAt: new Date(), status: "PENDING", comment: "Синтетический перевод на сверке" } });
     expect((await service().options(reported.id, buyer)).selectable).toBe(false);
@@ -147,10 +203,16 @@ it.skipIf(!process.env.POSTGRES_TEST_DATABASE_URL)("clinic payments: tenant, con
     await db.organizationMembership.updateMany({ where: { userId: buyer.actorId }, data: { status: "BLOCKED" } });
     await expect(service().options(first.id, buyer)).rejects.toMatchObject({ status: 403 });
   } finally {
+    delete process.env[secretKey];
     const intents = await db.paymentIntent.findMany({ where: { providerId }, select: { id: true } }); const ids = intents.map(row => row.id);
     await db.outboxEvent.deleteMany({ where: { aggregateId: { in: ids } } });
-    await db.auditLog.deleteMany({ where: { actorId: { in: [buyer.actorId, foreign.actorId] } } });
+    await db.auditLog.deleteMany({ where: { OR: [{ actorId: { in: [buyer.actorId, foreign.actorId] } }, { entityType: "PaymentIntent", entityId: { in: ids } }] } });
     await db.paymentFee.deleteMany({ where: { paymentIntentId: { in: ids } } });
+    await db.paymentReconciliationEntry.deleteMany({ where: { providerId } });
+    await db.paymentWebhookEvent.deleteMany({ where: { providerId } });
+    await db.paymentAttempt.deleteMany({ where: { providerId } });
+    await db.paymentTransaction.deleteMany({ where: { providerId } });
+    await db.paymentSession.deleteMany({ where: { paymentIntentId: { in: ids } } });
     await db.paymentAllocation.deleteMany({ where: { supplierOrderId: { in: orders } } });
     await db.paymentIntent.deleteMany({ where: { providerId } });
     await db.orderTransferClaim.deleteMany({ where: { supplierOrderId: { in: orders } } });

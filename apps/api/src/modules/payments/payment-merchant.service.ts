@@ -87,6 +87,7 @@ export class PaymentMerchantService {
     if (!intent) throw new NotFoundException("Payment intent not found");
     await this.assertOrganizationAccess(intent.buyerOrganizationId, context);
     assertPaymentProviderAdmitted(intent.provider.code);
+    if (intent.checkoutId === null && intent.status === "FAILED") throw new ConflictException("Payment intent cannot create a payment session in its current state");
     const existing = intent.sessions.find(({ idempotencyKey }) => idempotencyKey === input.idempotencyKey);
     if (existing) return existing;
     if (!["PENDING", "AUTHORIZED", "PARTIALLY_CAPTURED"].includes(intent.status)) throw new ConflictException("Payment intent cannot create a payment session in its current state");
@@ -94,6 +95,11 @@ export class PaymentMerchantService {
     const request = { paymentIntentId: intent.id, amountMinor: intent.totalAmountMinor.toString(), currency: intent.currency, allocationCount: intent.allocations.length, payerType: intent.cardPayerType, buyerOrganizationId: intent.buyerOrganizationId, returnUrl: input.returnUrl, idempotencyKey: input.idempotencyKey };
     const result = await adapter.createSession(adapterContext, request);
     return this.prisma.$transaction(async (tx) => {
+      if (intent.checkoutId === null) {
+        await tx.$queryRaw`SELECT id FROM "PaymentIntent" WHERE id = ${intent.id}::uuid FOR UPDATE`;
+        const current = await tx.paymentIntent.findUniqueOrThrow({ where: { id: intent.id }, select: { status: true } });
+        if (!["PENDING", "AUTHORIZED", "PARTIALLY_CAPTURED"].includes(current.status)) throw new ConflictException("Payment intent cannot create a payment session in its current state");
+      }
       const session = await tx.paymentSession.create({ data: { paymentIntentId: intent.id, externalSessionId: result.externalId, status: result.status === "SUCCEEDED" ? "ACTIVE" : result.status === "FAILED" ? "FAILED" : "PENDING", checkoutUrl: result.checkoutUrl, idempotencyKey: input.idempotencyKey, requestPayload: request as Prisma.InputJsonValue, responsePayload: result.data as Prisma.InputJsonValue, expiresAt: result.expiresAt } });
       await tx.auditLog.create({ data: { ...context, action: "payment.session.created", entityType: "PaymentSession", entityId: session.id, after: { paymentIntentId: intent.id, providerCode: intent.provider.code, status: session.status, expiresAt: session.expiresAt } } });
       return session;

@@ -4,7 +4,7 @@ import { orderPaymentBlock } from "./order-payment.rules";
 
 function fixture() {
   const order = { id: "order", buyerOrganizationId: "clinic", buyerBranchId: null as string | null, supplierOrganizationId: "supplier", status: "CONFIRMED", paymentStatus: "UNPAID", version: 3,
-    subtotalAmountMinor: "10000", currency: "KZT", proposalState: "AGREED", transferClaims: [] as unknown[], items: [] as unknown[], paymentAllocation: null as unknown };
+    subtotalAmountMinor: "10000", currency: "KZT", proposalState: "AGREED", transferClaims: [] as unknown[], items: [] as unknown[], paymentAllocation: null as unknown, paymentAllocations: [] };
   const account = { id: "merchant", providerId: "provider", provider: { code: "BANK" } };
   const membership = { status: "ACTIVE", branchId: null as string | null };
   const prisma = { organizationMembership: { findUnique: vi.fn().mockResolvedValue(membership) },

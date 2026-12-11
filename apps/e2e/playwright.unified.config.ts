@@ -1,4 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
+import { randomUUID } from "node:crypto";
 import { e2eJwtSecret } from "./fixtures/workspace-session";
 
 if (!process.env.DATABASE_URL) throw new Error("Run canonical browser tests through npm run verify:web / db:test");
@@ -9,6 +10,7 @@ if (!["postgres:", "postgresql:"].includes(database.protocol) || !["localhost", 
   throw new Error("Canonical browser tests require the approved isolated PostgreSQL target");
 // These processes belong to this run. Never reuse a developer's API or identity.
 process.env.JWT_SECRET = e2eJwtSecret;
+process.env.PAYMENT_WEBHOOK_SECRET_T13_BROWSER ??= randomUUID();
 export default defineConfig({
   testDir: "./tests",
   testMatch: ["unified-application.spec.ts", "public-catalog.spec.ts", "workspace-rebuild.spec.ts", "supplier-capabilities.spec.ts", "identity-management.spec.ts", "conversations.spec.ts", "commerce-analytics.spec.ts", "settings-profile.spec.ts", "organization-requisites.spec.ts", "organization-requisites-real.spec.ts", "security-handoff.spec.ts",

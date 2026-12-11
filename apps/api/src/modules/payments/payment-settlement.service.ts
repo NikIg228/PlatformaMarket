@@ -11,6 +11,7 @@ import { MarketplaceAgreementsService } from "../agreements/marketplace-agreemen
 import { usableLotWhere } from "../inventory/lot-eligibility";
 import { assertPaymentSettlementPending, confirmedPaymentOperation, lockPaymentSettlement, recoverPaymentOperation } from "./payment-operation-recovery";
 import { requireExternalIntegrations } from "../../platform/config/limited-stand";
+import { reconcileSuccessAfterClinicDecline, releaseDeclinedClinicPayment } from "./clinic-card-decline";
 
 @Injectable()
 export class PaymentSettlementService {
@@ -107,7 +108,20 @@ export class PaymentSettlementService {
     const request = { paymentIntentId: intent.id, amountMinor: intent.totalAmountMinor.toString(), currency: intent.currency, idempotencyKey: claim.operationKey };
     const result = claim.result ?? await execution!.adapter.authorize(execution!.context, request).catch(async (error: unknown) => { await this.recordOperationResult(claim.attempt.id, undefined, error instanceof Error ? error.message : "Payment provider request failed"); throw error; });
     if (claim.shouldCallProvider) await this.recordOperationResult(claim.attempt.id, result);
-    if (result.status === "FAILED") { await this.restoreIntentStatus(intent.id, intent.status); throw new ConflictException("Payment provider declined authorization"); }
+    if (result.status === "FAILED") {
+      const released = intent.checkoutId === null && await this.prisma.$transaction(async tx => {
+        if (await lockPaymentSettlement(tx, operation)) return false;
+        await assertPaymentSettlementPending(tx, intent.id);
+        const transaction = await tx.paymentTransaction.create({ data: { paymentIntentId: intent.id, providerId: intent.providerId,
+          type: "AUTHORIZATION", status: "FAILED", amountMinor: intent.totalAmountMinor, currency: intent.currency,
+          externalTransactionId: result.externalId, idempotencyKey: input.idempotencyKey,
+          requestPayload: { ...request, operationKey: claim.operationKey, clientIdempotencyKey: input.idempotencyKey }, responsePayload: result.data as Prisma.InputJsonValue,
+          processedAt: new Date() } });
+        return releaseDeclinedClinicPayment(tx, transaction);
+      });
+      if (!released) await this.restoreIntentStatus(intent.id, intent.status);
+      throw new ConflictException("Payment provider declined authorization");
+    }
     await this.prisma.$transaction(async (tx) => {
       if (await lockPaymentSettlement(tx, operation)) return;
       await assertPaymentSettlementPending(tx, intent.id);
@@ -223,11 +237,16 @@ export class PaymentSettlementService {
       await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "PaymentIntent" WHERE "id" = ${target.paymentIntentId}::uuid FOR UPDATE`);
       const transaction = await tx.paymentTransaction.findUnique({ where: { id: transactionId } });
       if (!transaction || transaction.status === "SUCCEEDED") return transaction;
+      if (status === "SUCCEEDED" && await reconcileSuccessAfterClinicDecline(tx, transaction)) return transaction;
       if (["FAILED", "CANCELLED"].includes(transaction.status) && status !== "SUCCEEDED") return transaction;
       const nextStatus = status === "SUCCEEDED" ? "SUCCEEDED" : status === "FAILED" ? "FAILED" : status === "CANCELLED" ? "CANCELLED" : "PROCESSING";
       await tx.paymentTransaction.update({ where: { id: transaction.id }, data: { status: nextStatus, responsePayload: payload as Prisma.InputJsonValue, processedAt: nextStatus === "SUCCEEDED" ? new Date() : transaction.processedAt, failureReason: nextStatus === "FAILED" && typeof payload.error === "string" ? payload.error.slice(0, 500) : null } });
-      const operationKey = this.record(transaction.requestPayload).operationKey;
-      if (typeof operationKey === "string") await tx.paymentAttempt.updateMany({ where: { paymentIntentId: transaction.paymentIntentId, idempotencyKey: operationKey }, data: { status: nextStatus === "SUCCEEDED" ? "SUCCEEDED" : nextStatus === "FAILED" ? "FAILED" : "PROCESSING", externalAttemptId: transaction.externalTransactionId, responsePayload: { status, externalId: transaction.externalTransactionId, data: payload } as Prisma.InputJsonValue } });
+      const request = this.record(transaction.requestPayload);
+      const operationKey = request.operationKey ?? request.idempotencyKey;
+      if (typeof operationKey === "string") await tx.paymentAttempt.updateMany({ where: { paymentIntentId: transaction.paymentIntentId,
+        idempotencyKey: operationKey, ...(nextStatus !== "SUCCEEDED" ? { status: { not: "SUCCEEDED" } } : {}) },
+        data: { status: nextStatus === "SUCCEEDED" ? "SUCCEEDED" : nextStatus === "FAILED" ? "FAILED" : "PROCESSING", externalAttemptId: transaction.externalTransactionId, responsePayload: { status, externalId: transaction.externalTransactionId, data: payload } as Prisma.InputJsonValue } });
+      if (nextStatus === "FAILED" && transaction.type === "AUTHORIZATION") await releaseDeclinedClinicPayment(tx, transaction);
       if (nextStatus !== "SUCCEEDED") return transaction;
       const intent = await tx.paymentIntent.findUnique({ where: { id: transaction.paymentIntentId }, include: this.intentInclude() });
       if (!intent) return transaction;
@@ -306,7 +325,7 @@ export class PaymentSettlementService {
     const intent = await this.get(paymentIntentId, context);
     const replay = intent.transactions.find(({ idempotencyKey, type }) => idempotencyKey === input.idempotencyKey && type === "VOID");
     const clientReplay = intent.transactions.find(({ type, ...transaction }) => type === "VOID" && this.clientReplay(transaction, input.idempotencyKey));
-    if (replay || clientReplay || intent.status === "CANCELLED") return intent;
+    if (replay || clientReplay || intent.status === "CANCELLED" || (intent.checkoutId === null && intent.status === "FAILED")) return intent;
     if (["CAPTURED", "PARTIALLY_CAPTURED", "PARTIALLY_REFUNDED", "REFUNDED"].includes(intent.status)) throw new ConflictException("Captured payment must be corrected through a refund");
     const operation = { paymentIntentId: intent.id, providerId: intent.providerId, type: "VOID" as const,
       operationKey: this.operationKey("VOID", intent.id), clientIdempotencyKey: input.idempotencyKey,

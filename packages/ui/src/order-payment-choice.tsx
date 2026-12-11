@@ -14,9 +14,9 @@ export type OrderPaymentApi = {
 };
 const labels = {
   ru: { title: "Способ оплаты", choose: "Выберите способ оплаты", CORPORATE_CARD: "Юрлицо · Оплата картой", BANK_TRANSFER: "Юрлицо · Банковский перевод", PERSONAL_CARD: "Физлицо · Оплата картой",
-    loading: "Загружаем способы оплаты…", opening: "Открываем оплату…", pay: "Перейти к оплате картой", resume: "Продолжить оплату картой", retry: "Повторить проверку", error: "Не удалось загрузить оплату", failed: "Не удалось открыть оплату", pending: "Проверяем результат оплаты", waiting: "Для банковского перевода дождитесь счёта поставщика.", unavailable: "Оплата картой пока недоступна.", unknown: "Проверьте состояние или повторите попытку. Повтор продолжит ту же оплату." },
+    loading: "Загружаем способы оплаты…", opening: "Открываем оплату…", pay: "Перейти к оплате картой", resume: "Продолжить оплату картой", retry: "Повторить проверку", error: "Не удалось загрузить оплату", failed: "Не удалось открыть оплату", pending: "Проверяем результат оплаты", declined: "Банк отклонил оплату. Выберите способ оплаты.", waiting: "Для банковского перевода дождитесь счёта поставщика.", unavailable: "Оплата картой пока недоступна.", unknown: "Проверьте состояние или повторите попытку. Повтор продолжит ту же оплату." },
   kk: { title: "Төлем тәсілі", choose: "Төлем тәсілін таңдаңыз", CORPORATE_CARD: "Заңды тұлға · Картамен төлеу", BANK_TRANSFER: "Заңды тұлға · Банк аударымы", PERSONAL_CARD: "Жеке тұлға · Картамен төлеу",
-    loading: "Төлем тәсілдері жүктелуде…", opening: "Төлем ашылуда…", pay: "Картамен төлеуге өту", resume: "Картамен төлеуді жалғастыру", retry: "Қайта тексеру", error: "Төлемді жүктеу мүмкін болмады", failed: "Төлемді ашу мүмкін болмады", pending: "Төлем нәтижесі тексерілуде", waiting: "Банк аударымы үшін жеткізушінің шотын күтіңіз.", unavailable: "Картамен төлеу әзірге қолжетімсіз.", unknown: "Күйін тексеріңіз немесе қайталаңыз. Сол төлем жалғасады." },
+    loading: "Төлем тәсілдері жүктелуде…", opening: "Төлем ашылуда…", pay: "Картамен төлеуге өту", resume: "Картамен төлеуді жалғастыру", retry: "Қайта тексеру", error: "Төлемді жүктеу мүмкін болмады", failed: "Төлемді ашу мүмкін болмады", pending: "Төлем нәтижесі тексерілуде", declined: "Банк төлемді қабылдамады. Төлем тәсілін таңдаңыз.", waiting: "Банк аударымы үшін жеткізушінің шотын күтіңіз.", unavailable: "Картамен төлеу әзірге қолжетімсіз.", unknown: "Күйін тексеріңіз немесе қайталаңыз. Сол төлем жалғасады." },
 };
 const paymentStatus: Record<string, [string, string]> = {
   CAPTURED: ["Оплачено картой", "Картамен төленді"],
@@ -36,6 +36,7 @@ export function OrderPaymentChoice({ api, orderId, version, locale = "ru", onSta
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false), [loading, setLoading] = useState(true);
   const pending = useRef<OrderCardPaymentInput | null>(null), locked = useRef(false), alive = useRef(true);
+  const seenDecline = useRef<string | undefined>(undefined);
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     try {
@@ -43,6 +44,11 @@ export function OrderPaymentChoice({ api, orderId, version, locale = "ru", onSta
       if (!alive.current || signal?.aborted) return;
       setData(value); setError("");
       if (value.cardPayment) setMethod(value.cardPayment.method);
+      else if (value.declinedCardPaymentId && value.declinedCardPaymentId !== seenDecline.current) {
+        seenDecline.current = value.declinedCardPaymentId;
+        pending.current = null;
+        setMethod("");
+      }
     } catch (cause) { if (alive.current && !signal?.aborted) setError(errorMessage(cause)); }
     finally { if (alive.current && !signal?.aborted) setLoading(false); }
   }, [api, orderId]);
@@ -74,6 +80,7 @@ export function OrderPaymentChoice({ api, orderId, version, locale = "ru", onSta
   const card = data.cardPayment;
   return <section aria-label={t.title}>
     {error ? <DmFeedback tone="danger" title={t.failed} description={error} action={<DmButton disabled={busy || loading} onClick={() => void load()}>{t.retry}</DmButton>} /> : null}
+    {!card && data.selectable && data.declinedCardPaymentId ? <p role="status">{t.declined}</p> : null}
     {card && (card.status !== "PENDING" || !card.checkoutUrl) ? <p role="status">{paymentStatus[card.status]?.[locale === "kk" ? 1 : 0] ?? t.pending}</p> : null}
     {data.selectable || card ? <DmField label={t.title} >
       {presentation === "choices" ? <div className="dm-order-payment-choices" role="group" aria-label={t.title}>

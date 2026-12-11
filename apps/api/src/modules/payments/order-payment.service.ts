@@ -14,6 +14,8 @@ const include = {
   transferClaims: true,
   items: { include: { reservation: { include: { externalReservation: true } } } },
   paymentAllocation: { include: { paymentIntent: { include: { sessions: { orderBy: { createdAt: "desc" as const } } } } } },
+  paymentAllocations: { where: { status: "FAILED" as const, activeSupplierOrderId: null }, select: { paymentIntentId: true },
+    orderBy: { updatedAt: "desc" as const }, take: 1 },
 };
 type Order = Prisma.SupplierOrderGetPayload<{ include: typeof include }>;
 type Intent = NonNullable<Order["paymentAllocation"]>["paymentIntent"];
@@ -56,12 +58,14 @@ export class OrderPaymentService {
     const reason = testDelivery && !platformaTestEnabled(order) ? "Тестовая доставка недоступна." : orderPaymentBlock(order);
     const account = reason || testDelivery ? null : await this.merchant(order.supplierOrganizationId);
     const cardReason = reason ?? (testDelivery ? "Тестовый график поддерживает перевод за товар." : account ? null : "Поставщик пока не подключил оплату картой.");
+    const declinedCardPaymentId = !order.paymentAllocation ? order.paymentAllocations[0]?.paymentIntentId : undefined;
     return { orderId, version: order.version, selectable: !reason, reason,
       methods: [
         { method: "CORPORATE_CARD", available: !cardReason, reason: cardReason },
         { method: "BANK_TRANSFER", available: !reason, reason },
         { method: "PERSONAL_CARD", available: !cardReason, reason: cardReason },
-      ], cardPayment: order.paymentAllocation ? result(order.paymentAllocation.paymentIntent) : null };
+      ], cardPayment: order.paymentAllocation ? result(order.paymentAllocation.paymentIntent) : null,
+      ...(declinedCardPaymentId ? { declinedCardPaymentId } : {}) };
   }
 
   async start(orderId: string, input: OrderCardPaymentInput, context: SupplierActorContext): Promise<OrderCardPaymentResult> {
