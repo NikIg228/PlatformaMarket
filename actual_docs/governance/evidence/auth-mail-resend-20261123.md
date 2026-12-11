@@ -231,3 +231,23 @@ summary below Create profile before consent, desktop and390px screenshots
 visually inspected. Center difference below0.01px. Field-level errors retained;
 keyboard Tab reaches terms with focus visible; viewport restored. Browser
 compile/navigation timeouts recovered on same tab. No real account created.
+
+<a id="p09-email-recovery-20261212"></a>
+
+## П09. Регистрация клиники и восстановление на едином локальном приложении
+
+12.12. LOCAL PASS на текущем `apps/web`, изолированной PostgreSQL и ширине
+390 px. Новый тест `clinic-auth-recovery.spec.ts` использует действующие
+экраны вместо шагов прежней формы. Письма для тестового адреса сохранены
+в локальные файлы. Ссылка подтвердила email и открыла кабинет без активной
+MFA, в том числе при `JWT_REQUIRE_MFA=true`. С пустой формы входа доступно
+восстановление, неизвестный адрес получил «Аккаунт не найден». Повтор
+использованной ссылки отклонён. Старый пароль получил HTTP 401, прежние
+сессии в БД отозваны, новый пароль открыл кабинет. Проверка запускается
+в `playwright.unified.config.ts`.
+
+Playwright 3/3 с обеими проверками обмена сессией, API 37/37, landing-web
+27/27, типы E2E и целевой ESLint прошли. Проверены только синтетические
+адреса и локальная почта. Телефон, Google/Apple и политика восстановления
+при утрате факторов остаются открытыми в [V38](../../OPEN_QUESTIONS.md#v38),
+[V44](../../OPEN_QUESTIONS.md#v44) и [V45](../../OPEN_QUESTIONS.md#v45).
