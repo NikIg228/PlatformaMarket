@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, UnauthorizedException } from "@nestjs/common";
 import { Cron } from "@nestjs/schedule";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../../platform/prisma/prisma.service";
 import { PaymentSettlementService } from "./payment-settlement.service";
@@ -30,17 +31,26 @@ export class PaymentWebhooksService {
     if (!verified) throw new UnauthorizedException("Invalid payment webhook signature");
     const externalEventId = typeof payload.id === "string" && payload.id.length > 0 ? payload.id : createHash("sha256").update(rawBody).digest("hex");
     const eventType = typeof payload.type === "string" ? payload.type : "unknown";
-    const existing = await this.prisma.paymentWebhookEvent.findUnique({ where: { providerId_externalEventId: { providerId: provider.id, externalEventId } } });
-    if (existing) {
+    const key = { providerId: provider.id, externalEventId };
+    const received = { eventType, signatureStatus: "VERIFIED" as const, status: "RECEIVED" as const,
+      payload: payload as Prisma.InputJsonValue, headers: this.safeHeaders(headers) };
+    const select = { id: true, status: true } as const;
+    const inbox = this.prisma.paymentWebhookEvent;
+    let [event] = await inbox.createManyAndReturn({ data: { ...key, ...received }, skipDuplicates: true, select });
+    if (!event) {
+      const where = { providerId_externalEventId: key };
+      let existing = await inbox.findUniqueOrThrow({ where });
       if (existing.signatureStatus !== "VERIFIED") {
-        const repaired = await this.prisma.paymentWebhookEvent.update({ where: { id: existing.id }, data: { eventType, signatureStatus: "VERIFIED", status: "RECEIVED", payload: payload as Prisma.InputJsonValue, headers: this.safeHeaders(headers) as Prisma.InputJsonValue, attempt: 0, processedAt: null, lastError: null } });
-        const processed = await this.process(repaired.id);
-        return { duplicate: false, eventId: repaired.id, status: processed?.status ?? repaired.status };
+        [event] = await inbox.updateManyAndReturn({ where: { id: existing.id, signatureStatus: { not: "VERIFIED" } },
+          data: { ...received, attempt: 0, processedAt: null, lastError: null }, select });
+        if (!event) existing = await inbox.findUniqueOrThrow({ where });
       }
-      if (JSON.stringify(existing.payload) !== JSON.stringify(payload)) throw new ConflictException("Payment event ID was already used with a different payload");
-      return { duplicate: true, eventId: existing.id, status: existing.status };
+      if (!event) {
+        // PostgreSQL JSONB does not preserve the order of object keys.
+        if (!isDeepStrictEqual(existing.payload, payload)) throw new ConflictException("Payment event ID was already used with a different payload");
+        return { duplicate: true, eventId: existing.id, status: existing.status };
+      }
     }
-    const event = await this.prisma.paymentWebhookEvent.create({ data: { providerId: provider.id, externalEventId, eventType, signatureStatus: "VERIFIED", status: "RECEIVED", payload: payload as Prisma.InputJsonValue, headers: this.safeHeaders(headers) as Prisma.InputJsonValue } });
     const processed = await this.process(event.id);
     return { duplicate: false, eventId: event.id, status: processed?.status ?? event.status };
   }

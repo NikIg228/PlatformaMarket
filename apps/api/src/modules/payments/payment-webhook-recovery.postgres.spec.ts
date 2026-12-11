@@ -173,6 +173,63 @@ describe.skipIf(!process.env.POSTGRES_TEST_DATABASE_URL)("payment webhook recove
     expect(await db.paymentCapture.count({ where: { paymentIntentId: f.intent.id } })).toBe(1);
     expect((await Promise.all(rows.map(row => read(row.id)))).every(row => row.status === "PROCESSED")).toBe(true);
   });
+  it("accepts concurrent signed deliveries of the same late capture event exactly once", async () => {
+    const f = await fixture(), capture = await f.transaction("CAPTURE");
+    const payload = { transactionId: capture.externalTransactionId!, status: "SUCCEEDED", id: randomUUID() };
+    const incoming = signed(payload);
+    expect((await db.paymentIntent.findUniqueOrThrow({ where: { id: f.intent.id } })).status).toBe("PROCESSING");
+
+    let locked!: () => void, release!: () => void;
+    const ready = new Promise<void>(resolve => { locked = resolve; });
+    const resume = new Promise<void>(resolve => { release = resolve; });
+    const hold = db.$transaction(async tx => {
+      await tx.$executeRaw`LOCK TABLE "PaymentWebhookEvent" IN SHARE MODE`;
+      locked();
+      await resume;
+    }, { timeout: 15_000 });
+    await Promise.race([ready, hold]);
+    const deliveries = Promise.allSettled([service().receive(code, ...incoming), service().receive(code, ...incoming)]);
+    try {
+      const waiting = async () => (await db.$queryRaw<{ count: number }[]>`
+        SELECT count(*)::int AS count FROM pg_locks
+        WHERE relation = '"PaymentWebhookEvent"'::regclass AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+          AND mode = 'RowExclusiveLock' AND NOT granted
+      `)[0]!.count;
+      await expect.poll(waiting).toBe(2);
+    } finally {
+      release();
+      await hold;
+    }
+    const results = (await deliveries).map(delivery => {
+      if (delivery.status === "rejected") throw delivery.reason;
+      return delivery.value;
+    });
+    const accepted = results.find(value => !value.duplicate);
+    expect(accepted).toMatchObject({ duplicate: false, status: "PROCESSED" });
+    expect(results.filter(value => value.duplicate)).toMatchObject([{ duplicate: true, eventId: accepted?.eventId }]);
+    const repeated = await service().receive(code, ...signed({ id: payload.id, status: payload.status, transactionId: payload.transactionId }));
+    expect(repeated).toEqual({ duplicate: true, eventId: accepted?.eventId, status: "PROCESSED" });
+    await expect(service().receive(code, ...signed({ ...payload, status: "FAILED" }))).rejects.toMatchObject({ status: 409 });
+    expect(await db.paymentWebhookEvent.count({ where: { providerId, externalEventId: payload.id } })).toBe(1);
+    expect(await read(repeated.eventId)).toMatchObject({ attempt: 1, status: "PROCESSED", payload });
+    expect(await db.paymentIntent.findUniqueOrThrow({ where: { id: f.intent.id } })).toMatchObject({ status: "CAPTURED" });
+    expect(await db.supplierOrder.findUniqueOrThrow({ where: { id: f.order.id } })).toMatchObject({ status: "PAID", paymentStatus: "PAID", version: f.order.version + 1 });
+    const captures = await db.paymentCapture.findMany({ where: { paymentIntentId: f.intent.id } });
+    expect(captures.map(row => row.amountMinor.toString())).toEqual(["1000"]);
+    const ledger = await db.financialLedgerEntry.findMany({ where: { referenceId: f.intent.id } });
+    expect(ledger.map(row => row.amountMinor.toString()).sort()).toEqual(["100", "900"]);
+  }, 20_000);
+  it("repairs a previously unverified event once under concurrent verified delivery", async () => {
+    const externalEventId = randomUUID();
+    const old = await db.paymentWebhookEvent.create({ data: { providerId, externalEventId, eventType: "test", signatureStatus: "INVALID",
+      status: "FAILED", payload: {}, attempt: 3, lastError: "Synthetic invalid signature" } });
+    const payload = { id: externalEventId, status: "PENDING" };
+    const incoming = signed(payload);
+    const deliveries = await Promise.all([service().receive(code, ...incoming), service().receive(code, ...incoming)]);
+    expect(deliveries.every(value => value.eventId === old.id)).toBe(true);
+    expect(deliveries.filter(value => !value.duplicate)).toHaveLength(1);
+    expect(await read(old.id)).toMatchObject({ signatureStatus: "VERIFIED", status: "PROCESSED", attempt: 1, lastError: null, payload });
+  });
   it("defers refund before capture, then refunds exactly once", async () => {
     const f = await fixture(), refundTx = await f.transaction("REFUND"), capture = await f.transaction("CAPTURE");
     const refund = await db.refund.create({ data: { paymentIntentId: f.intent.id, paymentAllocationId: f.allocation.id,
