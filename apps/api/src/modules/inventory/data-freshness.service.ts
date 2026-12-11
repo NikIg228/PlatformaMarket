@@ -72,9 +72,11 @@ export class DataFreshnessService {
       if (input.target === "INVENTORY" && !balance) throw new NotFoundException("Supplier inventory balance not found");
       const stock = balance ? {
         quantityOnHand: stockQuantity(value.quantityOnHand),
-        quantityReserved: stockQuantity(value.quantityReserved ?? balance.quantityReserved),
+        quantityReserved: stockQuantity(balance.quantityReserved),
         safetyStock: stockQuantity(value.safetyStock ?? balance.safetyStock),
       } : null;
+      if (stock && value.quantityReserved != null && !stockQuantity(value.quantityReserved).eq(stock.quantityReserved))
+        throw new ConflictException("Резерв на складе изменился. Обновите остатки перед корректировкой.");
       if (stock && stock.quantityReserved.plus(stock.safetyStock).gt(stock.quantityOnHand))
         throw new BadRequestException("Inventory override violates on-hand/reserved/safety-stock invariant");
       const current = await tx.dataOverride.findFirst({ where: { supplierOrganizationId, status: "ACTIVE", target: input.target, ...(input.target === "PRICE" ? { offerId: input.offerId } : { inventoryBalanceId: input.inventoryBalanceId }) }, orderBy: { createdAt: "desc" } });

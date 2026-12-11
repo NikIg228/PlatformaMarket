@@ -76,6 +76,9 @@ export class InventoryController {
   }
 
   @Post("overrides")
+  @ApiCoreBody("CreateDataOverrideRequest")
+  @ApiCoreProtected()
+  @ApiCoreErrors()
   @RequirePermissions("inventory.adjust")
   createOverride(@Param("supplierOrganizationId") supplierOrganizationId: string, @Body() body: unknown, @Headers("x-user-id") actorId: string, @Headers("x-organization-id") organizationId: string) {
     const parsed = createDataOverrideSchema.safeParse(body); if (!parsed.success) throw new BadRequestException(parsed.error.flatten());

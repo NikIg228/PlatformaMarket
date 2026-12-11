@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { describe, expect, it, vi } from "vitest";
 import { DataFreshnessService } from "./data-freshness.service";
@@ -43,6 +43,23 @@ describe("manual inventory override", () => {
     await expect(service.createOverride("supplier", { ...input, value: { quantityOnHand: 4 } }, context)).rejects.toBeInstanceOf(BadRequestException);
     expect(tx.inventoryBalance.update).not.toHaveBeenCalled();
     expect(tx.dataOverride.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects a request that echoes an obsolete reserved quantity", async () => {
+    const { service, tx } = fixture();
+    await expect(service.createOverride("supplier", { ...input, value: { quantityOnHand: 10, quantityReserved: "2" } }, context)).rejects.toBeInstanceOf(ConflictException);
+    expect(tx.dataOverride.create).not.toHaveBeenCalled();
+    expect(tx.inventoryBalance.update).not.toHaveBeenCalled();
+    expect(tx.auditLog.create).not.toHaveBeenCalled();
+    expect(tx.outboxEvent.create).not.toHaveBeenCalled();
+  });
+
+  it("accepts the current reserved quantity as an unchanged comparison value", async () => {
+    const { service, tx } = fixture("0.1", "0.1");
+    await service.createOverride("supplier", { ...input, value: { quantityOnHand: 0.3, quantityReserved: "0.100000" } }, context);
+    const data = tx.inventoryBalance.update.mock.calls[0][0].data;
+    expect(String(data.quantityReserved)).toBe("0.1");
+    expect(String(data.quantityAvailable)).toBe("0.1");
   });
 
   it("preserves six-place fractional stock without binary rounding", async () => {

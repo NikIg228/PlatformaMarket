@@ -70,7 +70,7 @@ export const createDataOverrideSchema = z.object({
   offerId: z.uuid().nullable().optional(),
   inventoryBalanceId: z.uuid().nullable().optional(),
   mode: z.enum(["UNTIL_DATE", "UNTIL_NEXT_SYNC", "ONE_TIME", "PERMANENT"]),
-  value: z.record(z.string(), z.unknown()),
+  value: z.record(z.string(), z.unknown()).describe("For inventory overrides, quantityReserved is an optional comparison against the locked balance. It cannot modify reservations."),
   reason: z.string().trim().min(3).max(1_000),
   validUntil: z.iso.datetime().nullable().optional(),
 }).superRefine((value, context) => {
