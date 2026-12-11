@@ -10,6 +10,7 @@ import {proposalFromDecisions,type ProposalCommandInput} from './order-proposal-
 import {ProposalDeliveryFields,proposalDelivery,type DeliveryDraft} from './order-proposal-delivery';
 import {PurchaseProposalReview} from './purchase-proposal-review';
 import {deliveryDraftFromProposal,deliveryDraftTotal} from './order-proposal-delivery-model';
+import {hasExpiredOrderProposal} from './purchase-payment-model';
 import styles from './order-proposal.module.css';
 
 export function PurchaseConfirmation({order,events,supplier,refresh,revalidation=false,compact=false,latePayment=false}:{order:SupplierOrderResponse;events:OrderWorkflowResponse['events'];supplier:boolean;refresh:()=>Promise<void>;revalidation?:boolean;compact?:boolean;latePayment?:boolean}){
@@ -32,11 +33,12 @@ export function PurchaseConfirmation({order,events,supplier,refresh,revalidation
   const data=resource.data;
   const delivery=deliveryEdit??(data.agreed?deliveryDraftFromProposal(data.agreed.proposal.delivery):{method:order.deliveryRequest?.method==='PICKUP'?'PICKUP':order.deliveryRequest?.method==='CDEK_SANDBOX'?'CDEK':'SUPPLIER',address:order.deliveryRequest?.method==='SUPPLIER'?order.deliveryRequest.address:'',origin:'',ready:'',amount:'',validUntil:'',terms:'',service:'',weight:'',length:'',width:'',height:''} as DeliveryDraft);
   const pending=data.proposals.find(item=>item.status==='PENDING');
+  const expiredProposal=hasExpiredOrderProposal(data);
   const discussion=[...events].filter(event=>event.action==='PROPOSAL_DISCUSS').sort((a,b)=>b.createdAt.localeCompare(a.createdAt))[0];
   const comment=typeof discussion?.details.comment==='string'?discussion.details.comment:null;
   const agreed=data.state==='AGREED'?data.agreed:null;
   const deliveryTerms=agreed?.proposal.delivery;
-  const needsProposal=latePayment||!data.agreed||editTerms||Boolean(data.agreed.deliveryValidUntil&&Date.parse(data.agreed.deliveryValidUntil)<=Date.parse(data.serverNow));
+  const needsProposal=latePayment||expiredProposal||!data.agreed||editTerms||Boolean(data.agreed.deliveryValidUntil&&Date.parse(data.agreed.deliveryValidUntil)<=Date.parse(data.serverNow));
   return <>
     {resource.error?<ActionFeedback tone="error" description="Условия не обновлены. Повторите загрузку перед решением." action={<DmButton onClick={()=>void resource.refresh()}>Повторить</DmButton>}/>:null}
     {!compact&&agreed&&deliveryTerms?<section className={styles.review} aria-label="Согласованные условия доставки">
@@ -57,7 +59,7 @@ export function PurchaseConfirmation({order,events,supplier,refresh,revalidation
       }}>{reminding?<LoadingState presentation="inline" label="Отправляем напоминание…"/>:'Напомнить поставщику'}</DmButton>}
       {reminderError?<ActionFeedback tone="error" description={reminderError}/>:null}
     </>:null}
-    {!compact&&data.state==='REVIEW_REQUIRED'&&!pending?<DmFeedback tone="warning" title={revalidation?'Требуется актуализация':'Условия возвращены на обсуждение'} description={revalidation?'Заказ сохранён. Проверьте наличие и условия перед подтверждением.':comment??'Поставщику нужно подготовить новое предложение.'}/>:null}
+    {!compact&&data.state==='REVIEW_REQUIRED'&&!pending?<DmFeedback tone="warning" title={expiredProposal?'Срок предложения истёк':revalidation?'Требуется актуализация':'Условия возвращены на обсуждение'} description={expiredProposal?(supplier?'Заказ сохранён. Проверьте наличие и опубликуйте новое предложение.':'Заказ сохранён. Поставщик проверит наличие и опубликует новое предложение.'):revalidation?'Заказ сохранён. Проверьте наличие и условия перед подтверждением.':comment??'Поставщику нужно подготовить новое предложение.'}/>:null}
     {supplier&&data.canPublish&&['AWAITING_CONFIRMATION','CONFIRMED','AWAITING_PAYMENT'].includes(order.status)&&!pending&&!resource.error?<>
     {data.agreed&&!needsProposal?<DmButton appearance="subtle" onClick={()=>setEditTerms(true)}>Изменить условия доставки</DmButton>:null}
     {needsProposal||revalidation||order.status==='AWAITING_CONFIRMATION'?<OrderConfirmationPanel

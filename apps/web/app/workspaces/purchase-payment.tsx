@@ -5,7 +5,7 @@ import {OrderPaymentChoice} from '../../../../packages/ui/src/order-payment-choi
 import type {OrderWorkflowResponse} from '@marketplace/schemas';
 import {useWorkspace} from './workspace';
 import {useResource} from './use-resource';
-import {purchasePaymentAmounts,purchasePaymentReview} from './purchase-payment-model';
+import {hasExpiredOrderProposal,purchasePaymentAmounts,purchasePaymentReview} from './purchase-payment-model';
 import {PurchaseConfirmation} from './purchase-confirmation';
 import styles from './purchase-layout.module.css';
 import payment from './purchase-payment.module.css';
@@ -38,7 +38,8 @@ export function PurchasePayment({data,supplier,refresh,error}:{data:OrderWorkflo
   const needsReconciliation=Boolean(invoice && (invoiceExpired || data.claims.length));
   const waitingReview=data.claims.some(claim=>claim.status!=='CONFIRMED');
   const date=(value:string)=>new Intl.DateTimeFormat(locale==='kk'?'kk-KZ':'ru-KZ',{dateStyle:'medium',timeStyle:'short',timeZone:invoice?.timezone}).format(new Date(value));
-  const reviewTitle=review==='proposal'?(supplier?'Ожидаем согласования клиники':'Согласуйте условия заказа'):review==='delivery'?'Согласование доставки':'Требуется актуализация';
+  const expiredProposal=review==='expired'&&hasExpiredOrderProposal(resource.data);
+  const reviewTitle=expiredProposal?'Срок предложения истёк':review==='proposal'?(supplier?'Ожидаем согласования клиники':'Согласуйте условия заказа'):review==='delivery'?'Согласование доставки':'Требуется актуализация';
   const stale=Boolean(error||resource.error);
   const total=amounts.totalAmountMinor===null?'Уточняется':formatMoney(amounts.totalAmountMinor,order.currency);
   const action=(button:ReactNode)=><div className={payment.action}><div className={payment.mobileAmount}><span>{cardPayment?'Сумма заказа':'К оплате'}</span><strong>{total}</strong></div>{button}</div>;

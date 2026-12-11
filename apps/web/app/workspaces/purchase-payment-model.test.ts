@@ -1,6 +1,6 @@
 import {describe,it,expect} from 'vitest';
 import type {OrderWorkflowResponse,OrderProposalsResponse} from '@marketplace/schemas';
-import {isPaymentStage,purchasePaymentAmounts,purchasePaymentReview} from './purchase-payment-model';
+import {hasExpiredOrderProposal,isPaymentStage,purchasePaymentAmounts,purchasePaymentReview} from './purchase-payment-model';
 
 const data={status:'CONFIRMED',order:{subtotalAmountMinor:'9007199254740993',currency:'KZT',deliveryRequest:{method:'SUPPLIER'}}} as OrderWorkflowResponse;
 const proposals={state:'NONE',agreed:null} as OrderProposalsResponse;
@@ -31,5 +31,12 @@ describe('purchase payment presentation',()=>{
   const part = { id:'part', amountMinor:'6000000', deliveryAmountMinor:'0', items:[] };
   expect(isPaymentStage({status:'AWAITING_PAYMENT',paidParts:[{...part,status:'PENDING'}]})).toBe(true);
   expect(isPaymentStage({status:'AWAITING_PAYMENT',paidParts:[{...part,status:'ACCEPTED'}]})).toBe(false);
+ });
+ it('shows expiry only when the latest proposal actually expired',()=>{
+  const expired = {status:'EXPIRED'} as OrderProposalsResponse['proposals'][number];
+  const discussed = {status:'DISCUSSED'} as OrderProposalsResponse['proposals'][number];
+  expect(hasExpiredOrderProposal({state:'REVIEW_REQUIRED',proposals:[expired]})).toBe(true);
+  expect(hasExpiredOrderProposal({state:'REVIEW_REQUIRED',proposals:[discussed,expired]})).toBe(false);
+  expect(hasExpiredOrderProposal({state:'AGREED',proposals:[expired]})).toBe(false);
  });
 });

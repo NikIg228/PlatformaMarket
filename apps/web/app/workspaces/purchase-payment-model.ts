@@ -11,6 +11,10 @@ export function purchasePaymentAmounts(data: OrderWorkflowResponse, proposals: O
     totalAmountMinor:null, currency:data.order.currency, delivery:null};
 }
 
+export function hasExpiredOrderProposal({state, proposals}: Pick<OrderProposalsResponse, 'state' | 'proposals'>) {
+  return state === 'REVIEW_REQUIRED' && proposals[0]?.status === 'EXPIRED';
+}
+
 export function purchasePaymentReview(data: OrderWorkflowResponse, proposals: OrderProposalsResponse) {
   if (data.manualInvoiceReservation) {
     if (proposals.state === 'PENDING') return 'proposal';
