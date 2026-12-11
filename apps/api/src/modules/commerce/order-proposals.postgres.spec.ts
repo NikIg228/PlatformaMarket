@@ -7,6 +7,8 @@ import { OrderProposalsService } from "./order-proposals.service";
 import { OrderProposalTimersService } from "./order-proposal-timers.service";
 import { ReservationExpiryService } from "../inventory/reservation-expiry.service";
 import { InventoryService } from "../inventory/inventory.service";
+import { OrderPaymentService } from "../payments/order-payment.service";
+import { PaymentSettlementService } from "../payments/payment-settlement.service";
 import { invoiceLines, invoiceOrderInclude } from "../documents/order-invoice.rules";
 import { supplierOrderPayableMinor, assertProposalPaymentAllowed } from "./order-proposal-payment";
 
@@ -22,7 +24,7 @@ it.skipIf(!process.env.POSTGRES_TEST_DATABASE_URL)("proposal PostgreSQL: immutab
   const foreign = { actorId: randomUUID(), organizationId: randomUUID() }, deniedActor = randomUUID();
   const organizations = [supplier.organizationId, buyer.organizationId, foreign.organizationId], actors = [supplier.actorId, buyer.actorId, foreign.actorId, deniedActor];
   const warehouseId = randomUUID(), productId = randomUUID(), variantId = randomUUID(), offerId = randomUUID(), balanceId = randomUUID();
-  const cartId = randomUUID(), checkoutId = randomUUID(), orderId = randomUUID(), itemId = randomUUID();
+  const cartId = randomUUID(), checkoutId = randomUUID(), orderId = randomUUID(), itemId = randomUUID(), providerId = randomUUID();
   const service = (client: object) => new OrderProposalsService(client as never, new AccessControlService(db as never),
     { assertActive: async () => ({ admitted: true }) } as never, { assertOfferAllowed: async () => ({ status: "ALLOWED" }) } as never);
   const domain = service(db);
@@ -33,9 +35,9 @@ it.skipIf(!process.env.POSTGRES_TEST_DATABASE_URL)("proposal PostgreSQL: immutab
     expect((await db.$queryRaw<{ name: string }[]>`SELECT current_database() AS name`)[0].name).toBe(database);
     await db.organization.createMany({ data: organizations.map(id => ({ id, legalName: "Synthetic proposal", displayName: "Synthetic proposal", bin: String(randomInt(100_000_000_000, 999_999_999_999)), status: "ACTIVE" })) });
     await db.user.createMany({ data: actors.map(id => ({ id, email: `${id}@proposal.test.invalid`, displayName: "Synthetic proposal", status: "ACTIVE" })) });
-    for (const [actor, code] of [[supplier, "order.confirm"], [buyer, "order.approve"], [foreign, "order.approve"]] as const) {
-      const permission = await db.permission.findUniqueOrThrow({ where: { code } });
-      const role = await db.role.create({ data: { organizationId: actor.organizationId, code: randomUUID(), name: "Synthetic proposal", permissions: { create: { permissionId: permission.id } } } });
+    for (const [actor, codes] of [[supplier, ["order.confirm"]], [buyer, ["order.approve", "payment.view"]], [foreign, ["order.approve"]]] as const) {
+      const role = await db.role.create({ data: { organizationId: actor.organizationId, code: randomUUID(), name: "Synthetic proposal",
+        permissions: { create: codes.map(code => ({ permission: { connect: { code } } })) } } });
       await db.organizationMembership.create({ data: { userId: actor.actorId, organizationId: actor.organizationId, status: "ACTIVE", roles: { create: { roleId: role.id } } } });
     }
     await db.organizationMembership.create({ data: { userId: deniedActor, organizationId: buyer.organizationId, status: "BLOCKED" } });
@@ -200,11 +202,108 @@ it.skipIf(!process.env.POSTGRES_TEST_DATABASE_URL)("proposal PostgreSQL: immutab
     const nextReduction = await domain.execute(orderId, publish(acceptedReduction.version, nextReductionDraft), supplier);
     await domain.execute(orderId, { ...acceptReduction, proposalId: nextReduction.proposalId!, expectedVersion: nextReduction.version, idempotencyKey: randomUUID() }, buyer);
     expect(await facts()).toEqual([fact]);
+
+    await db.paymentProvider.create({ data: { id: providerId, code: randomUUID(), name: "Synthetic proposal payment", capabilities: {} } });
+    await db.paymentMerchantAccount.create({ data: { providerId, organizationId: supplier.organizationId, onboardingStatus: "ACTIVE",
+      verificationStatus: "VERIFIED", payoutStatus: "READY", capabilities: {} } });
+    const access = new AccessControlService(db as never);
+    const sessions = { createSession: vi.fn().mockResolvedValue({}) };
+    const card = (client: object) => new OrderPaymentService(client as never, access, { resolve: () => ({}) } as never, sessions as never);
+    const start = (expectedVersion: number) => ({ expectedVersion, method: "CORPORATE_CARD" as const, idempotencyKey: randomUUID() });
+
+    // Start the losing request first, then delay its transaction until the other request commits.
+    async function commitFirst<T>(other: (client: object) => Promise<unknown>, first: () => Promise<T>) {
+      let reached!: () => void, resume!: () => void;
+      const ready = new Promise<void>(resolve => { reached = resolve; });
+      const proceed = new Promise<void>(resolve => { resume = resolve; });
+      const waiting = new Proxy(db, { get(target, key) {
+        if (key !== "$transaction") return Reflect.get(target, key);
+        return async (work: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
+          reached();
+          await proceed;
+          return target.$transaction(work);
+        };
+      } });
+      const pending = Promise.allSettled([other(waiting)]);
+      let result: T;
+      try {
+        await Promise.race([ready, pending.then(() => { throw new Error("Competing order command never reached its transaction"); })]);
+        result = await first();
+      } finally {
+        resume();
+        await pending;
+      }
+      expect((await pending)[0]).toMatchObject({ status: "rejected", reason: { status: 409 } });
+      return result;
+    }
+
+    const base = await domain.get(orderId, buyer);
+    const newPrice = structuredClone(base.agreed!.proposal);
+    newPrice.lines.find(line => line.lineId === itemId)!.unitPriceMinor = "95";
+    const originalStock = await db.inventoryBalance.findUniqueOrThrow({ where: { id: balanceId } });
+    expect((await card(db).options(orderId, buyer)).selectable).toBe(true);
+    const changed = await commitFirst(client => card(client).start(orderId, start(base.version), buyer),
+      () => domain.execute(orderId, publish(base.version, newPrice), supplier));
+    expect(await db.paymentIntent.count({ where: { providerId } })).toBe(0);
+    expect(sessions.createSession).not.toHaveBeenCalled();
+    expect(await domain.get(orderId, buyer)).toMatchObject({ state: "PENDING", canAccept: true, agreed: base.agreed });
+    expect(await db.inventoryBalance.findUniqueOrThrow({ where: { id: balanceId } })).toEqual(originalStock);
+    expect(await card(db).options(orderId, buyer)).toMatchObject({ selectable: false, cardPayment: null });
+    await expect(card(db).start(orderId, start(changed.version), buyer)).rejects.toMatchObject({ status: 409 });
+    await domain.execute(orderId, { action: "ACCEPT", expectedVersion: changed.version, proposalId: changed.proposalId!, idempotencyKey: randomUUID() }, buyer);
+    const acceptedTerms = await domain.get(orderId, buyer);
+    const beforePayment = await current();
+    const amount = supplierOrderPayableMinor(beforePayment);
+    expect(acceptedTerms.agreed?.proposal.lines.find(line => line.lineId === itemId)?.unitPriceMinor).toBe("95");
+    expect(amount).not.toBe(base.agreed!.money.totalAmountMinor);
+    const stock = await db.inventoryBalance.findUniqueOrThrow({ where: { id: balanceId } });
+    const laterPrice = structuredClone(acceptedTerms.agreed!.proposal);
+    laterPrice.lines.find(line => line.lineId === itemId)!.unitPriceMinor = "96";
+    const payment = await commitFirst(client => service(client).execute(orderId, publish(beforePayment.version, laterPrice), supplier),
+      () => card(db).start(orderId, start(beforePayment.version), buyer));
+    const onReview = await current();
+    expect(onReview).toMatchObject({ proposalState: "AGREED", paymentStatus: "PROCESSING", version: beforePayment.version + 1,
+      agreedProposalSnapshot: beforePayment.agreedProposalSnapshot });
+    await expect(domain.execute(orderId, publish(onReview.version, laterPrice), supplier)).rejects.toThrow("обрабатывается платёж");
+    await expect(domain.execute(orderId, { action: "REQUEST_CHANGE", expectedVersion: onReview.version, idempotencyKey: randomUUID(),
+      comment: "Изменить состав" }, buyer)).rejects.toThrow("обрабатывается платёж");
+    expect(await domain.get(orderId, supplier)).toMatchObject({ canPublish: false, proposals: acceptedTerms.proposals });
+    expect(await domain.get(orderId, buyer)).toMatchObject({ canRequestChange: false, agreed: acceptedTerms.agreed });
+    const options = await card(db).options(orderId, buyer);
+    expect(options).toMatchObject({ selectable: false, cardPayment: payment });
+    expect(options.methods.every(method => !method.available)).toBe(true);
+    expect(await db.inventoryBalance.findUniqueOrThrow({ where: { id: balanceId } })).toEqual(stock);
+    const allocation = await db.paymentAllocation.findUniqueOrThrow({ where: { activeSupplierOrderId: orderId } });
+    expect(allocation.paymentIntentId).toBe(payment.paymentIntentId);
+    expect(allocation.grossAmountMinor.toString()).toBe(amount);
+
+    const rollback = new Error("Rollback synthetic capture and immutable ledger records");
+    await expect(db.$transaction(async tx => {
+      const capture = await tx.paymentTransaction.create({ data: { paymentIntentId: payment.paymentIntentId, paymentAllocationId: allocation.id, providerId,
+        type: "CAPTURE", status: "PROCESSING", currency: "KZT", amountMinor: amount, idempotencyKey: randomUUID(),
+        requestPayload: { allocationIds: [allocation.id] } } });
+      const settlement = new PaymentSettlementService(db as never, {} as never, {} as never);
+      await settlement.applyProviderWebhook(capture.id, "SUCCEEDED", {}, tx);
+      await settlement.applyProviderWebhook(capture.id, "SUCCEEDED", {}, tx);
+      expect(await tx.supplierOrder.findUniqueOrThrow({ where: { id: orderId } })).toMatchObject({
+        status: "PAID", paymentStatus: "PAID", version: onReview.version + 1, agreedProposalSnapshot: beforePayment.agreedProposalSnapshot,
+      });
+      expect(await tx.paymentCapture.count({ where: { paymentIntentId: payment.paymentIntentId } })).toBe(1);
+      expect(await tx.outboxEvent.count({ where: { aggregateId: payment.paymentIntentId, eventType: "PaymentCaptured" } })).toBe(1);
+      const ledger = await tx.financialLedgerEntry.findMany({ where: { referenceId: payment.paymentIntentId } });
+      expect(ledger.map(entry => entry.amountMinor.toString())).toEqual([amount]);
+      const consumed = await tx.inventoryBalance.findUniqueOrThrow({ where: { id: balanceId } });
+      expect(stock.quantityReserved.gt(0)).toBe(true);
+      expect(consumed.quantityReserved.toString()).toBe("0");
+      expect(consumed.quantityOnHand.toString()).toBe(stock.quantityOnHand.minus(stock.quantityReserved).toString());
+      throw rollback;
+    })).rejects.toBe(rollback);
   } finally {
     vi.useRealTimers();
     const reservations = await db.inventoryReservation.findMany({ where: { supplierOrganizationId: supplier.organizationId }, select: { id: true } });
     await db.notification.deleteMany({ where: { recipientOrganizationId: { in: organizations } } });
-    await db.outboxEvent.deleteMany({ where: { aggregateId: { in: [orderId, ...reservations.map(row => row.id)] } } });
+    const intents = await db.paymentIntent.findMany({ where: { providerId }, select: { id: true } });
+    await db.outboxEvent.deleteMany({ where: { aggregateId: { in: [orderId, ...reservations.map(row => row.id), ...intents.map(row => row.id)] } } });
     await db.auditLog.deleteMany({ where: { OR: [{ actorId: { in: actors } }, { entityId: { in: [orderId, ...reservations.map(row => row.id)] } }] } });
     await db.orderWorkflowEvent.deleteMany({ where: { supplierOrderId: orderId } });
     await db.commerceMetricEvent.deleteMany({ where: { supplierOrderId: orderId } });
@@ -212,6 +311,10 @@ it.skipIf(!process.env.POSTGRES_TEST_DATABASE_URL)("proposal PostgreSQL: immutab
     await db.inventoryReservation.deleteMany({ where: { supplierOrganizationId: supplier.organizationId } });
     await db.supplierOrderItem.deleteMany({ where: { supplierOrderId: orderId } });
     await db.orderProposal.deleteMany({ where: { supplierOrderId: orderId } });
+    await db.paymentAllocation.deleteMany({ where: { supplierOrderId: orderId } });
+    await db.paymentIntent.deleteMany({ where: { providerId } });
+    await db.paymentMerchantAccount.deleteMany({ where: { providerId } });
+    await db.paymentProvider.deleteMany({ where: { id: providerId } });
     await db.supplierOrder.deleteMany({ where: { id: orderId } });
     await db.checkout.deleteMany({ where: { id: checkoutId } });
     await db.cart.deleteMany({ where: { id: cartId } });
