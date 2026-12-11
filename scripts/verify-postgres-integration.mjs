@@ -409,8 +409,8 @@ async function cleanupFixtures() {
   if (fixture.supplierId) await prisma.idempotencyRecord.deleteMany({ where: { OR: ["commercial", "stock", "price"].map(mode => ({ scope: { startsWith: `offer-${mode}:${fixture.supplierId}:` } })) } });
   if (fixture.supplierId) await prisma.idempotencyRecord.deleteMany({ where: { scope: `supplier-payment-policy:${fixture.supplierId}` } });
   const fixtureTickets = await prisma.supportTicket.findMany({ where: { OR: [
-    { organizationId: { in: fixture.buyerIds }, category: { in: ["PAYMENT_REVIEW", "CONVERSATION", "MANUAL_REFUND_NOT_RECEIVED"] } },
-    ...(fixture.supplierId ? [{ organizationId: fixture.supplierId, category: "PICKUP_REPLACEMENT_EXPIRED" }] : []),
+    { organizationId: { in: fixture.buyerIds }, category: { in: ["PAYMENT_REVIEW", "CONVERSATION", "MANUAL_REFUND_NOT_RECEIVED", "MANUAL_REFUND_OVERDUE"] } },
+    ...(fixture.supplierId ? [{ organizationId: fixture.supplierId, category: { in: ["PICKUP_REPLACEMENT_EXPIRED", "MANUAL_REFUND_OVERDUE"] } }] : []),
   ] }, select: { id: true } });
   const fixtureTicketIds = fixtureTickets.map(ticket => ticket.id);
   await prisma.supportMessage.deleteMany({ where: { ticketId: { in: fixtureTicketIds } } });

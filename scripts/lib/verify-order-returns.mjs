@@ -20,13 +20,15 @@ export async function verifyOrderReturns({ prisma, workflow, cases, pickup, crea
   };
   const prepare = async shipment => { for (const state of ["PLANNED", "PACKING", "READY"]) await transit(shipment, state); };
   const send = async shipment => { await prepare(shipment); await transit(shipment, "DISPATCHED"); };
-  const refund = async (value, record, afterSend) => {
+  const refund = async (value, record, afterSend, sentAt) => {
     const recipient = value.buyerContext ?? buyerContext;
     await reject(() => execute(value, { action: "RECEIVE_MANUAL_REFUND", returnId: record.id }, recipient), 409, "Receipt before sent");
     const badProof = await proof(value, record.amountMinor.toString(), recipient.organizationId);
     await reject(() => execute(value, { action: "SEND_MANUAL_REFUND", returnId: record.id, documentId: badProof.id }), 409, "Buyer receipt used for refund");
     const doc = await proof(value, record.amountMinor.toString(), supplierContext.organizationId);
-    await execute(value, { action: "SEND_MANUAL_REFUND", returnId: record.id, documentId: doc.id });
+    const action = { action: "SEND_MANUAL_REFUND", returnId: record.id, documentId: doc.id };
+    if (sentAt) await workflow.execute(value.order.id, await command(value, action), supplierContext, sentAt);
+    else await execute(value, action);
     assert((await latestReturn(value)).status === "REFUND_SENT", "Supplier fabricated refund receipt");
     await afterSend?.(doc);
     await reject(() => execute(value, { action: "RECEIVE_MANUAL_REFUND", returnId: record.id }), 403, "Supplier received own refund");
@@ -336,7 +338,7 @@ export async function verifyOrderReturns({ prisma, workflow, cases, pickup, crea
   await verifyPickupReplacementExpiry({ prisma, read, createReplacementPickup, pickupShipment, prepare, transit, command,
     supplierContext, replacementOffer, request, reject, assert });
   await verifyExpiredPickupReduction({ prisma, read, createReplacementPickup, pickupShipment, prepare, send, readShipment,
-    transit, command, supplierContext, replacementOffer, request, execute, refund, proof, reject, assert, buyer });
+    transit, command, supplierContext, replacementOffer, request, execute, refund, proof, reject, assert, buyer, workflow });
 }
 
 async function verifyPickupReplacement({ prisma, read, createReplacementPickup, pickupShipment, prepare, send, readShipment, transit, command,
@@ -493,10 +495,11 @@ async function verifyPickupReplacementExpiry({ prisma, read, createReplacementPi
 }
 
 async function verifyExpiredPickupReduction({ prisma, read, createReplacementPickup, pickupShipment, prepare, send, readShipment,
-  transit, command, supplierContext, replacementOffer, request, execute, refund, proof, reject, assert, buyer }) {
+  transit, command, supplierContext, replacementOffer, request, execute, refund, proof, reject, assert, buyer, workflow }) {
   const { OrderProposalTimersService } = require("../../apps/api/dist/src/modules/commerce/order-proposal-timers.service.js");
   const timer = new OrderProposalTimersService(prisma);
   const seller = { userId: supplierContext.actorId, organizationId: supplierContext.organizationId };
+  const { orderWorkflowCommandSchema } = require("@marketplace/schemas");
   for (const [index, accepted] of [[70, true], [60, false]]) {
     const paid = await createReplacementPickup(index);
     const orderId = paid.order.id;
@@ -538,9 +541,19 @@ async function verifyExpiredPickupReduction({ prisma, read, createReplacementPic
     const choose = { action: "DECIDE_PICKUP_DEFECT_REDUCTION", returnId: record.id, accepted };
     const decision = await command(paid, choose);
     assert((await post(seller, decision)).status === 403, "Supplier agreed on behalf of the clinic");
-    const [decided, replay] = await Promise.all([post(paid.purchaser, decision), post(paid.purchaser, decision)]);
-    assert(decided.status === 201 && replay.status === 201 && decided.body.eventId === replay.body.eventId, "Clinic reduction decision was duplicated");
+    const agreedAt = new Date("2026-10-23T12:00:00.000Z");
+    const parsedDecision = orderWorkflowCommandSchema.parse(decision);
+    const [decided, simultaneous] = await Promise.all([parsedDecision, parsedDecision].map(input => workflow.execute(orderId, input, paid.buyerContext, agreedAt)));
+    const replay = await post(paid.purchaser, decision);
+    assert(replay.status === 201 && decided.eventId === simultaneous.eventId && decided.eventId === replay.body.eventId, "Clinic reduction decision was duplicated");
     if (accepted) {
+      const due = new Date("2026-10-27T13:00:00.000Z");
+      for (const identity of [paid.purchaser, seller]) {
+        const result = await request(`/supplier-orders/${orderId}/workflow`, { identity });
+        assert(result.status === 200 && result.body.returns.length === 1 && result.body.returns[0].refundDueAt === due.toISOString() &&
+          result.body.returns[0].refundEscalatedAt === null, "T14: expected one stable Tuesday 18:00 UTC+5 deadline in each cabinet");
+      }
+      console.log("P08 T14: Friday agreement, Monday holiday transfer, Tuesday 18:00 stored and stable on replay PASS");
       assert((await readShipment(original)).status === "CANCELLED", "Original plan of three units was not invalidated");
       await reject(() => pickupShipment(paid, 3), 409, "Can plan three units after pilot reduction");
       const remaining = await pickupShipment(paid, 2);
@@ -549,7 +562,14 @@ async function verifyExpiredPickupReduction({ prisma, read, createReplacementPic
         items: [{ shipmentItemId: remaining.items[0].id, deliveredQuantity: "2" }] }, paid.buyerContext);
       const dispute = { action: "REPORT_MANUAL_REFUND_NOT_RECEIVED", returnId: record.id };
       assert((await post(paid.purchaser, await command(paid, dispute))).status === 409, "Dispute reported before supplier sent money");
-      await refund(paid, record, doc => verifyRefundDispute({ prisma, read, command, request, post, paid, seller, buyer, dispute, doc, assert }));
+      await timer.processManualRefund(orderId, record.id, due);
+      await refund(paid, record, async doc => {
+        await timer.processManualRefund(orderId, record.id, new Date(+due + 1));
+        const sent = (await read(paid)).returns[0];
+        assert(+sent.refundSentAt === +due && sent.refundEscalatedAt === null &&
+          await prisma.supportTicket.count({ where: { number: `MANUAL-REFUND-DUE-${record.id}` } }) === 0, "T16: proof at the deadline created an escalation");
+        await verifyRefundDispute({ prisma, read, command, request, post, paid, seller, buyer, dispute, doc, assert });
+      }, due);
       assert((await post(paid.purchaser, await command(paid, dispute))).status === 409, "Dispute opened after buyer confirmed receipt");
       const proofAgain = await proof(paid, "150000", supplierContext.organizationId);
       await reject(() => execute(paid, { action: "SEND_MANUAL_REFUND", returnId: record.id, documentId: proofAgain.id }), 409, "A second refund can be started for a settled reduction");
@@ -572,7 +592,46 @@ async function verifyExpiredPickupReduction({ prisma, read, createReplacementPic
       await prisma.inventoryReservation.count({ where: { referenceType: "PICKUP_DEFECT_REPLACEMENT", referenceId: orderId } }) === 0,
     "Recovery changed stock, duplicated the existing operator ticket or lost the link to the expired offer");
   }
+  const late = await createReplacementPickup(57);
+  const proposal = { action: "PROPOSE_PICKUP_DEFECT_REDUCTION", reason: "Synthetic late refund deadline", items: [{ orderItemId: late.item.id, quantity: "1" }] };
+  await workflow.execute(late.order.id, await command(late, proposal), supplierContext);
+  const lateReturn = (await read(late)).returns[0];
+  const date = new Date("2026-12-11T11:00:00.000Z");
+  await workflow.execute(late.order.id, await command(late, { action: "DECIDE_PICKUP_DEFECT_REDUCTION", returnId: lateReturn.id, accepted: true }), late.buyerContext, date);
+  await verifyLateRefund({ prisma, workflow, timer, late, lateReturn, command, read, proof, supplierContext, assert });
   console.log("P08 expired replacement to reduction: exact defect, continuous hold, clinic consent/refusal, two units issued and 1500 KZT refunded once PASS");
+}
+
+async function verifyLateRefund({ prisma, workflow, timer, late, lateReturn, command, read, proof, supplierContext, assert }) {
+  const orderId = late.order.id;
+  const deadline = new Date("2026-12-14T13:00:00.000Z");
+  const after = new Date(+deadline + 1);
+  const key = { number: `MANUAL-REFUND-DUE-${lateReturn.id}` };
+  const notifications = { aggregateId: orderId, eventType: "ManualRefundOverdue" };
+  await timer.tick(deadline);
+  assert(await prisma.supportTicket.count({ where: key }) === 0, "T16: exact deadline is inclusive");
+  await Promise.all([timer.tick(after), timer.processManualRefund(orderId, lateReturn.id, after)]);
+  await timer.tick(new Date(+after + 1000));
+  const ticket = await prisma.supportTicket.findUniqueOrThrow({ where: key });
+  const waiting = await read(late);
+  const row = waiting.returns[0];
+  assert(+row.refundDueAt === +deadline && +row.refundEscalatedAt === +after && row.status === "AGREED" && !row.refundSentAt && !row.refundReceivedAt &&
+    waiting.paymentStatus === "PAID" && waiting.order.items[0].acceptedQuantity.eq(2) && row.amountMinor.eq(150000),
+  "T16: escalation changed the deadline, amount or fulfillment");
+  const targets = await prisma.notification.findMany({ where: notifications, select: { recipientOrganizationId: true } });
+  assert(ticket.status === "OPEN" && ticket.category === "MANUAL_REFUND_OVERDUE" && targets.length === 2 &&
+    new Set(targets.map(value => value.recipientOrganizationId)).size === 2 &&
+    targets.some(value => value.recipientOrganizationId === supplierContext.organizationId) &&
+    targets.some(value => value.recipientOrganizationId === late.purchaser.organizationId) &&
+    await prisma.outboxEvent.count({ where: { aggregateId: ticket.id, eventType: "SupportTicketCreated" } }) === 1, "T16: expected one case and both notifications");
+  const doc = await proof(late, "150000", supplierContext.organizationId);
+  const send = await command(late, { action: "SEND_MANUAL_REFUND", returnId: lateReturn.id, documentId: doc.id });
+  await workflow.execute(orderId, send, supplierContext, new Date(+after + 2000));
+  await timer.tick(new Date(+after + 3000));
+  const sentLate = (await read(late)).returns[0];
+  assert(sentLate.status === "REFUND_SENT" && +sentLate.refundDueAt === +deadline && +sentLate.refundEscalatedAt === +after &&
+    !sentLate.refundReceivedAt && await prisma.notification.count({ where: notifications }) === 2, "T16: late proof duplicated or closed escalation");
+  console.log("P08 T16: inclusive cutoff, concurrent timer/replay, one case and two notifications, late proof stays unconfirmed PASS");
 }
 
 async function verifyRefundDispute({ prisma, read, command, request, post, paid, seller, buyer, dispute, doc, assert }) {

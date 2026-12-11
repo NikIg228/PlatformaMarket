@@ -92,7 +92,7 @@ export class OrderWorkflowService {
       returns: returns.map(({ itemsSnapshot, ...value }) => ({ ...value, items: itemsSnapshot, refundDisputed: disputedRefundIds.has(value.id) })) };
   }
 
-  async execute(orderId: string, input: OrderWorkflowCommand, context: SupplierActorContext) {
+  async execute(orderId: string, input: OrderWorkflowCommand, context: SupplierActorContext, now?: Date) {
     await this.visible(orderId, context);
     const bilateral = ["OPEN_PAYMENT_DISPUTE", "PROPOSE_PAYMENT_REDUCTION", "DECIDE_PAYMENT_REDUCTION"].includes(input.action);
     const reconcileBooking = input.action === "RECONCILE_PLATFORMA_TEST_BOOKING";
@@ -129,7 +129,7 @@ export class OrderWorkflowService {
         ? await executePlatformaDelivery(tx, order, input, new Date()) : null;
       const bookingRecovery = reconcileBooking ? await bookPlatformaTrips(tx, order.id, new Date(), input.tripNumber) : null;
       if (reconcileBooking && !bookingRecovery) throw new ConflictException("Сверка недоступна или условия партии требуют проверки оператора.");
-      const appliedAt = new Date();
+      const appliedAt = now ?? new Date();
       const receipt = input.action === "RECEIVE_SHIPMENT" ? await this.receive(tx, order, input, context, appliedAt) : null;
       const changes = receipt?.changes ?? (deliveryExecution ? { status: await refreshFulfillmentStatus(tx, orderId) }
         : input.action === "REORDER" || reconcileBooking ? {} : await this.apply(tx, order, input, context, appliedAt));

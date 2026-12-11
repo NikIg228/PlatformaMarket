@@ -229,6 +229,8 @@ function ReturnCard(props: Props & { value: OrderReturn }) {
   return <article style={{ borderBottom: "1px solid var(--colorNeutralStroke2)", paddingBottom: "var(--dm-space-4)", marginBottom: "var(--dm-space-4)" }}>
     <h3>{kindLabels[value.kind]}{withdrawal || defectPending || defectDeclined ? "" : ` · ${formatMoney(value.amountMinor, value.currency)}`}</h3>
     <p>{defectPending ? "Ожидает решения клиники. Выдача приостановлена." : awaitingRefund ? "Согласован. Ожидается отправка денег." : statusLabels[value.status]}</p><p>{value.reason}</p>
+    {value.refundDueAt ? <p>Срок отправки возврата: <time dateTime={value.refundDueAt}>{formatPickupReadyAt(value.refundDueAt)}</time></p> : null}
+    {value.refundEscalatedAt ? <p role="status">{value.refundSentAt ? "Квитанция зарегистрирована после срока." : "Срок отправки возврата истёк. Market получил обращение."}</p> : null}
     {refundOnReview ? <p role="status">Клиника сообщила, что деньги не поступили. Возврат на сверке у Market.</p> : null}
     {awaitingCancellation ? <p>Передача заказа приостановлена до решения поставщика.</p> : null}
     {withdrawal ? <p>Состав и оплата заказа сохранены. Возврат денег по этому запросу не требуется.</p> : null}

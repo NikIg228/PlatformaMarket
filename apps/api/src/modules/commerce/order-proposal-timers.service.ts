@@ -4,6 +4,7 @@ import { PrismaService } from "../../platform/prisma/prisma.service";
 import { BackgroundQueueService } from "../../platform/jobs/background-queue.service";
 import { proposalReminderDue } from "./order-proposal-rules";
 import { expirePickupReplacement } from "./order-pickup-replacement-expiry";
+import { escalateManualRefund, manualRefundAwaitingProof } from "./manual-refund-overdue";
 
 @Injectable()
 export class OrderProposalTimersService implements OnModuleInit {
@@ -21,6 +22,13 @@ export class OrderProposalTimersService implements OnModuleInit {
     if (this.running) return;
     this.running = true;
     try {
+      const refunds = await this.prisma.orderManualReturn.findMany({ where: { status: { in: manualRefundAwaitingProof },
+        refundDueAt: { lt: now }, refundEscalatedAt: null, refundSentAt: null },
+        orderBy: [{ refundDueAt: "asc" }, { id: "asc" }], take: 100, select: { id: true, supplierOrderId: true } });
+      for (const refund of refunds) {
+        try { await this.processManualRefund(refund.supplierOrderId, refund.id, now); }
+        catch (error) { this.logger.error(`Manual refund timer failed: ${error instanceof Error ? error.name : "Error"}`); }
+      }
       const dueReplacements = () => this.prisma.pickupDefectWait.findMany({ where: { status: "PROPOSED", replacementDeadlineAt: { lte: now },
         ...(this.afterReplacementId ? { supplierOrderId: { gt: this.afterReplacementId } } : {}) },
         orderBy: { supplierOrderId: "asc" }, take: 100, select: { supplierOrderId: true } });
@@ -40,6 +48,14 @@ export class OrderProposalTimersService implements OnModuleInit {
         this.afterId = proposal.id;
       }
     } finally { this.running = false; }
+  }
+  async processManualRefund(orderId: string, refundId: string, now: Date) {
+    return this.prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM "SupplierOrder" WHERE id = ${orderId}::uuid FOR UPDATE`;
+      const refund = await tx.orderManualReturn.findFirst({ where: { id: refundId, supplierOrderId: orderId },
+        include: { supplierOrder: { select: { id: true, orderNumber: true, checkoutId: true, buyerOrganizationId: true, supplierOrganizationId: true } } } });
+      if (refund) await escalateManualRefund(tx, refund.supplierOrder, refund, now);
+    });
   }
   async processPickupReplacement(orderId: string, now: Date) {
     return this.prisma.$transaction(async tx => {

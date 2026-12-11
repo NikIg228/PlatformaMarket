@@ -2883,9 +2883,12 @@ model OrderManualReturn {
   refundDocumentId   String? @unique @db.Uuid
   refundSentAt       DateTime?
   refundReceivedAt   DateTime?
+  refundDueAt        DateTime?
+  refundEscalatedAt  DateTime?
   supplierOrder      SupplierOrder @relation(fields: [supplierOrderId], references: [id], onDelete: Restrict)
 
   @@index([supplierOrderId, createdAt])
+  @@index([refundEscalatedAt, refundDueAt])
 }
 
 model OrderDiscrepancy {

@@ -10,6 +10,8 @@ import { assertShipmentLotsUsable, lockInventoryBalances, lotIsUsable } from "..
 import { calculateLineTotal } from "./commerce-rules";
 import { refreshFulfillmentStatus } from "../logistics/order-fulfillment-state";
 import { operatorAudience } from "../support/conversation-review";
+import { manualRefundDeadline } from "./manual-refund-calendar";
+import { escalateManualRefund } from "./manual-refund-overdue";
 
 export const manualReturnActions = ["REQUEST_RETURN", "DECLARE_LATE_REFUND", "DECIDE_RETURN", "WITHDRAW_PARTIAL_CANCELLATION", "CONFIRM_PICKUP_RESUMPTION",
   "PROPOSE_PICKUP_DEFECT_REDUCTION", "DECIDE_PICKUP_DEFECT_REDUCTION", "SEND_RETURN_GOODS", "RECEIVE_RETURN_GOODS", "SEND_MANUAL_REFUND", "RECEIVE_MANUAL_REFUND",
@@ -162,7 +164,7 @@ export async function manualReturn(tx: Prisma.TransactionClient, order: Order, i
       const amount = confirmed.minus(allocated._sum.amountMinor ?? 0).minus(alreadyReturned);
       if (amount.lte(0)) fail("Нет нераспределённой суммы для возврата.");
       await tx.orderManualReturn.create({ data: { supplierOrderId: order.id, kind: "UNALLOCATED_TRANSFER", status: "AGREED", reason: input.reason,
-        amountMinor: amount, currency: order.currency, itemsSnapshot: [], requestedById: context.actorId, decidedAt: new Date() } });
+        amountMinor: amount, currency: order.currency, itemsSnapshot: [], requestedById: context.actorId, decidedAt: now, refundDueAt: manualRefundDeadline(now) } });
       return {};
     }
     if (!order.manualInvoiceDueAt || !order.manualReserveReleasedAt || !["AWAITING_PAYMENT", "CANCELLED"].includes(order.status) || order.paymentStatus !== "UNPAID" ||
@@ -170,7 +172,7 @@ export async function manualReturn(tx: Prisma.TransactionClient, order: Order, i
       fail("Сначала завершите проверку позднего перевода и открытых возвратов.");
     await stopUnshippedOrder(tx, order);
     await tx.orderManualReturn.create({ data: { supplierOrderId: order.id, kind: "CANCELLATION", status: "AGREED", reason: input.reason,
-      amountMinor: confirmed.minus(refunded), currency: order.currency, itemsSnapshot: [], requestedById: context.actorId, decidedAt: new Date() } });
+      amountMinor: confirmed.minus(refunded), currency: order.currency, itemsSnapshot: [], requestedById: context.actorId, decidedAt: now, refundDueAt: manualRefundDeadline(now) } });
     return { status: "CANCELLED" };
   }
   if (input.action === "REQUEST_RETURN") {
@@ -255,7 +257,8 @@ export async function manualReturn(tx: Prisma.TransactionClient, order: Order, i
       // Payment already consumed these units. A defect reduction keeps them out of sale.
       changes = await applyPickupReduction(tx, order, plan, current.reason, false);
     }
-    await tx.orderManualReturn.update({ where: { id: current.id }, data: { status: input.accepted ? "AGREED" : "DEFECT_PROPOSAL_DECLINED", decidedAt: now } });
+    await tx.orderManualReturn.update({ where: { id: current.id }, data: { status: input.accepted ? "AGREED" : "DEFECT_PROPOSAL_DECLINED", decidedAt: now,
+      refundDueAt: input.accepted ? manualRefundDeadline(now) : null } });
     return changes;
   }
   if (input.action === "DECIDE_RETURN") {
@@ -264,7 +267,8 @@ export async function manualReturn(tx: Prisma.TransactionClient, order: Order, i
     const plan = input.accepted && current.kind === "PARTIAL_CANCELLATION" ? await partialPickupPlan(tx, order, lines.parse(current.itemsSnapshot)) : null;
     if (plan && !plan.amount.eq(current.amountMinor)) fail("Сумма возврата изменилась. Отклоните заявку и проверьте состав заказа.");
     const partial = plan ? await applyPickupReduction(tx, order, plan, input.reason, true) : null;
-    await tx.orderManualReturn.update({ where: { id: current.id }, data: { status: input.accepted ? "AGREED" : "REJECTED", decisionReason: input.reason, decidedAt: now } });
+    await tx.orderManualReturn.update({ where: { id: current.id }, data: { status: input.accepted ? "AGREED" : "REJECTED", decisionReason: input.reason, decidedAt: now,
+      refundDueAt: input.accepted && current.kind !== "GOODS" ? manualRefundDeadline(now) : null } });
     return partial ?? (input.accepted && current.kind === "CANCELLATION" ? { status: "CANCELLED" } : {});
   }
   if (input.action === "SEND_RETURN_GOODS") {
@@ -273,7 +277,7 @@ export async function manualReturn(tx: Prisma.TransactionClient, order: Order, i
   } else if (input.action === "RECEIVE_RETURN_GOODS") {
     if (current.status !== "GOODS_SENT") fail("Сначала клиника должна подтвердить отправку товара.");
     // Receipt is evidence only. Quarantine/inspection determines later restocking.
-    await tx.orderManualReturn.update({ where: { id: current.id }, data: { status: "GOODS_RECEIVED", goodsReceivedAt: now } });
+    await tx.orderManualReturn.update({ where: { id: current.id }, data: { status: "GOODS_RECEIVED", goodsReceivedAt: now, refundDueAt: manualRefundDeadline(now) } });
   } else if (input.action === "SEND_MANUAL_REFUND") {
     if (current.status !== (current.kind === "GOODS" ? "GOODS_RECEIVED" : "AGREED")) fail("Возврат денег пока не согласован или товар не получен.");
     const doc = await tx.document.findFirst({ where: { id: input.documentId, supplierOrderId: order.id, ownerOrganizationId: order.supplierOrganizationId,
@@ -281,6 +285,7 @@ export async function manualReturn(tx: Prisma.TransactionClient, order: Order, i
     if (!doc || doc.refundId || doc.paymentIntentId || doc.shipmentId || (doc.checkoutId && doc.checkoutId !== order.checkoutId) || !doc.amountMinor?.eq(current.amountMinor) || doc.currency !== order.currency) fail("Загрузите квитанцию поставщика на согласованную сумму возврата этого заказа.");
     if (!await tx.uploadAsset.findFirst({ where: { storageKey: doc.storageKey!, organizationId: order.supplierOrganizationId, checksumSha256: doc.checksumSha256 ?? "", status: "CLEAN" } })) fail("Файл квитанции не прошёл проверку.");
     if (returns.some(value => value.refundDocumentId === doc.id) || order.transferClaims.some(value => value.documentId === doc.id)) fail("Эта квитанция уже использована.");
+    await escalateManualRefund(tx, order, current, now);
     await tx.orderManualReturn.update({ where: { id: current.id }, data: { status: "REFUND_SENT", refundDocumentId: doc.id, refundSentAt: now } });
   } else if (input.action === "REPORT_MANUAL_REFUND_NOT_RECEIVED") {
     if (current.status !== "REFUND_SENT" || !current.refundDocumentId || !current.refundSentAt)
