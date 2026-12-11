@@ -41,14 +41,18 @@ export const resupplyArchiveManifestSchema = z.strictObject({
   signatures: z.tuple([z.strictObject({ ...archiveFile, method: z.literal("MOCK"), side: z.literal("SUPPLIER"), documentId: z.uuid(),
     documentVersion: version, documentChecksumSha256: archiveChecksum })]),
 });
+export const resupplyArchiveBlockerSchema = z.enum([
+  "ORIGINAL_WAYBILL", "SUPPLIER_SIGNATURE", "RESUPPLY_PENDING", "RELATED_DISCREPANCY", "TRANSFER_DRAFT", "SETTLEMENT_DRAFT",
+]);
 export const resupplyDocumentsResponseSchema = z.object({
   orderId: z.uuid(), discrepancyId: z.uuid(), party: z.enum(["BUYER", "SUPPLIER"]),
   orderVersion: version, shipmentVersion: version, exceptionVersion: version, resupplyVersion: version.nullable(),
   canPrepare: z.boolean(), canPrepareSettlement: z.boolean(), issues: z.array(z.string()), settlementIssues: z.array(z.string()),
-  archive: z.strictObject({ ready: z.boolean() }).optional(),
+  archive: z.strictObject({ ready: z.boolean(), blockers: z.array(resupplyArchiveBlockerSchema).optional() }).optional(),
   documents: z.array(resupplyDocumentViewSchema),
 }).strict();
 export type PrepareResupplyDocumentInput = z.infer<typeof prepareResupplyDocumentSchema>;
 export type ResupplyDocumentSnapshot = z.infer<typeof resupplyDocumentSnapshotSchema>;
 export type ResupplyDocumentView = z.infer<typeof resupplyDocumentViewSchema>;
+export type ResupplyArchiveBlocker = z.infer<typeof resupplyArchiveBlockerSchema>;
 export type ResupplyDocumentsResponse = z.infer<typeof resupplyDocumentsResponseSchema>;

@@ -1,7 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ResupplyDocumentService } from "./resupply-document.service";
 import { DocumentsService } from "./documents.service";
 import { resupplyDocumentFixture, rdId as id } from "./resupply-document.test-fixture";
+afterEach(() => vi.unstubAllEnvs());
 const context = { actorId: id(91), organizationId: id(1) };
 const input = { kind: "TRANSFER" as const, expectedOrderVersion: 2, expectedShipmentVersion: 3, expectedExceptionVersion: 4, expectedResupplyVersion: 2, idempotencyKey: "draft-request-one" };
 function setup() {
@@ -67,6 +68,31 @@ describe("resupply working draft service", () => {
     Object.assign(f.claim.source!, { documentId: id(33), documentVersion: 1, documentChecksum: "a".repeat(64), documentNumber: "WB-MISSING" });
     await expect(f.service.prepare(id(10), id(2), input, context)).rejects.toThrow("Исходная накладная недоступна");
     expect(f.storage.put).not.toHaveBeenCalled();
+  });
+  it("shows the missing archive prerequisites and enables the same selection once complete", async () => {
+    vi.stubEnv("WAYBILL_TEST_SIGNING", "true");
+    vi.stubEnv("OBJECT_STORAGE_DRIVER", "local");
+    vi.stubEnv("DATABASE_URL", "postgresql://localhost:5432/dentmarket_audit_20260914?schema=public");
+    const f = setup(), sourceId = id(33), checksumSha256 = "a".repeat(64);
+    f.claim.supplierOrder.commerceDataset = "TEST";
+    f.db.document.findMany.mockImplementation(async () => f.docs.filter(document => document.kind === "OTHER"));
+    const read = () => f.service.list(id(10), id(2), context);
+    expect((await read()).archive).toEqual({ ready: false, blockers: ["ORIGINAL_WAYBILL"] });
+    const original = { id: sourceId, version: 1, checksumSha256, storageKey: "original.pdf", status: "GENERATED", signatures: [] as unknown[] };
+    Object.assign(f.claim.source!, { documentId: sourceId, documentVersion: 1, documentChecksum: checksumSha256, documentNumber: "WB-1" });
+    f.docs.push(original);
+    expect((await read()).archive).toEqual({ ready: false, blockers: ["TRANSFER_DRAFT", "SETTLEMENT_DRAFT", "SUPPLIER_SIGNATURE"] });
+    original.status = "PARTIALLY_SIGNED";
+    original.signatures = [{ method: "MOCK", signedAt: new Date(), signerOrganizationId: context.organizationId,
+      evidence: { mode: "TEST", documentVersion: 1, checksumSha256 } }];
+    await f.service.prepare(id(10), id(2), input, context);
+    expect((await read()).archive).toEqual({ ready: false, blockers: ["SETTLEMENT_DRAFT"] });
+    await expect(f.service.downloadArchive(id(10), id(2), context)).rejects.toMatchObject({ status: 409 });
+    await f.service.prepare(id(10), id(2), { ...input, kind: "SETTLEMENT", idempotencyKey: "settlement-request-one" }, context);
+    expect((await read()).archive).toEqual({ ready: true, blockers: [] });
+    f.db.orderDiscrepancy.count.mockResolvedValue(1);
+    expect((await read()).archive).toEqual({ ready: false, blockers: ["RELATED_DISCREPANCY"] });
+    expect(f.storage.get).not.toHaveBeenCalled();
   });
   it("rolls back a failed event and retries without a phantom document", async () => {
     const f = setup(); f.db.outboxEvent.create.mockRejectedValueOnce(new Error("outbox unavailable"));

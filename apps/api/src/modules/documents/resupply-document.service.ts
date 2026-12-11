@@ -1,7 +1,7 @@
 import { ForbiddenException, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { Prisma, type Document } from "@prisma/client";
 import { createHash, randomUUID } from "node:crypto";
-import { resupplyDocumentSnapshotSchema, type PrepareResupplyDocumentInput, type ResupplyDocumentView, type ResupplyDocumentsResponse } from "@marketplace/schemas";
+import { resupplyDocumentSnapshotSchema, type PrepareResupplyDocumentInput, type ResupplyArchiveBlocker, type ResupplyDocumentView, type ResupplyDocumentsResponse } from "@marketplace/schemas";
 import { PrismaService } from "../../platform/prisma/prisma.service";
 import { ObjectStorageService } from "../../platform/storage/object-storage.service";
 import { AccessControlService } from "../access-control/access-control.service";
@@ -52,9 +52,12 @@ export class ResupplyDocumentService {
       const repeatedClaim = facts.replacement && await tx.orderDiscrepancy.count({ where: { shipmentId: facts.replacement.id, status: { not: "DRAFT" } } });
       const settlementIssues = [...facts.settlementIssues, ...(repeatedClaim ? ["По допоставке есть отдельное заявление. Требуется его урегулирование."] : [])];
       const documents = await tx.document.findMany({ where: this.where(claim), orderBy: [{ createdAt: "desc" }, { id: "desc" }] });
-      const archive = testWaybillEnabled(claim.supplierOrder) && facts.source.documentId ? {
-        ready: !settlementIssues.length && Boolean(await this.archiveSelection(tx, claim, documents, facts)),
-      } : undefined;
+      const archiveSelection = testWaybillEnabled(claim.supplierOrder)
+        ? repeatedClaim
+          ? { selection: null, blockers: ["RELATED_DISCREPANCY" as const] }
+          : await this.archiveSelection(tx, claim, documents, facts)
+        : undefined;
+      const archive = archiveSelection && { ready: Boolean(archiveSelection.selection), blockers: archiveSelection.blockers };
       return { orderId, discrepancyId: claimId, party: access.party, orderVersion: claim.supplierOrder.version, shipmentVersion: claim.shipment.version,
         exceptionVersion: claim.version, resupplyVersion: facts.replacement?.version ?? null,
         canPrepare: access.canWrite && !facts.issues.length, canPrepareSettlement: access.canWrite && !facts.issues.length && !settlementIssues.length,
@@ -63,9 +66,14 @@ export class ResupplyDocumentService {
   }
 
   private async archiveSelection(tx: Prisma.TransactionClient, claim: ResupplyDocumentClaim, documents: Document[],
-    { source, replacement, issues, settlementIssues }: ReturnType<typeof resupplyDocumentIssues>): Promise<ResupplyArchiveSelection | null> {
+    { source, replacement, issues, settlementIssues }: ReturnType<typeof resupplyDocumentIssues>
+  ): Promise<{ selection: ResupplyArchiveSelection | null; blockers: ResupplyArchiveBlocker[] }> {
     const order = claim.supplierOrder;
-    if (!source.documentId || !source.documentVersion || !source.documentChecksum || !replacement || issues.length || settlementIssues.length) return null;
+    const blockers: ResupplyArchiveBlocker[] = [];
+    if (!source.documentId || !source.documentVersion || !source.documentChecksum) blockers.push("ORIGINAL_WAYBILL");
+    if (!replacement || issues.length || settlementIssues.length) blockers.push("RESUPPLY_PENDING");
+    if (!source.documentId || !source.documentVersion || !source.documentChecksum || !replacement || issues.length)
+      return { selection: null, blockers };
     const drafts = documents.filter(document => document.status === "DRAFT" && document.checkoutId === order.checkoutId)
       .map(document => ({ document, snapshot: resupplyDocumentSnapshotSchema.parse(document.dataSnapshot) }))
       .filter(({ snapshot }) => snapshot.discrepancyId === claim.id && snapshot.orderId === order.id && snapshot.sourceShipmentId === claim.shipmentId &&
@@ -74,25 +82,31 @@ export class ResupplyDocumentService {
       .sort((a, b) => b.document.version - a.document.version);
     const transfer = drafts.find(({ snapshot }) => snapshot.kind === "TRANSFER");
     const settlement = drafts.find(({ snapshot }) => snapshot.kind === "SETTLEMENT");
-    if (!transfer || !settlement || !resupplyPreviewCurrent(settlement.snapshot, claim) ||
-      [transfer.document, settlement.document].some(document => !document.storageKey || !document.checksumSha256)) return null;
+    if (!transfer?.document.storageKey || !transfer.document.checksumSha256) blockers.push("TRANSFER_DRAFT");
+    if (!settlementIssues.length && (!settlement?.document.storageKey || !settlement.document.checksumSha256 || !resupplyPreviewCurrent(settlement.snapshot, claim)))
+      blockers.push("SETTLEMENT_DRAFT");
     const original = await tx.document.findFirst({ where: { id: source.documentId, supplierOrderId: order.id, checkoutId: order.checkoutId,
-      shipmentId: claim.shipmentId, ownerOrganizationId: order.supplierOrganizationId, kind: "WAYBILL", status: "PARTIALLY_SIGNED",
+      shipmentId: claim.shipmentId, ownerOrganizationId: order.supplierOrganizationId, kind: "WAYBILL",
       externalId: { startsWith: TEST_WAYBILL_ORIGINAL }, version: source.documentVersion, checksumSha256: source.documentChecksum,
       immutableAt: { not: null }, participants: { some: { organizationId: order.buyerOrganizationId } } },
       include: { signatures: { where: { status: "SIGNED" } } } });
-    if (!original?.storageKey || original.signatures.length !== 1) return null;
-    const [signature] = original.signatures;
-    const evidence = signature.evidence as { mode?: string; documentVersion?: number; checksumSha256?: string } | null;
-    if (signature.method !== "MOCK" || signature.signerOrganizationId !== order.supplierOrganizationId || !signature.signedAt ||
-      evidence?.mode !== "TEST" || evidence.documentVersion !== original.version || evidence.checksumSha256 !== original.checksumSha256) return null;
-    return { orderId: order.id, orderNumber: order.orderNumber, discrepancyId: claim.id, sourceShipmentId: claim.shipmentId,
-      resupplyShipmentId: replacement.id, original, transfer: transfer.document, settlement: settlement.document, signature };
+    const signature = original?.signatures[0];
+    if (!original?.storageKey) blockers.push("ORIGINAL_WAYBILL");
+    else {
+      const evidence = signature?.evidence as { mode?: string; documentVersion?: number; checksumSha256?: string } | null;
+      if (original.status !== "PARTIALLY_SIGNED" || original.signatures.length !== 1 || signature?.method !== "MOCK" ||
+        signature.signerOrganizationId !== order.supplierOrganizationId || !signature.signedAt || evidence?.mode !== "TEST" ||
+        evidence.documentVersion !== original.version || evidence.checksumSha256 !== original.checksumSha256)
+        blockers.push("SUPPLIER_SIGNATURE");
+    }
+    if (blockers.length || !original || !signature || !transfer || !settlement) return { selection: null, blockers };
+    return { blockers, selection: { orderId: order.id, orderNumber: order.orderNumber, discrepancyId: claim.id, sourceShipmentId: claim.shipmentId,
+      resupplyShipmentId: replacement.id, original, transfer: transfer.document, settlement: settlement.document, signature } };
   }
 
   async downloadArchive(orderId: string, claimId: string, context: SupplierActorContext) {
     await this.visible(orderId, context);
-    const selection = await this.prisma.$transaction(async tx => {
+    const { selection } = await this.prisma.$transaction(async tx => {
       const claim = await this.claim(tx, orderId, claimId, context.organizationId);
       if (!testWaybillEnabled(claim.supplierOrder)) throw new NotFoundException("Тестовый архив недоступен");
       const facts = resupplyDocumentIssues(claim);

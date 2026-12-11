@@ -1,6 +1,6 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { PrepareResupplyDocumentInput, ResupplyDocumentsResponse, ResupplyDocumentView } from "@marketplace/schemas";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import type { PrepareResupplyDocumentInput, ResupplyArchiveBlocker, ResupplyDocumentsResponse, ResupplyDocumentView } from "@marketplace/schemas";
 import { DmButton } from "./actions";
 import { DmFeedback, DmTable, LoadingState } from "./primitives";
 import { DmFormSections } from "./heading";
@@ -13,7 +13,16 @@ export type ResupplyDocumentApi = {
   downloadResupplyArchive?(orderId: string, discrepancyId: string): Promise<{ blob: Blob; fileName: string | null }>;
 };
 const labels = { TRANSFER: "Документ допоставки", SETTLEMENT: "Урегулирование недостачи" };
+const archiveBlockers: Record<ResupplyArchiveBlocker, string> = {
+  ORIGINAL_WAYBILL: "Исходная накладная недоступна.",
+  SUPPLIER_SIGNATURE: "Для исходной накладной нужна подпись поставщика.",
+  RESUPPLY_PENDING: "Для архива нужна согласованная и полностью полученная допоставка.",
+  RELATED_DISCREPANCY: "Требуется урегулировать отдельное заявление по допоставке.",
+  TRANSFER_DRAFT: "Нужен черновик документа допоставки.",
+  SETTLEMENT_DRAFT: "Нужен актуальный черновик урегулирования недостачи.",
+};
 export function ResupplyDocumentPanel({ api, orderId, discrepancyId, revision, onDownloadOriginal }: { api: ResupplyDocumentApi; orderId: string; discrepancyId: string; revision: number; onDownloadOriginal?: (id: string) => Promise<void> }) {
+  const archiveStatusId = useId();
   const [data, setData] = useState<ResupplyDocumentsResponse | null>(null), [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState("");
   const [uncertain, setUncertain] = useState(false), [conflict, setConflict] = useState(false), [reviewed, setReviewed] = useState(false);
@@ -71,9 +80,16 @@ export function ResupplyDocumentPanel({ api, orderId, discrepancyId, revision, o
     {data ? <>
       {data.issues.length ? <p>{data.issues.join(" ")}</p> : null}
       {data.settlementIssues.length ? <p>{data.settlementIssues.join(" ")}</p> : null}
-      {data.archive && api.downloadResupplyArchive ? <div className="mp-inline-actions">
-        <DmButton disabled={disabled || !data.archive.ready} onClick={() => void download("archive")}>Скачать архив довоза ZIP</DmButton>
-        {!data.archive.ready ? <p>В архив войдут исходная накладная с подписью поставщика и оба черновика после приёмки довоза.</p> : null}
+      {data.archive && api.downloadResupplyArchive ? <div>
+        <div className="mp-inline-actions">
+          <DmButton disabled={disabled || !data.archive.ready} aria-describedby={data.archive.ready ? undefined : archiveStatusId}
+            onClick={() => void download("archive")}>Скачать архив довоза ZIP</DmButton>
+        </div>
+        {!data.archive.ready ? <div id={archiveStatusId} role="status">
+          {data.archive.blockers?.length
+            ? <ul>{data.archive.blockers.map(blocker => <li key={blocker}>{archiveBlockers[blocker]}</li>)}</ul>
+            : <p>Для архива нужны исходная накладная с подписью поставщика и оба черновика после приёмки довоза.</p>}
+        </div> : null}
       </div> : null}
       {data.party === "SUPPLIER" ? <div className="mp-inline-actions"><DmButton disabled={disabled || !data.canPrepare} onClick={() => void prepare("TRANSFER")}>Подготовить черновик допоставки</DmButton><DmButton disabled={disabled || !data.canPrepareSettlement} onClick={() => void prepare("SETTLEMENT")}>Подготовить черновик урегулирования</DmButton></div> : null}
       {!data.documents.length ? <p>Рабочих документов пока нет. Их подготавливает поставщик.</p> : data.documents.map(document => <article key={document.documentId}>
