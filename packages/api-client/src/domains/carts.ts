@@ -1,5 +1,6 @@
 import type { ClientTransport } from "../transport-contract";
 import type {CreatePurchaseDraftRequest} from '@marketplace/schemas';
+import { removeSavedListItemSchema, savedListItemSchema, savedListSchema, savedListsSchema, type CreateSavedListInput, type UpsertSavedListItemInput } from "@marketplace/schemas";
 
 export function createPurchaseDraft(transport: ClientTransport, buyerOrganizationId: string, input: CreatePurchaseDraftRequest) {
   return transport.post<CartResponse>(`/buyers/${buyerOrganizationId}/purchase-drafts`, input);
@@ -54,4 +55,22 @@ export function recoverCart(transport: ClientTransport, cartId: string, input: R
 
 export function postponeCartItem(transport:ClientTransport,cartId:string,itemId:string,input:CartVersionRequest){
   return transport.post<CartResponse>(`/carts/${cartId}/items/${itemId}/postpone`,input);
+}
+
+const savedListsPath = "/owner/saved-lists";
+
+export async function listSavedPurchaseLists(transport: ClientTransport, signal?: AbortSignal) {
+  return savedListsSchema.parse(await transport.request(savedListsPath, { signal }));
+}
+
+export async function createSavedPurchaseList(transport: ClientTransport, input: CreateSavedListInput) {
+  return savedListSchema.parse(await transport.post(savedListsPath, input));
+}
+
+export async function savePurchaseListItem(transport: ClientTransport, listId: string, input: UpsertSavedListItemInput) {
+  return savedListItemSchema.parse(await transport.post(`${savedListsPath}/${listId}/items`, input));
+}
+
+export async function removePurchaseListItem(transport: ClientTransport, listId: string, itemId: string) {
+  return removeSavedListItemSchema.parse(await transport.request(`${savedListsPath}/${listId}/items/${itemId}`, { method: "DELETE" }));
 }

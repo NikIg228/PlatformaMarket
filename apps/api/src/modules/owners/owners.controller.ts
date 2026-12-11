@@ -1,9 +1,10 @@
-import { BadRequestException, Body, Controller, Delete, Get, Headers, Param, Post, UseGuards } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Delete, Get, Headers, Param, ParseUUIDPipe, Post, UseGuards } from "@nestjs/common";
 import { createCostCenterSchema, createPurchaseBudgetSchema, createSavedListSchema, upsertSavedListItemSchema } from "@marketplace/schemas";
 import { ApiTags } from "@nestjs/swagger";
 import { PermissionsGuard } from "../access-control/permissions.guard";
 import { RequirePermissions } from "../access-control/require-permissions.decorator";
 import { OwnersService } from "./owners.service";
+import { ApiCoreBody, ApiCoreErrors, ApiCoreProtected, ApiCoreResponse, ApiUuidParam } from "../../platform/openapi/core-openapi";
 
 @ApiTags("owner-workspaces")
 @UseGuards(PermissionsGuard)
@@ -18,13 +19,19 @@ export class OwnersController {
   supplier(@Headers("x-user-id") actorId: string, @Headers("x-organization-id") organizationId: string) { return this.owners.supplierDashboard(this.context(actorId, organizationId)); }
 
   @Get("saved-lists") @RequirePermissions("catalog.product.view")
+  @ApiCoreProtected() @ApiCoreErrors() @ApiCoreResponse("SavedLists")
   lists(@Headers("x-user-id") actorId: string, @Headers("x-organization-id") organizationId: string) { return this.owners.lists(this.context(actorId, organizationId)); }
   @Post("saved-lists") @RequirePermissions("order.create")
+  @ApiCoreProtected() @ApiCoreErrors() @ApiCoreBody("CreateSavedListRequest") @ApiCoreResponse("SavedList", 201)
   createList(@Body() body: unknown, @Headers("x-user-id") actorId: string, @Headers("x-organization-id") organizationId: string) { const parsed = createSavedListSchema.safeParse(body); if (!parsed.success) throw new BadRequestException(parsed.error.flatten()); return this.owners.createList(parsed.data, this.context(actorId, organizationId)); }
   @Post("saved-lists/:listId/items") @RequirePermissions("order.create")
-  item(@Param("listId") listId: string, @Body() body: unknown, @Headers("x-user-id") actorId: string, @Headers("x-organization-id") organizationId: string) { const parsed = upsertSavedListItemSchema.safeParse(body); if (!parsed.success) throw new BadRequestException(parsed.error.flatten()); return this.owners.upsertListItem(listId, parsed.data, this.context(actorId, organizationId)); }
+  @ApiCoreProtected() @ApiCoreErrors() @ApiCoreBody("UpsertSavedListItemRequest") @ApiCoreResponse("SavedListItem", 201)
+  @ApiUuidParam("listId", "Saved purchase list")
+  item(@Param("listId", ParseUUIDPipe) listId: string, @Body() body: unknown, @Headers("x-user-id") actorId: string, @Headers("x-organization-id") organizationId: string) { const parsed = upsertSavedListItemSchema.safeParse(body); if (!parsed.success) throw new BadRequestException(parsed.error.flatten()); return this.owners.upsertListItem(listId, parsed.data, this.context(actorId, organizationId)); }
   @Delete("saved-lists/:listId/items/:itemId") @RequirePermissions("order.create")
-  remove(@Param("listId") listId: string, @Param("itemId") itemId: string, @Headers("x-user-id") actorId: string, @Headers("x-organization-id") organizationId: string) { return this.owners.removeListItem(listId, itemId, this.context(actorId, organizationId)); }
+  @ApiCoreProtected() @ApiCoreErrors() @ApiCoreResponse("RemoveSavedListItemResult")
+  @ApiUuidParam("listId", "Saved purchase list") @ApiUuidParam("itemId", "Saved purchase list item")
+  remove(@Param("listId", ParseUUIDPipe) listId: string, @Param("itemId", ParseUUIDPipe) itemId: string, @Headers("x-user-id") actorId: string, @Headers("x-organization-id") organizationId: string) { return this.owners.removeListItem(listId, itemId, this.context(actorId, organizationId)); }
 
   @Get("cost-centers") @RequirePermissions("budget.view")
   costCenters(@Headers("x-user-id") actorId: string, @Headers("x-organization-id") organizationId: string) { return this.owners.costCenters(this.context(actorId, organizationId)); }

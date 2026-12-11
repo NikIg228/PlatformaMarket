@@ -3,7 +3,7 @@ import { workspaceLocale, workspaceText, withWorkspaceLocale, type WorkspaceLoca
 export function workspacePageTitle(pathname: string, locale: WorkspaceLocale = "ru") {
   const page = pathname.replace(/^\/(clinic|supplier)\/?/, "").replace(/\/$/, "");
   const titles: Record<string, string> = {
-    cart: "Корзина", products: "Товары", orders: "Заказы", documents: "Документы",
+    cart: "Корзина", "cart/lists": "Списки закупок", products: "Товары", orders: "Заказы", documents: "Документы",
     settings: "Настройки организации", profile: "Мой профиль", notifications: "Уведомления", messages: "Сообщения", support: "Поддержка",
     "products/proposals": "Заявки на новые товары", "products/corrections": "Исправления карточек",
     "products/new": "Добавить товар", "products/import": "Загрузить из файла",
@@ -25,6 +25,7 @@ export function workspaceNavigation(pathname: string, search = "") {
 
 function navigationItems(pathname: string, search: string) {
   const title = workspacePageTitle(pathname);
+  if (pathname === "/clinic/cart/lists") return [{ title: "Корзина", href: "/clinic/cart" }, { title, href: pathname }];
   if (!pathname.startsWith("/supplier/products/")) return [{ title, href: pathname }];
   const query = new URLSearchParams(search);
   const items = [{ title: "Товары", href: "/supplier/products" }];

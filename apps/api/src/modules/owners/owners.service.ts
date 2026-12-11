@@ -1,5 +1,7 @@
-import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
+import { ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
+import type { SavedList } from "@marketplace/schemas";
+import { v5 as uuidv5 } from "uuid";
 import { PrismaService } from "../../platform/prisma/prisma.service";
 import type { SupplierActorContext } from "../suppliers/supplier-access.service";
 
@@ -40,21 +42,74 @@ export class OwnersService {
   }
 
   async lists(context: SupplierActorContext) {
+    await this.assertSavedListBuyer(context);
     const lists = await this.prisma.savedList.findMany({ where: { organizationId: context.organizationId }, orderBy: [{ isDefault: "desc" }, { updatedAt: "desc" }] });
+    if (!lists.length) return [];
     const items = await this.prisma.savedListItem.findMany({ where: { listId: { in: lists.map(({ id }) => id) } }, orderBy: { createdAt: "asc" } });
-    return lists.map((list) => ({ ...list, items: items.filter(({ listId }) => listId === list.id) }));
+    const offers = await this.prisma.supplierOffer.findMany({
+      where: this.savedListOfferWhere([...new Set(items.map(item => item.offerId))], context.organizationId),
+      select: {
+        id: true, supplierSku: true, saleUnit: { select: { symbol: true } },
+        supplier: { select: { organization: { select: { displayName: true } } } },
+        productVariant: { select: { id: true, product: { select: { id: true, canonicalName: true } } } },
+      },
+    });
+    const offerById = new Map(offers.map(offer => [offer.id, {
+      productId: offer.productVariant.product.id, variantId: offer.productVariant.id,
+      productName: offer.productVariant.product.canonicalName, supplierName: offer.supplier.organization.displayName,
+      sku: offer.supplierSku, unit: offer.saleUnit?.symbol ?? null,
+    }]));
+    const itemsByList = new Map<string, Array<typeof items[number] & { offer: SavedList["items"][number]["offer"] }>>();
+    for (const item of items) {
+      const group = itemsByList.get(item.listId) ?? [];
+      group.push({ ...item, offer: offerById.get(item.offerId) ?? null });
+      itemsByList.set(item.listId, group);
+    }
+    return lists.map(list => ({ ...list, items: itemsByList.get(list.id) ?? [] }));
   }
 
-  async createList(input: { name: string; isDefault: boolean }, context: SupplierActorContext) {
+  async createList(input: { name: string; isDefault: boolean; requestId?: string }, context: SupplierActorContext) {
+    await this.assertSavedListBuyer(context);
+    const id = input.requestId ? uuidv5(`${context.organizationId}:${context.actorId}:${input.requestId}`, "45ab5367-0ec8-4cba-b01f-08ea02eb58c6") : undefined;
     return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Organization" WHERE id = ${context.organizationId}::uuid FOR UPDATE`;
+      if (id) {
+        const existing = await tx.savedList.findFirst({ where: { id, organizationId: context.organizationId, createdById: context.actorId } });
+        if (existing) {
+          const prior = await tx.auditLog.findFirst({ where: { organizationId: context.organizationId, entityId: id, action: "saved_list.created" }, select: { after: true } });
+          const original = prior?.after;
+          if (!original || typeof original !== "object" || Array.isArray(original) || original.name !== input.name || original.isDefault !== input.isDefault)
+            throw new ConflictException("Запрос сохранения уже использован для другого списка.");
+          return existing;
+        }
+      }
       if (input.isDefault) await tx.savedList.updateMany({ where: { organizationId: context.organizationId, isDefault: true }, data: { isDefault: false } });
-      const list = await tx.savedList.create({ data: { organizationId: context.organizationId, createdById: context.actorId, ...input } });
+      const list = await tx.savedList.create({ data: { id, organizationId: context.organizationId, createdById: context.actorId, name: input.name, isDefault: input.isDefault } });
       await tx.auditLog.create({ data: { ...context, action: "saved_list.created", entityType: "SavedList", entityId: list.id, after: input } });
       return list;
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+  }
+
+  private async assertSavedListBuyer(context: SupplierActorContext) {
+    const buyer = await this.prisma.organization.findFirst({ where: {
+      id: context.organizationId, status: "ACTIVE", capabilities: { some: { capability: "BUYER" } },
+    }, select: { id: true } });
+    if (!buyer) throw new ForbiddenException("Сохранённые списки доступны в кабинете клиники.");
+  }
+
+  private savedListOfferWhere(ids: string[], buyerId: string): Prisma.SupplierOfferWhereInput {
+    return {
+      id: { in: ids }, status: "ACTIVE",
+      productVariant: { status: "ACTIVE", product: { status: "ACTIVE" } },
+      supplier: { organization: { status: "ACTIVE", capabilities: { some: { capability: "SUPPLIER" } } } },
+      publication: { is: { marketplaceVisible: true, status: { in: ["PUBLISHED", "RESTRICTED"] }, OR: [
+        { allowedBuyerIds: { equals: Prisma.AnyNull } }, { allowedBuyerIds: { equals: [] } }, { allowedBuyerIds: { array_contains: [buyerId] } },
+      ] } },
+    };
   }
 
   private async requireList(listId: string, context: SupplierActorContext) {
+    await this.assertSavedListBuyer(context);
     const list = await this.prisma.savedList.findFirst({ where: { id: listId, organizationId: context.organizationId } });
     if (!list) throw new NotFoundException("Saved list not found");
     return list;
@@ -62,16 +117,15 @@ export class OwnersService {
 
   async upsertListItem(listId: string, input: { offerId: string; quantity: number; note?: string | null }, context: SupplierActorContext) {
     await this.requireList(listId, context);
-    const offer = await this.prisma.supplierOffer.findFirst({ where: { id: input.offerId, status: "ACTIVE", publication: { marketplaceVisible: true } } });
+    const offer = await this.prisma.supplierOffer.findFirst({ where: this.savedListOfferWhere([input.offerId], context.organizationId), select: { id: true } });
     if (!offer) throw new NotFoundException("Published offer not found");
     return this.prisma.savedListItem.upsert({ where: { listId_offerId: { listId, offerId: input.offerId } }, update: { quantity: input.quantity, note: input.note }, create: { listId, offerId: input.offerId, quantity: input.quantity, note: input.note } });
   }
 
   async removeListItem(listId: string, itemId: string, context: SupplierActorContext) {
     await this.requireList(listId, context);
-    const item = await this.prisma.savedListItem.findFirst({ where: { id: itemId, listId } });
-    if (!item) throw new NotFoundException("Saved list item not found");
-    await this.prisma.savedListItem.delete({ where: { id: itemId } });
+    const removed = await this.prisma.savedListItem.deleteMany({ where: { id: itemId, listId } });
+    if (!removed.count) throw new NotFoundException("Позиция списка не найдена.");
     return { deleted: true };
   }
 

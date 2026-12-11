@@ -137,8 +137,16 @@ export const redeemPromotionSchema = evaluatePromotionSchema.extend({
   idempotencyKey: z.string().trim().min(8).max(160),
 });
 
-export const createSavedListSchema = z.object({ name: z.string().trim().min(2).max(120), isDefault: z.boolean().default(false) });
+export const createSavedListSchema = z.object({ name: z.string().trim().min(2).max(120), isDefault: z.boolean().default(false), requestId: z.uuid().optional() });
 export const upsertSavedListItemSchema = z.object({ offerId: z.uuid(), quantity: z.number().positive().default(1), note: z.string().trim().max(500).nullable().optional() });
+const savedListOfferSchema = z.object({ productId: z.uuid(), variantId: z.uuid(), productName: z.string(), supplierName: z.string(), sku: z.string().nullable(), unit: z.string().nullable() });
+export const savedListItemSchema = z.object({ id: z.uuid(), listId: z.uuid(), offerId: z.uuid(), quantity: z.string(), note: z.string().nullable() });
+export const savedListSchema = z.object({ id: z.uuid(), name: z.string(), isDefault: z.boolean() });
+export const savedListsSchema = z.array(savedListSchema.extend({ items: z.array(savedListItemSchema.extend({ offer: savedListOfferSchema.nullable() })) }));
+export const removeSavedListItemSchema = z.object({ deleted: z.literal(true) });
+export type SavedList = z.infer<typeof savedListsSchema>[number];
+export type CreateSavedListInput = z.input<typeof createSavedListSchema>;
+export type UpsertSavedListItemInput = z.input<typeof upsertSavedListItemSchema>;
 
 export const createCostCenterSchema = z.object({
   code: z.string().trim().min(1).max(40).regex(/^[A-Za-z0-9_.-]+$/),

@@ -25,6 +25,7 @@ import { personalProfileSchema, updatePersonalProfileSchema, requestProfileEmail
 import { sessionLogoutRequestSchema, sessionLogoutResponseSchema } from "@marketplace/schemas";
 import { personalCartAccountSchema, personalCartAddSchema, personalCartCreateSchema, personalCartRepriceSchema, personalCartSchema, personalCartUpdateSchema, personalCartValidationSchema, personalCartVersionSchema } from "@marketplace/schemas";
 import { createOfferPriceTierSchema, offerPriceTierListSchema, offerPriceTierSchema } from "@marketplace/schemas";
+import { createSavedListSchema, removeSavedListItemSchema, savedListItemSchema, savedListSchema, savedListsSchema, upsertSavedListItemSchema } from "@marketplace/schemas";
 import { notificationInboxQuerySchema, notificationInboxSchema, notificationReadAllSchema, notificationReadAllResultSchema } from "@marketplace/schemas";
 import { commerceAnalyticsQuerySchema, commerceAnalyticsResponseSchema, supplierImportPreviewInputSchema, supplierImportPreviewSchema } from "@marketplace/schemas";
 import { applyCommissionCreditSchema, commissionCreditApplicationSchema, commissionDownloadQuerySchema, commissionPackageListSchema, commissionPackageQuerySchema, commissionPackageViewSchema, correctCommissionPackageSchema, publishCommissionPackageSchema, reconcileCommissionPaymentSchema, uploadCommissionReceiptSchema } from "@marketplace/schemas";
@@ -410,6 +411,12 @@ const coreZodSchemas = {
   CreateOfferPriceTierRequest: createOfferPriceTierSchema,
   OfferPriceTier: offerPriceTierSchema,
   OfferPriceTierList: offerPriceTierListSchema,
+  SavedList: savedListSchema,
+  SavedLists: savedListsSchema,
+  SavedListItem: savedListItemSchema,
+  CreateSavedListRequest: createSavedListSchema,
+  UpsertSavedListItemRequest: upsertSavedListItemSchema,
+  RemoveSavedListItemResult: removeSavedListItemSchema,
   RepriceCartRequest: repriceCartSchema,
   CheckoutCartRequest: checkoutCartSchema,
   ConfirmSupplierOrderRequest: confirmSupplierOrderSchema,

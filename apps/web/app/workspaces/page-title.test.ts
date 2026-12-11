@@ -15,6 +15,12 @@ describe("workspace page titles", () => {
     expect(workspacePageTitle("/clinic/analytics")).toBe("Аналитика закупок");
     expect(workspacePageTitle("/supplier/analytics")).toBe("Аналитика продаж");
   });
+  it("keeps purchase lists under the clinic cart with the locale preserved", () => {
+    expect(workspaceNavigation("/clinic/cart/lists", "lang=kk")).toEqual([
+      { title: "Себет", href: "/clinic/cart?lang=kk" },
+      { title: "Сатып алу тізімдері", href: "/clinic/cart/lists?lang=kk" },
+    ]);
+  });
 });
 describe("supplier product navigation", () => {
   it("keeps parent destinations within the supplier workspace", () => {

@@ -2,7 +2,7 @@
 import { ActionFeedback } from "@marketplace/ui";
 import { useCallback, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { DmButton, ErrorState, LoadingState, PermissionFields } from "@marketplace/ui";
+import { DmButton, ErrorState, LoadingState, PermissionFields, usePermissions } from "@marketplace/ui";
 import { BuyerCart } from "../../../buyer-web/app/features/purchasing/buyer-cart";
 import type {
   Cart as CartValue,
@@ -18,6 +18,7 @@ import { PageNavigation, usePageNavigation } from "./page-navigation";
 
 export default function Cart() {
   const { api, organizationId, session } = useWorkspace();
+  const has = usePermissions();
   const router = useRouter();
   const [validation, setValidation] = useState<CartValidation | null>();
   const [busy, setBusy] = useState<string | null>(null);
@@ -102,6 +103,7 @@ export default function Cart() {
       <ResourceStatus resource={resource} />
       {resource.error ? <DmButton disabled={resource.loading} onClick={() => void resource.refresh()}>Повторить загрузку истории</DmButton> : null}
       {error ? <ActionFeedback tone="error" description={error} /> : null}
+      {has("catalog.product.view") ? <DmButton as="a" href="/clinic/cart/lists" appearance="subtle">Списки закупок</DmButton> : null}
       <PermissionFields required={["order.create"]}>
       <BuyerCart
         buyerOrganization={{ id: organizationId, name: session.organizationDisplayName ?? "Организация" }}

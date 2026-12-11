@@ -396,6 +396,10 @@ export class MarketplaceApiClient {
   ) { return catalogApi.comparePublicOffers(this, productId, input); }
 
   listCarts(buyerOrganizationId: string) { return cartsApi.listCarts(this, buyerOrganizationId); }
+  listSavedPurchaseLists(signal?: AbortSignal) { return cartsApi.listSavedPurchaseLists(this, signal); }
+  createSavedPurchaseList(input: import("@marketplace/schemas").CreateSavedListInput) { return cartsApi.createSavedPurchaseList(this, input); }
+  savePurchaseListItem(listId: string, input: import("@marketplace/schemas").UpsertSavedListItemInput) { return cartsApi.savePurchaseListItem(this, listId, input); }
+  removePurchaseListItem(listId: string, itemId: string) { return cartsApi.removePurchaseListItem(this, listId, itemId); }
   createPurchaseDraft(buyerOrganizationId: string, input: import('@marketplace/schemas').CreatePurchaseDraftRequest) { return cartsApi.createPurchaseDraft(this, buyerOrganizationId, input); }
   getCart(cartId: string) { return cartsApi.getCart(this, cartId); }
 

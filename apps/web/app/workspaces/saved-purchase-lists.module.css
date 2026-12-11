@@ -1,0 +1,27 @@
+.page, .body, .form, .items {
+  display: grid;
+  gap: var(--dm-space-4);
+  min-width: 0;
+}
+
+.body { padding: var(--dm-space-4); }
+.body > p { margin: 0; }
+
+.twoColumns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  align-items: start;
+  gap: var(--dm-space-4);
+}
+
+.form button, .actions button { justify-self: start; }
+.items { margin: 0; padding: 0; list-style: none; }
+.item { display: grid; gap: var(--dm-space-3); padding-block: var(--dm-space-4); border-bottom: 1px solid var(--dm-border); }
+.item:last-child { border-bottom: 0; }
+.item p { margin: 0; color: var(--dm-text-secondary); }
+.item strong, .item p { overflow-wrap: anywhere; }
+.actions { display: flex; gap: var(--dm-space-2); align-items: center; flex-wrap: wrap; }
+
+@media (max-width: 760px) {
+  .twoColumns { grid-template-columns: minmax(0, 1fr); }
+}
