@@ -23,6 +23,7 @@ import { operatorDashboardSchema, operatorDashboardQuerySchema, operatorCapabili
 import { operatorOrganizationsSchema, operatorOrganizationsQuerySchema, operatorOrganizationDetailSchema } from "@marketplace/schemas";
 import { personalProfileSchema, updatePersonalProfileSchema, requestProfileEmailSchema, profileEmailRequestedSchema, uploadProfileAvatarSchema, profileAvatarSchema } from "@marketplace/schemas";
 import { sessionLogoutRequestSchema, sessionLogoutResponseSchema } from "@marketplace/schemas";
+import { personalCartAccountSchema, personalCartAddSchema, personalCartCreateSchema, personalCartRepriceSchema, personalCartSchema, personalCartUpdateSchema, personalCartValidationSchema, personalCartVersionSchema } from "@marketplace/schemas";
 import { notificationInboxQuerySchema, notificationInboxSchema, notificationReadAllSchema, notificationReadAllResultSchema } from "@marketplace/schemas";
 import { commerceAnalyticsQuerySchema, commerceAnalyticsResponseSchema, supplierImportPreviewInputSchema, supplierImportPreviewSchema } from "@marketplace/schemas";
 import { applyCommissionCreditSchema, commissionCreditApplicationSchema, commissionDownloadQuerySchema, commissionPackageListSchema, commissionPackageQuerySchema, commissionPackageViewSchema, correctCommissionPackageSchema, publishCommissionPackageSchema, reconcileCommissionPaymentSchema, uploadCommissionReceiptSchema } from "@marketplace/schemas";
@@ -396,6 +397,15 @@ const coreZodSchemas = {
   AddCartItemRequest: addCartItemSchema,
   UpdateCartItemRequest: updateCartItemSchema,
   CartVersionRequest: cartVersionSchema,
+  PersonalCartAccount: personalCartAccountSchema,
+  PersonalCart: personalCartSchema,
+  PersonalCartCurrent: personalCartSchema.nullable(),
+  PersonalCartCreateRequest: personalCartCreateSchema,
+  PersonalCartVersionRequest: personalCartVersionSchema,
+  PersonalCartAddRequest: personalCartAddSchema,
+  PersonalCartUpdateRequest: personalCartUpdateSchema,
+  PersonalCartRepriceRequest: personalCartRepriceSchema,
+  PersonalCartValidation: personalCartValidationSchema,
   RepriceCartRequest: repriceCartSchema,
   CheckoutCartRequest: checkoutCartSchema,
   ConfirmSupplierOrderRequest: confirmSupplierOrderSchema,

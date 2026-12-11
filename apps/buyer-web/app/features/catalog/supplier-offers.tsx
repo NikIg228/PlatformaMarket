@@ -19,6 +19,8 @@ import { SupplierIdentity } from "./supplier-identity";
 import { deliveryTotal, isDemoDelivery, offerDeliveryOptions, OfferDeliveryDetails } from "./offer-delivery-details";
 import { guestDeliveryChoice, rememberCatalogDelivery, type CatalogDeliveryMethod } from "../purchasing/catalog-delivery-preference";
 import { quantityRules, initialQuantity, validQuantity, clampQuantityInput, MAX_SUPPLIER_QUANTITY } from "./supplier-quantity";
+import { personalCartPath } from "@marketplace/schemas/product-navigation";
+import { personalCartBrowserApi, personalCartCsrf, usePersonalCartAccount } from "../personal-cart/personal-account";
 
 export type SupplierOffer = {
   id: string; supplier: { id?: string; organizationId?: string; name: string; logoUrl?: string | null; publicContact?: OrganizationContact | null }; priceMinor: string | null;
@@ -40,7 +42,9 @@ export function SupplierOffers({ offers, loginHref, compact = false, productName
   useEffect(()=>{try{setPreferred(localStorage.getItem('market:delivery-preference')??'');}catch{}},[]);
   const visibleOffers=comparison ? offers : offers.filter(offer=>!preferred||(preferred==='YANDEX'?offer.deliveryAvailability?.yandexEstimate?.ready:offer.deliveryAvailability?.methods.includes(preferred as 'CDEK')));
   const signedIn = Boolean(session?.organizationId);
-  const identityKey = `${session?.sessionId ?? "guest"}:${session?.organizationId ?? ""}`;
+  const personal = usePersonalCartAccount(ready && !signedIn);
+  const personalAccount = personal.account;
+  const identityKey = `${session?.sessionId ?? personalAccount?.sessionId ?? "guest"}:${session?.organizationId ?? ""}`;
   const identity = useRef(identityKey);
   identity.current = identityKey;
   const [quantities, setQuantities] = useState<Record<string, string>>({});
@@ -56,7 +60,7 @@ export function SupplierOffers({ offers, loginHref, compact = false, productName
     const raw = quantities[offer.id] ?? initialQuantity(offer);
     const quantity = Number(raw);
     if (lock.current || !ready || !offer.available || offer.priceMinor == null || !validQuantity(raw, offer)) return;
-    if (!signedIn) {
+    if (!signedIn && !personalAccount) {
       if (comparison) guestDeliveryChoice(offer.id, deliveryChoices[offer.id] ?? null);
       window.location.assign(loginHref);
       return;
@@ -68,7 +72,20 @@ export function SupplierOffers({ offers, loginHref, compact = false, productName
     let writing = false;
     const started = identity.current;
     try {
-      if (session?.organizationId) {
+      if (personalAccount) {
+        const api = personalCartBrowserApi;
+        const csrf = personalCartCsrf();
+        const current = await api.current();
+        if (identity.current !== started) return;
+        if (current && current.ownerUserId !== personalAccount.id) {
+          personal.refresh();
+          return;
+        }
+        writing = true;
+        const cart = current ?? await api.create(personalAccount.id, csrf);
+        if (identity.current !== started) return;
+        await api.add(cart.id, { expectedAccountId: personalAccount.id, expectedVersion: cart.version, offerId: offer.id, quantity }, csrf);
+      } else if (session?.organizationId) {
       const api = new MarketplaceApiClient(process.env.NEXT_PUBLIC_API_URL ?? "/api", sessionApiContext);
       if (purchase) {
         const key = `purchase-request:${identityKey}:${offer.id}:${quantity}`;
@@ -116,7 +133,7 @@ export function SupplierOffers({ offers, loginHref, compact = false, productName
   return <div className={`${styles.list} ${compact ? styles.compact : ""} ${comparison ? styles.comparison : ""}`}>
     <SupplierQuestion key={session?.organizationId ?? "guest"} offer={question} productName={productName} imageUrl={imageUrl} onClose={() => setQuestion(null)} onClosed={() => questionTrigger.current?.focus({ preventScroll: true })} />
     {!comparison || offers.length ? <p className={styles.hint}>Цена указана за единицу продажи.</p> : null}
-    {feedback ? <ActionFeedback {...feedback} action={feedback.tone === "success" || (feedback.title === "Результат пока неизвестен" && !feedback.purchase) ? <DmButton as="a" href={workspacePath("BUYER", "/cart")}>Перейти в корзину</DmButton> : undefined} /> : null}
+    {feedback ? <ActionFeedback {...feedback} action={feedback.tone === "success" || (feedback.title === "Результат пока неизвестен" && !feedback.purchase) ? <DmButton as="a" href={personalAccount ? personalCartPath : workspacePath("BUYER", "/cart")}>Перейти в корзину</DmButton> : undefined} /> : null}
     {!comparison&&offers.length>0&&<DmField label="Способ получения"><DmDropdown value={preferred} onChange={(_,data)=>{setPreferred(data.value);try{localStorage.setItem('market:delivery-preference',data.value);}catch{}}}><option value="">Все способы</option><option value="CDEK">СДЭК</option><option value="YANDEX">Яндекс Доставка · расчёт</option><option value="SUPPLIER">Доставка поставщика</option><option value="PICKUP">Самовывоз</option></DmDropdown></DmField>}
     {!comparison&&preferred&&!visibleOffers.length&&<p role="status">Нет предложений с выбранным способом получения. Измените фильтр.</p>}
     {!offers.length ? comparison ? null : <p>Предложения пока отсутствуют.</p> : visibleOffers.map(original => {
@@ -173,8 +190,8 @@ export function SupplierOffers({ offers, loginHref, compact = false, productName
           </div>
           {!valid ? <small className={styles.quantityNote} role="alert">{min > MAX_SUPPLIER_QUANTITY ? "Минимум поставщика превышает лимит 100 единиц продажи." : `Укажите от ${min} до ${MAX_SUPPLIER_QUANTITY} единиц продажи с шагом ${step} от минимума.`}</small> : null}
           {comparison && total && quantity !== "1" ? <small className={styles.quantityNote}>Товары: {formatCatalogMoney(total, offer.currency)}</small> : null}
-          <DmButton className={comparison ? styles.buy : undefined} appearance="primary" disabled={!ready || busy !== null || !valid || !offer.available || offer.priceMinor == null} onClick={() => void add(offer, !comparison)}>
-            {!ready || busy === offer.id ? <LoadingState presentation="inline" label={comparison ? "Готовим корзину…" : "Готовим покупку…"} /> : !offer.available ? comparison ? "Недоступно" : "Под заказ" : offer.priceMinor == null ? "Нет цены" : comparison ? "В корзину" : signedIn ? "Купить" : "Войти и купить"}
+          <DmButton className={comparison ? styles.buy : undefined} appearance="primary" disabled={!ready || !personal.ready || busy !== null || !valid || !offer.available || offer.priceMinor == null} onClick={() => void add(offer, !comparison && !personalAccount)}>
+            {!ready || !personal.ready || busy === offer.id ? <LoadingState presentation="inline" label={comparison || personalAccount ? "Готовим корзину…" : "Готовим покупку…"} /> : !offer.available ? comparison ? "Недоступно" : "Под заказ" : offer.priceMinor == null ? "Нет цены" : comparison || personalAccount ? "В корзину" : signedIn ? "Купить" : "Войти и купить"}
           </DmButton>
           {signedIn && !comparison ? <DmButton disabled={!ready || busy !== null || !valid || !offer.available || offer.priceMinor == null} onClick={() => void add(offer)}>В корзину</DmButton> : null}
           {session?.organizationId && comparison ? <DmButton appearance="outline" icon={<QuestionCircle24Regular />} aria-label="Задать вопрос" title="Задать вопрос поставщику" className={styles.question}

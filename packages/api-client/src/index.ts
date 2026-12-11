@@ -14,6 +14,7 @@ import * as ordersApi from "./domains/orders";
 import * as calendarApi from "./domains/supplier-calendar";
 import type { SaveSupplierCalendar } from "@marketplace/schemas";
 import * as cartsApi from "./domains/carts";
+export { personalCartApi } from "./domains/personal-cart";
 import * as identityApi from "./domains/identity";
 import * as organizationsApi from "./domains/organizations";
 import * as promotionsApi from "./domains/promotions";

@@ -1,8 +1,17 @@
-// Retirement regression: legacy URLs must not issue tokens or mutate carts.
-export async function verifyRetiredPersonalCart({ apiBase, assert }) {
-  for (const [path, method] of [["/auth/personal-current", "GET"], ["/personal/carts/current", "GET"], ["/personal/carts", "POST"]]) {
-    const response = await fetch(apiBase + path, { method, ...(method === "POST" ? { headers: { "content-type": "application/json" }, body: "{}" } : {}) });
-    assert(response.status === 404, "Retired personal purchase endpoint remains available: " + method + " " + path);
+import { randomUUID } from "node:crypto";
+
+export async function verifyPersonalCartBoundary({ apiBase, assert }) {
+  for (const path of ["/auth/personal-current", "/personal/carts/current"]) {
+    const legacy = await fetch(`${apiBase}${path}`);
+    assert(legacy.status === 404, "Retired personal bearer route remains available");
   }
-  console.log("Personal purchase endpoints retired PASS");
+  const spoofed = { "x-user-id": randomUUID(), "x-organization-id": randomUUID(), "x-session-id": randomUUID() };
+  for (const path of ["account", "current"]) {
+    const response = await fetch(`${apiBase}/auth/personal-cart/${path}`, { headers: spoofed });
+    assert(response.status === 401, `Personal cart ${path} accepted identity headers without a session cookie`);
+  }
+  const create = await fetch(`${apiBase}/auth/personal-cart`, { method: "POST", headers: { ...spoofed, "content-type": "application/json" },
+    body: JSON.stringify({ expectedAccountId: spoofed["x-user-id"] }) });
+  assert(create.status === 401, "Personal cart creation accepted missing session cookies and CSRF");
+  console.log("Personal cart boundary PASS: no personal bearer bootstrap or development-header authority");
 }

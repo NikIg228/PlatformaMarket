@@ -15,7 +15,7 @@ import { verifyOfferCommercial } from "./lib/verify-offer-commercial.mjs";
 import { verifyCatalogAdmission } from "./lib/verify-catalog-admission.mjs";
 import { verifyStockQuantities } from "./lib/verify-stock-quantities.mjs";
 import { verifyCartRecovery } from "./lib/verify-cart-recovery.mjs";
-import { verifyRetiredPersonalCart } from "./lib/verify-personal-cart.mjs";
+import { verifyPersonalCartBoundary } from "./lib/verify-personal-cart.mjs";
 import { verifySupplierStorefront, verifyStorefrontUpgrade } from "./lib/verify-supplier-storefront.mjs";
 import { verifySupplierCalendar, verifySupplierCalendarUpgrade } from "./lib/verify-supplier-calendar.mjs";
 import { verifyOrderResponse, verifyOrderResponseUpgrade } from "./lib/verify-order-response.mjs";
@@ -703,7 +703,7 @@ try {
   await verifyOrderResponse({ prisma, fixture, request, runId, assert, createBuyer, createCartWithItem, offerId: snapshotOffer.offerId });
   await verifyStorefrontUpgrade(prisma, assert);
   await verifySupplierStorefront({ prisma, fixture, request, runId, assert });
-  await verifyRetiredPersonalCart({ apiBase, assert });
+  await verifyPersonalCartBoundary({ apiBase, assert });
   await verifyCheckoutSnapshot({ prisma, databaseUrl, offerId: snapshotOffer.offerId,
     createBuyer, createCartWithItem, runId, assert });
   await verifyContractLifecycle({ prisma, createBuyer, runId });

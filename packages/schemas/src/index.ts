@@ -7,6 +7,7 @@ export * from "./access-policy";
 export * from "./offer-commercial";
 export * from "./identity-management";
 export * from "./auth-api";
+export * from "./personal-cart.js";
 export * from "./workspace-reads";
 export * from "./document-upload-limits";
 export * from "./commercial.js";

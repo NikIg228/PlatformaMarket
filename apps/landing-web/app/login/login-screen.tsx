@@ -2,9 +2,8 @@
 import { cabinetLoadingLabel } from "@marketplace/ui/loading-state";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { MarketplaceApiClient, MarketplaceApiError } from "@marketplace/api-client";
-import { agentProgramPath } from "@marketplace/schemas";
-import { withWorkspaceReturn } from "@marketplace/schemas/product-navigation";
+import { MarketplaceApiClient, MarketplaceApiError, personalCartApi } from "@marketplace/api-client";
+import { agentProgramPath, personalCartPath, productReturnPath, withWorkspaceReturn } from "@marketplace/schemas/product-navigation";
 import { useProductReturn } from "../use-product-return";
 import styles from "../auth-split.module.css";
 import { LoginHeading } from "./login-heading";
@@ -88,10 +87,18 @@ export default function LoginPage() {
   const continueSession = async (session: AuthSession, expected = continuation.current) => {
     let contexts;
     try {
-      if (returnTo === agentProgramPath || (!returnTo && !session.activeOrganizationId && !session.organizationId)) {
+      const personal = !session.activeOrganizationId && !session.organizationId;
+      if (returnTo === agentProgramPath || (!returnTo && personal)) {
         await new MarketplaceApiClient(apiUrl, {}).agentAccountProgram();
         if (expected !== continuation.current) return false;
         window.location.assign(`${buyerAppUrl.replace(/\/$/, "")}${agentProgramPath}`);
+        return true;
+      }
+      if (personal) {
+        await personalCartApi(new MarketplaceApiClient(apiUrl, {})).account();
+        if (expected !== continuation.current) return false;
+        const target = returnTo?.startsWith(`${personalCartPath}?lang=`) ? returnTo : productReturnPath(returnTo) ?? personalCartPath;
+        window.location.assign(`${buyerAppUrl.replace(/\/$/, "")}${target}`);
         return true;
       }
       contexts = await availableWorkspaces(session);

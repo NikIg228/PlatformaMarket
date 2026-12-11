@@ -28,6 +28,14 @@ import { DocumentsModule } from "../documents/documents.module";
 import { LogisticsModule } from '../logistics/logistics.module';
 import { CommissionPackagesController } from "./commission-packages.controller";
 import { CommissionPackagesService } from "./commission-packages.service";
+import { AuthSessionsModule } from "../identity/auth-sessions.module";
+import { PersonalCartController } from "./personal-cart.controller";
+import { PersonalCartService } from "./personal-cart.service";
 
-@Module({ imports: [InventoryModule, SuppliersModule, IntegrationsModule, ComplianceModule, MarketplaceAgreementsModule, DocumentsModule, LogisticsModule], controllers: [OrderProposalsController, SupplierCalendarController, OrderDiscrepancyController, CommerceController, OrderWorkflowController, WorkspaceReadsController, SupplierPaymentPolicyController, CommerceAnalyticsController, CommissionPackagesController], providers: [OrderProposalsService, OrderProposalTimersService, OrderResponseService, SupplierCalendarService, OrderDiscrepancyService, SupplierAuxiliaryReadsService, CommerceService, OrderWorkflowService, WorkspaceReadsService, SupplierPaymentPolicyService, PaymentReviewService, CommerceAnalyticsService, CommissionPackagesService], exports: [CommerceService, OrderWorkflowService] })
+@Module({
+  imports: [InventoryModule, SuppliersModule, IntegrationsModule, ComplianceModule, MarketplaceAgreementsModule, DocumentsModule, LogisticsModule, AuthSessionsModule],
+  controllers: [OrderProposalsController, SupplierCalendarController, OrderDiscrepancyController, CommerceController, OrderWorkflowController, WorkspaceReadsController, SupplierPaymentPolicyController, CommerceAnalyticsController, CommissionPackagesController, PersonalCartController],
+  providers: [OrderProposalsService, OrderProposalTimersService, OrderResponseService, SupplierCalendarService, OrderDiscrepancyService, SupplierAuxiliaryReadsService, CommerceService, OrderWorkflowService, WorkspaceReadsService, SupplierPaymentPolicyService, PaymentReviewService, CommerceAnalyticsService, CommissionPackagesService, PersonalCartService],
+  exports: [CommerceService, OrderWorkflowService],
+})
 export class CommerceModule {}

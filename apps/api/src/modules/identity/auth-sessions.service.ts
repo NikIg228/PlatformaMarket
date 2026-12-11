@@ -96,11 +96,21 @@ export class AuthSessionsService {
     return (await this.agentSession(refreshToken)).account;
   }
 
-  async agentSession(refreshToken?: string) {
+  async personalCartAccount(refreshToken?: string) {
+    const { account, sessionId } = await this.accountSession(refreshToken, true);
+    return { ...account, sessionId };
+  }
+
+  agentSession(refreshToken?: string) {
+    return this.accountSession(refreshToken);
+  }
+
+  private async accountSession(refreshToken?: string, personalOnly = false) {
     if (!refreshToken) throw new UnauthorizedException("Войдите в личный аккаунт");
     const session = await this.prisma.authSession.findFirst({ where: {
       refreshTokenHash: hash(refreshToken), status: "ACTIVE", expiresAt: { gt: new Date() },
       user: { status: "ACTIVE", emailVerifiedAt: { not: null } },
+      ...(personalOnly ? { activeOrganizationId: null, organizationIds: { isEmpty: true } } : {}),
     }, select: { id: true, originLoginSessionId: true, authMethods: true, user: { select: { id: true, displayName: true, mfaFactor: { select: { status: true } } } } } });
     if (!session || session.originLoginSessionId !== session.id || session.authMethods.includes("operator_password"))
       throw new UnauthorizedException("Войдите в личный аккаунт");

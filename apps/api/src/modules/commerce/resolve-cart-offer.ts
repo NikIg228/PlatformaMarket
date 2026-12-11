@@ -7,11 +7,22 @@ import { assertVatCurrent, storedVat } from "../vat/vat-rules";
 import { calculateLineTotal, quantityMatchesOffer, type CartLineSnapshot } from "./commerce-rules";
 import type { MarketplaceAgreementsService } from "../agreements/marketplace-agreements.service";
 
-// Cart pricing requires the clinic identity, independently of the eventual payer.
+type ResolveCartOptions = { redemption?: { orderId: string; checkoutId: string; itemId: string }; warehouseId?: string };
+
 export async function resolveCartOffer(db: Prisma.TransactionClient, agreements: Pick<MarketplaceAgreementsService, "assertActive">,
   buyerOrganizationId: string, offerId: string, quantity: number, expectedCurrency?: string,
-  options?: { redemption?: { orderId: string; checkoutId: string; itemId: string }; warehouseId?: string }) {
+  options?: ResolveCartOptions) {
     if (!buyerOrganizationId) throw new ForbiddenException("Для покупки требуется клиника");
+    return resolveOfferForBuyer(db, agreements, buyerOrganizationId, offerId, quantity, expectedCurrency, options);
+}
+
+export function resolvePersonalCartOffer(db: Prisma.TransactionClient, agreements: Pick<MarketplaceAgreementsService, "assertActive">,
+  offerId: string, quantity: number) {
+  return resolveOfferForBuyer(db, agreements, null, offerId, quantity, "KZT");
+}
+
+async function resolveOfferForBuyer(db: Prisma.TransactionClient, agreements: Pick<MarketplaceAgreementsService, "assertActive">,
+  buyerOrganizationId: string | null, offerId: string, quantity: number, expectedCurrency?: string, options?: ResolveCartOptions) {
     if (!orderQuantitySchema.safeParse(quantity).success)
       throw new BadRequestException("Количество должно быть больше 0 и не более 100, до 6 знаков после запятой");
     const at = new Date();
@@ -19,9 +30,13 @@ export async function resolveCartOffer(db: Prisma.TransactionClient, agreements:
       where: {
         id: offerId,
         status: "ACTIVE",
+        ...(buyerOrganizationId === null ? {
+          productVariant: { status: "ACTIVE", product: { status: "ACTIVE" } },
+          supplier: { organization: { status: "ACTIVE", capabilities: { some: { capability: "SUPPLIER" } } } },
+        } : {}),
         publication: {
           is: {
-            status: { in: ["PUBLISHED", "RESTRICTED"] },
+            status: buyerOrganizationId === null ? "PUBLISHED" : { in: ["PUBLISHED", "RESTRICTED"] },
             marketplaceVisible: true,
           },
         },
@@ -61,7 +76,7 @@ export async function resolveCartOffer(db: Prisma.TransactionClient, agreements:
         },
         contractPrices: {
           where: {
-            buyerOrganizationId,
+            ...(buyerOrganizationId === null ? { id: { in: [] } } : { buyerOrganizationId }),
             status: "ACTIVE",
             minimumQuantity: { lte: quantity },
             validFrom: { lte: at },
@@ -69,7 +84,10 @@ export async function resolveCartOffer(db: Prisma.TransactionClient, agreements:
           },
         },
         inventoryBalances: {
-          where: { freshnessStatus: "FRESH", ...(options?.warehouseId ? { warehouseId: options.warehouseId } : {}) },
+          where: {
+            freshnessStatus: "FRESH", ...(options?.warehouseId ? { warehouseId: options.warehouseId } : {}),
+            ...(buyerOrganizationId === null ? { warehouse: { status: "ACTIVE" }, OR: [{ freshnessExpiresAt: null }, { freshnessExpiresAt: { gt: at } }] } : {}),
+          },
           include: {
             warehouse: true,
             _count: { select: { lots: true } },
@@ -102,7 +120,7 @@ export async function resolveCartOffer(db: Prisma.TransactionClient, agreements:
     if (
       Array.isArray(allowedBuyerIds) &&
       allowedBuyerIds.length > 0 &&
-      !allowedBuyerIds.includes(buyerOrganizationId)
+      (buyerOrganizationId === null || !allowedBuyerIds.includes(buyerOrganizationId))
     )
       throw new ForbiddenException("Offer is not available to this buyer");
 
