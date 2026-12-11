@@ -30,8 +30,8 @@ describe("admin restore keeps the selected identity", () => {
     let started!: () => void, release!: () => void;
     const requested = new Promise<void>(resolve => { started = resolve; });
     const held = new Promise<void>(resolve => { release = resolve; });
-    vi.doMock("@marketplace/schemas", async () => { started(); await held; return schemas; });
     const auth = await setup(); auth.saveAdminSession(sessionA); auth.current.mockResolvedValue(sessionA);
+    vi.doMock("@marketplace/schemas", async () => { started(); await held; return schemas; });
     const pending = auth.restoreAdminSession();
     await requested; auth.saveAdminSession(sessionB); release();
     await expect(pending).rejects.toThrow("Состояние входа изменилось");
@@ -40,8 +40,8 @@ describe("admin restore keeps the selected identity", () => {
   });
 
   it("preserves the selected login when the validation chunk cannot load", async () => {
-    vi.doMock("@marketplace/schemas", () => { throw new Error("validation chunk unavailable"); });
     const auth = await setup(); auth.saveAdminSession(sessionA); auth.current.mockResolvedValue(sessionA);
+    vi.doMock("@marketplace/schemas", () => { throw new Error("validation chunk unavailable"); });
     // Vitest wraps a rejected module factory, preserving the chunk error as its cause.
     await expect(auth.restoreAdminSession()).rejects.toMatchObject({ cause: { message: "validation chunk unavailable" } });
     expect(auth.readAdminSession()?.sessionId).toBe(sessionA.sessionId);
