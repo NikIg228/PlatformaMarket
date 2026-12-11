@@ -29,7 +29,7 @@ import type { PrepareShipmentWaybillInput, ShipmentWaybillTestCommand, ShipmentW
 import type { PrepareResupplyDocumentInput, ResupplyDocumentView, ResupplyDocumentsResponse } from "@marketplace/schemas";
 import type { PrepareOrderInvoiceInput, OrderInvoiceView, OrderInvoicesResponse } from "@marketplace/schemas";
 import type { AccessPolicy, CommerceAnalyticsQuery, CommerceAnalyticsResponse, WorkspaceCorrectionOfferPage, WorkspaceInventoryPage, WorkspaceLotPage, WorkspaceReservationPage, WorkspaceOverridePage } from "@marketplace/schemas";
-import type { CommissionDocumentKind, CommissionPackageQuery, CorrectCommissionPackage, PublishCommissionPackage, ReconcileCommissionPayment, UploadCommissionReceipt } from "@marketplace/schemas";
+import type { ApplyCommissionCredit, CommissionDocumentKind, CommissionPackageQuery, CorrectCommissionPackage, PublishCommissionPackage, ReconcileCommissionPayment, UploadCommissionReceipt } from "@marketplace/schemas";
 import * as commissionsApi from "./domains/commission-packages";
 import type { CreateInvitationInput, AcceptInvitationInput, UpdateMembershipInput, IdentityMember, IdentityRole, IdentitySession, IdentitySessionRevoked, InvitationSummary, InvitationCreated, InvitationDelivered, InvitationAccepted, InvitationDetails } from "@marketplace/schemas";
 import type { CreateOfferPromotion, ReviseOfferPromotion, OfferPromotionCommand, OfferPromotion, PromotionPage, PublicPromotionPage, PromotionListQuery } from "@marketplace/schemas";
@@ -491,6 +491,7 @@ export class MarketplaceApiClient {
   correctCommissionPackage(id: string, input: CorrectCommissionPackage) { return commissionsApi.correctCommissionPackage(this, id, input); }
   uploadCommissionReceipt(id: string, input: UploadCommissionReceipt) { return commissionsApi.uploadCommissionReceipt(this, id, input); }
   reconcileCommissionPayment(id: string, input: ReconcileCommissionPayment) { return commissionsApi.reconcileCommissionPayment(this, id, input); }
+  applyCommissionCredit(id: string, input: ApplyCommissionCredit) { return commissionsApi.applyCommissionCredit(this, id, input); }
   downloadCommissionDocument(id: string, kind: CommissionDocumentKind, operator = false) { return commissionsApi.downloadCommissionDocument(this, id, kind, operator); }
   downloadCommissionReceipt(id: string, receiptId: string, operator = false) { return commissionsApi.downloadCommissionReceipt(this, id, receiptId, operator); }
 

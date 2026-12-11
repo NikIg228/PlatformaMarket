@@ -25,7 +25,7 @@ import { personalProfileSchema, updatePersonalProfileSchema, requestProfileEmail
 import { sessionLogoutRequestSchema, sessionLogoutResponseSchema } from "@marketplace/schemas";
 import { notificationInboxQuerySchema, notificationInboxSchema, notificationReadAllSchema, notificationReadAllResultSchema } from "@marketplace/schemas";
 import { commerceAnalyticsQuerySchema, commerceAnalyticsResponseSchema, supplierImportPreviewInputSchema, supplierImportPreviewSchema } from "@marketplace/schemas";
-import { commissionDownloadQuerySchema, commissionPackageListSchema, commissionPackageQuerySchema, commissionPackageViewSchema, correctCommissionPackageSchema, publishCommissionPackageSchema, reconcileCommissionPaymentSchema, uploadCommissionReceiptSchema } from "@marketplace/schemas";
+import { applyCommissionCreditSchema, commissionCreditApplicationSchema, commissionDownloadQuerySchema, commissionPackageListSchema, commissionPackageQuerySchema, commissionPackageViewSchema, correctCommissionPackageSchema, publishCommissionPackageSchema, reconcileCommissionPaymentSchema, uploadCommissionReceiptSchema } from "@marketplace/schemas";
 import { activateAgentProgramSchema, agentAccountProgramSchema, agentAgreementViewSchema, agentReconciliationSchema, createRegistrationIntentSchema, openAgentReconciliationDisputeSchema, prepareAgentAgreementSchema, registrationIntentResponseSchema, saveAgentReconciliationSchema, signAgentAgreementSchema } from "@marketplace/schemas";
 import { agentReconciliationSigningPreparationSchema, agentReconciliationTestReceiptSchema, verifyAgentReconciliationSignatureSchema } from "@marketplace/schemas";
 import { accessPolicySchema } from "@marketplace/schemas";
@@ -436,6 +436,8 @@ const coreZodSchemas = {
   PublishCommissionPackage: publishCommissionPackageSchema,
   CorrectCommissionPackage: correctCommissionPackageSchema,
   ReconcileCommissionPayment: reconcileCommissionPaymentSchema,
+  ApplyCommissionCredit: applyCommissionCreditSchema,
+  CommissionCreditApplication: commissionCreditApplicationSchema,
   UploadCommissionReceipt: uploadCommissionReceiptSchema,
   CommerceAnalyticsResponse: commerceAnalyticsResponseSchema,
   CartValidationResponse: cartValidationResponseSchema,

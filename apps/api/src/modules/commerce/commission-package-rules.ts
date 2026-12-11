@@ -17,12 +17,14 @@ export function commissionPackageDeadline(availableAt: Date | null, sentAt: Date
   return due;
 }
 
-export function commissionInvoiceBalance(accrued: bigint, confirmed: bigint, isCurrent: boolean, proofCount: number) {
+export function commissionInvoiceBalance(accrued: bigint, confirmed: bigint, isCurrent: boolean, proofCount: number, appliedCredit = 0n) {
   const invoice = accrued > 0n ? accrued : 0n;
-  const outstanding = invoice > confirmed ? invoice - confirmed : 0n;
+  const coverage = confirmed + appliedCredit;
+  const outstanding = invoice > coverage ? invoice - coverage : 0n;
   let status: CommissionPackageView["status"];
   if (!isCurrent) status = "SUPERSEDED";
   else if (invoice === 0n) status = "NO_PAYMENT_DUE";
+  else if (appliedCredit > 0n) status = outstanding === 0n ? "SETTLED" : "PARTIALLY_SETTLED";
   else if (outstanding === 0n) status = "PAID";
   else if (confirmed > 0n) status = "PARTIALLY_PAID";
   else status = proofCount > 0 ? "UNDER_REVIEW" : "AWAITING_PAYMENT";

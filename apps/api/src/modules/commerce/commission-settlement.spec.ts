@@ -38,6 +38,28 @@ describe("commission settlement", () => {
       .toMatchObject({ debtMinor: "0", returnCreditMinor: "1000000", unallocatedPaymentMinor: "100000" });
   });
 
+  it("subtracts spent credit from the source while retaining both bank receipts", () => {
+    const confirmedPayments = [...base.confirmedPayments, payment("two", "400000")];
+    const input = { ...base, confirmedPayments, orderHistory: new Map([[original.orderNumber, [received, returned]]]) };
+    expect(projectCommissionSettlement({ ...input, usedReturnCredit: 1000000n })).toMatchObject({
+      confirmedPayments, debtMinor: "0", returnCreditMinor: "0", usedReturnCreditMinor: "1000000",
+    });
+    expect(projectCommissionSettlement({ ...input, usedReturnCredit: 1000001n }))
+      .toMatchObject({ debtMinor: null, returnCreditMinor: null, usedReturnCreditMinor: "1000001" });
+  });
+
+  it("treats credit separately from cash on the target and identifies an excess bank receipt", () => {
+    const input = { ...base, accruedMinor: 1200000n, snapshot: [{ ...original, commissionMinor: "1200000" }],
+      confirmedPayments: [], appliedCredit: 1000000n,
+    };
+    expect(projectCommissionSettlement(input)).toMatchObject({
+      confirmedPayments: [], debtMinor: "200000", appliedCreditMinor: "1000000", returnCreditMinor: "0",
+    });
+    expect(projectCommissionSettlement({ ...input, confirmedPayments: [payment("three", "210000")] })).toMatchObject({
+      debtMinor: "0", unallocatedPaymentMinor: "10000", returnCreditMinor: "0",
+    });
+  });
+
   it("does not allocate across ambiguous source months, mixed return periods, or missing snapshots", () => {
     const laterReceipt = { ...received, id: "later-receipt", occurredAt: new Date("2026-11-03T05:00:00Z") };
     const lateHistory = new Map([[original.orderNumber, [received, returned]]]);

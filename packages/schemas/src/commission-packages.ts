@@ -5,6 +5,7 @@ const id = z.uuid();
 const instant = z.iso.datetime();
 const signedMinor = z.string().regex(/^-?[0-9]{1,20}$/);
 const minor = z.string().regex(/^[0-9]{1,20}$/);
+const positiveMinor = z.string().regex(/^[1-9][0-9]{0,19}$/);
 export const commissionReceiptMaxBytes = 2 * 1024 * 1024;
 export const commissionReceiptMaxJsonBytes = 4 * Math.ceil(commissionReceiptMaxBytes / 3) + 4096;
 export const commissionDocumentKindSchema = z.enum(["INVOICE", "CALCULATION", "ACT"]);
@@ -21,9 +22,19 @@ export const uploadCommissionReceiptSchema = z.object({
 }).strict();
 export const reconcileCommissionPaymentSchema = z.object({
   bankReference: z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9./_-]{2,79}$/),
-  amountMinor: z.string().regex(/^[1-9][0-9]{0,19}$/),
+  amountMinor: positiveMinor,
   receivedAt: instant,
 }).strict();
+
+export const applyCommissionCreditSchema = z.object({
+  sourcePackageId: id,
+  idempotencyKey: id,
+  amountMinor: positiveMinor,
+}).strict();
+
+export const commissionCreditApplicationSchema = z.object({
+  id, sourcePackageId: id, targetPackageId: id, amountMinor: positiveMinor, appliedAt: instant,
+});
 
 const receipt = z.object({ id, fileName: z.string(), submittedAt: instant });
 export const commissionPackageViewSchema = z.object({
@@ -34,7 +45,7 @@ export const commissionPackageViewSchema = z.object({
   availableAt: instant, noticeSentAt: instant.nullable(), dueAt: instant.nullable(),
   noticeStatus: z.enum(["WAITING", "FAILED", "SENT"]),
   commissionMinor: signedMinor, invoiceMinor: minor, confirmedMinor: minor, outstandingMinor: minor,
-  status: z.enum(["AWAITING_PAYMENT", "UNDER_REVIEW", "PARTIALLY_PAID", "PAID", "NO_PAYMENT_DUE", "SUPERSEDED"]),
+  status: z.enum(["AWAITING_PAYMENT", "UNDER_REVIEW", "PARTIALLY_PAID", "PAID", "PARTIALLY_SETTLED", "SETTLED", "NO_PAYMENT_DUE", "SUPERSEDED"]),
   receipts: z.array(receipt),
 });
 const settlementMinor = z.string().regex(/^[0-9]+$/);
@@ -45,6 +56,8 @@ export const commissionSettlementSchema = z.object({
   accruedAfterReturnsMinor: settlementMinor.nullable(),
   debtMinor: settlementMinor.nullable(),
   returnCreditMinor: settlementMinor.nullable(),
+  appliedCreditMinor: settlementMinor,
+  usedReturnCreditMinor: settlementMinor,
   unallocatedPaymentMinor: settlementMinor,
 });
 export const commissionPackageListSchema = z.object({
@@ -56,6 +69,8 @@ export type PublishCommissionPackage = z.infer<typeof publishCommissionPackageSc
 export type CorrectCommissionPackage = z.infer<typeof correctCommissionPackageSchema>;
 export type UploadCommissionReceipt = z.infer<typeof uploadCommissionReceiptSchema>;
 export type ReconcileCommissionPayment = z.infer<typeof reconcileCommissionPaymentSchema>;
+export type ApplyCommissionCredit = z.infer<typeof applyCommissionCreditSchema>;
+export type CommissionCreditApplication = z.infer<typeof commissionCreditApplicationSchema>;
 export type CommissionPackageView = z.infer<typeof commissionPackageViewSchema>;
 export type CommissionPackageList = z.infer<typeof commissionPackageListSchema>;
 export type CommissionSettlement = z.infer<typeof commissionSettlementSchema>;

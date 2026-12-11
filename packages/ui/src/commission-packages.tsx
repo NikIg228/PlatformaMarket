@@ -1,13 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   commissionPackageQuerySchema, commissionReceiptMaxBytes, publishCommissionPackageSchema,
-  type CommissionDocumentKind, type CommissionPackageList, type CommissionPackageQuery, type CommissionPackageView, type CommissionSettlement,
+  type ApplyCommissionCredit, type CommissionCreditApplication, type CommissionDocumentKind,
+  type CommissionPackageList, type CommissionPackageQuery, type CommissionPackageView, type CommissionSettlement,
   type CorrectCommissionPackage, type PublishCommissionPackage, type ReconcileCommissionPayment, type UploadCommissionReceipt,
 } from "@marketplace/schemas";
 import { DmButton } from "./actions";
-import { DmField, DmFileInput, DmInput } from "./controls";
+import { DmField, DmFileInput, DmInput, DmSelect } from "./controls";
 import { formatMoney, parseMoneyInput } from "./money";
 
 type Download = { blob: Blob; fileName: string | null };
@@ -17,6 +18,7 @@ type CommissionApi = {
   correctCommissionPackage(id: string, input: CorrectCommissionPackage): Promise<CommissionPackageView>;
   uploadCommissionReceipt(id: string, input: UploadCommissionReceipt): Promise<CommissionPackageView>;
   reconcileCommissionPayment(id: string, input: ReconcileCommissionPayment): Promise<CommissionPackageView>;
+  applyCommissionCredit(id: string, input: ApplyCommissionCredit): Promise<CommissionCreditApplication>;
   downloadCommissionDocument(id: string, kind: CommissionDocumentKind, operator?: boolean): Promise<Download>;
   downloadCommissionReceipt(id: string, receiptId: string, operator?: boolean): Promise<Download>;
 };
@@ -29,6 +31,7 @@ const titles: Record<CommissionDocumentKind, string> = {
 const statuses: Record<CommissionPackageView["status"], string> = {
   AWAITING_PAYMENT: "Ожидает оплаты", UNDER_REVIEW: "Квитанция на проверке", PARTIALLY_PAID: "Частично оплачен",
   PAID: "Оплачен", NO_PAYMENT_DUE: "К оплате 0 ₸", SUPERSEDED: "Заменён новой версией",
+  PARTIALLY_SETTLED: "Частично погашен", SETTLED: "Счёт погашен",
 };
 const rowStyle = { display: "flex", flexWrap: "wrap", alignItems: "end", gap: "var(--dm-space-3)" } as const;
 
@@ -38,6 +41,9 @@ function SettlementDetails({ settlement, date }: { settlement: CommissionSettlem
     <dl>
       <dt>Комиссия с учётом поздних возвратов</dt><dd>{money(settlement.accruedAfterReturnsMinor)}</dd>
       <dt>Кредитовый остаток</dt><dd>{money(settlement.returnCreditMinor)}</dd>
+      {settlement.usedReturnCreditMinor !== "0" ? <>
+        <dt>Использовано из кредитового остатка</dt><dd>{money(settlement.usedReturnCreditMinor)}</dd>
+      </> : null}
       {settlement.unallocatedPaymentMinor !== "0" ? <>
         <dt>Нераспределённое поступление</dt><dd>{money(settlement.unallocatedPaymentMinor)}</dd>
       </> : null}
@@ -62,6 +68,7 @@ export function CommissionPackages({ api, operator = false }: { api: CommissionA
   const [data, setData] = useState<CommissionPackageList | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const creditRequests = useRef(new Map<string, ApplyCommissionCredit>());
   const load = useCallback(async (filter: CommissionPackageQuery, signal?: AbortSignal) => {
     const result = await api.listCommissionPackages(filter, operator, signal);
     if (!signal?.aborted) setData(result);
@@ -145,6 +152,23 @@ export function CommissionPackages({ api, operator = false }: { api: CommissionA
     });
   }
 
+  function applyCredit(form: HTMLFormElement, id: string) {
+    const fields = new FormData(form);
+    void run(async () => {
+      const sourcePackageId = String(fields.get("creditSource") ?? "");
+      const amountMinor = parseMoneyInput(String(fields.get("creditAmount") ?? ""));
+      if (!sourcePackageId || !amountMinor) throw new Error("Выберите счёт с кредитовым остатком и укажите сумму зачёта");
+      const previous = creditRequests.current.get(id);
+      const command = previous?.sourcePackageId === sourcePackageId && previous.amountMinor === amountMinor
+        ? previous : { sourcePackageId, amountMinor, idempotencyKey: crypto.randomUUID() };
+      creditRequests.current.set(id, command);
+      await api.applyCommissionCredit(id, command);
+      await load(query);
+      creditRequests.current.delete(id);
+      form.reset();
+    });
+  }
+
   if (!data?.enabled) return error ? <p role="alert">{error}</p> : null;
   const settlementById = new Map(data.settlements.map(settlement => [settlement.packageId, settlement]));
   return <section id="commission-packages" aria-labelledby="commission-packages-heading" aria-busy={busy}>
@@ -162,7 +186,22 @@ export function CommissionPackages({ api, operator = false }: { api: CommissionA
       const date = new Intl.DateTimeFormat("ru-KZ", { dateStyle: "medium", timeStyle: "short", timeZone: item.timezone });
       const settlement = settlementById.get(item.id);
       const debtMinor = settlement ? settlement.debtMinor : item.outstandingMinor;
-      const status = item.status === "PARTIALLY_PAID" && debtMinor === "0" ? "Сумма скорректирована" : statuses[item.status];
+      const appliedCredit = settlement?.appliedCreditMinor ?? "0";
+      const hasCreditApplication = appliedCredit !== "0" || (settlement?.usedReturnCreditMinor ?? "0") !== "0";
+      let status = statuses[item.status];
+      if (appliedCredit !== "0") {
+        if (debtMinor === null) status = "Требуется сверка";
+        else if (debtMinor === "0") status = statuses.SETTLED;
+      } else if (item.status === "PARTIALLY_PAID" && debtMinor === "0") status = "Сумма скорректирована";
+      const periodStart = new Date(`${item.month}-01T00:00:00+05:00`).toISOString();
+      const creditSources = operator && item.isCurrent && debtMinor !== null && debtMinor !== "0"
+        ? data.packages.flatMap(source => {
+          const credit = settlementById.get(source.id);
+          const available = credit?.returnCreditMinor;
+          if (!credit || !source.isCurrent || source.month >= item.month || !available || available === "0" ||
+            credit.lateReturns.some(entry => entry.occurredAt >= periodStart)) return [];
+          return [{ id: source.id, month: source.month, available }];
+        }) : [];
       return <article key={item.id} id={`commission-${item.id}`} style={{ borderBlockStart: "1px solid var(--dm-border)", paddingBlock: "var(--dm-space-4)" }}>
         <h3>{item.month} · Версия {item.revision}</h3>
         {item.reason ? <p>Причина исправления: {item.reason}</p> : null}
@@ -170,6 +209,7 @@ export function CommissionPackages({ api, operator = false }: { api: CommissionA
         <dl>
           <dt>Начислено за месяц</dt><dd>{formatMoney(item.commissionMinor)}</dd>
           <dt>Подтверждено по банку</dt><dd>{formatMoney(item.confirmedMinor)}</dd>
+          {appliedCredit !== "0" ? <><dt>Зачтено из кредитового остатка</dt><dd>{formatMoney(appliedCredit)}</dd></> : null}
           <dt>Осталось оплатить</dt><dd>{debtMinor === null ? "Требуется сверка" : formatMoney(debtMinor)}</dd>
           <dt>Срок оплаты</dt><dd>{item.dueAt ? <time dateTime={item.dueAt}>{date.format(new Date(item.dueAt))}</time>
             : item.noticeStatus === "FAILED" ? "Ожидается повторная отправка уведомления" : "Ожидается отправка уведомления"}</dd>
@@ -192,7 +232,18 @@ export function CommissionPackages({ api, operator = false }: { api: CommissionA
           <DmField label="Поступление по времени Казахстана" required><DmInput type="datetime-local" step="1" name="receivedAt" required /></DmField>
           <DmButton type="submit" disabled={busy}>Подтвердить поступление</DmButton>
         </form> : null}
-        {operator && item.isCurrent ? <form style={rowStyle} onSubmit={event => {
+        {creditSources.length ? <form style={rowStyle} onSubmit={event => { event.preventDefault(); applyCredit(event.currentTarget, item.id); }}>
+          <DmField label="Счёт с кредитовым остатком" required>
+            <DmSelect name="creditSource" defaultValue="" required disabled={busy}>
+              <option value="">Выберите расчётный месяц</option>
+              {creditSources.map(source => <option key={source.id} value={source.id}>{source.month} · {formatMoney(source.available)}</option>)}
+            </DmSelect>
+          </DmField>
+          <DmField label="Сумма зачёта, ₸" required><DmInput name="creditAmount" inputMode="decimal" required disabled={busy} /></DmField>
+          <DmButton type="submit" disabled={busy}>Зачесть кредит</DmButton>
+        </form> : null}
+        {operator && item.isCurrent && hasCreditApplication ? <p>Исправление комплекта после зачёта требует отдельной сверки.</p> : null}
+        {operator && item.isCurrent && !hasCreditApplication ? <form style={rowStyle} onSubmit={event => {
           event.preventDefault();
           const form = event.currentTarget;
           const reason = String(new FormData(form).get("reason") ?? "");

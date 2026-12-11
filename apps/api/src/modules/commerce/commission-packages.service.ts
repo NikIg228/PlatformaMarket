@@ -2,8 +2,8 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { Prisma } from "@prisma/client";
 import { createHash, randomUUID } from "node:crypto";
 import {
-  commissionPackageListSchema, commissionPackageViewSchema, commissionReceiptMaxBytes, supplierCalendarFieldsSchema,
-  type CommissionDocumentKind, type CommissionPackageList, type CommissionPackageQuery, type CorrectCommissionPackage,
+  commissionCreditApplicationSchema, commissionPackageListSchema, commissionPackageViewSchema, commissionReceiptMaxBytes, supplierCalendarFieldsSchema,
+  type ApplyCommissionCredit, type CommissionDocumentKind, type CommissionPackageList, type CommissionPackageQuery, type CorrectCommissionPackage,
   type CommissionSettlement, type PublishCommissionPackage, type ReconcileCommissionPayment, type UploadCommissionReceipt,
 } from "@marketplace/schemas";
 import { PrismaService } from "../../platform/prisma/prisma.service";
@@ -29,6 +29,7 @@ const revisionDetails = {
 } satisfies Prisma.CommissionPackageRevisionInclude;
 type Revision = Prisma.CommissionPackageRevisionGetPayload<{ include: typeof revisionDetails }>;
 type Period = { id: string; month: string; supplierOrganizationId: string; operatorOrganizationId: string };
+type PackageRevision = { period: Period; revision: Revision };
 
 function checksum(body: Uint8Array) {
   return createHash("sha256").update(body).digest("hex");
@@ -87,29 +88,47 @@ export class CommissionPackagesService {
       });
       const current = periods.flatMap(period => period.revisions[0] ? [{ period, revision: period.revisions[0] }] : []);
       if (!current.length) return { enabled: true, packages: [], settlements: [] };
-      const bankReceipts = await tx.commissionBankReceipt.findMany({
-        where: { periodId: { in: current.map(({ period }) => period.id) } },
-        orderBy: [{ receivedAt: "asc" }, { id: "asc" }],
-        select: { id: true, periodId: true, amountMinor: true, receivedAt: true },
-      });
-      const paymentsByPeriod = new Map<string, CommissionSettlement["confirmedPayments"]>();
-      for (const { periodId, id, amountMinor, receivedAt } of bankReceipts) {
-        const payments = paymentsByPeriod.get(periodId) ?? [];
-        payments.push({ id, amountMinor: amountMinor.toFixed(0), receivedAt: receivedAt.toISOString() });
-        paymentsByPeriod.set(periodId, payments);
-      }
-      const orderNumbers = [...new Set(current.flatMap(({ revision }) => [...(commissionSnapshotOrders(revision.facts)?.keys() ?? [])]))];
-      const returnInputs = await this.settlementEvents(tx, supplierId, orderNumbers);
-      const settlements = current.map(({ period, revision }) => projectCommissionSettlement({
-        packageId: revision.id, month: period.month, snapshot: revision.facts, accruedMinor: BigInt(revision.commissionMinor.toFixed(0)),
-        confirmedPayments: paymentsByPeriod.get(period.id) ?? [], ...returnInputs,
-      }));
+      const settlements = await this.settlements(tx, supplierId, current);
       const packages = periods.flatMap(period => {
-        const cash = (paymentsByPeriod.get(period.id) ?? []).reduce((sum, entry) => sum + BigInt(entry.amountMinor), 0n);
-        return period.revisions.map((revision, index) => this.view(period, revision, index === 0, cash));
+        const settlement = settlements.get(period.revisions[0]?.id ?? "");
+        const cash = (settlement?.confirmedPayments ?? []).reduce((sum, entry) => sum + BigInt(entry.amountMinor), 0n);
+        return period.revisions.map((revision, index) => this.view(period, revision, index === 0, cash,
+          index === 0 ? BigInt(settlement?.appliedCreditMinor ?? "0") : 0n));
       });
-      return commissionPackageListSchema.parse({ enabled: true, packages, settlements });
+      return commissionPackageListSchema.parse({ enabled: true, packages, settlements: [...settlements.values()] });
     }, { isolationLevel: "RepeatableRead" });
+  }
+
+  private async settlements(tx: Prisma.TransactionClient, supplierId: string, current: PackageRevision[]) {
+    const bankReceipts = await tx.commissionBankReceipt.findMany({
+      where: { periodId: { in: current.map(({ period }) => period.id) } },
+      orderBy: [{ receivedAt: "asc" }, { id: "asc" }],
+      select: { id: true, periodId: true, amountMinor: true, receivedAt: true },
+    });
+    const paymentsByPeriod = new Map<string, CommissionSettlement["confirmedPayments"]>();
+    for (const { periodId, id, amountMinor, receivedAt } of bankReceipts) {
+      const payments = paymentsByPeriod.get(periodId) ?? [];
+      payments.push({ id, amountMinor: amountMinor.toFixed(0), receivedAt: receivedAt.toISOString() });
+      paymentsByPeriod.set(periodId, payments);
+    }
+    const packageIds = current.map(({ revision }) => revision.id);
+    const credits = await tx.commissionCreditApplication.findMany({ where: {
+      OR: [{ sourcePackageId: { in: packageIds } }, { targetPackageId: { in: packageIds } }],
+    } });
+    const incoming = new Map<string, bigint>();
+    const outgoing = new Map<string, bigint>();
+    for (const credit of credits) {
+      const amount = BigInt(credit.amountMinor.toFixed(0));
+      incoming.set(credit.targetPackageId, (incoming.get(credit.targetPackageId) ?? 0n) + amount);
+      outgoing.set(credit.sourcePackageId, (outgoing.get(credit.sourcePackageId) ?? 0n) + amount);
+    }
+    const orderNumbers = [...new Set(current.flatMap(({ revision }) => [...(commissionSnapshotOrders(revision.facts)?.keys() ?? [])]))];
+    const returnInputs = await this.settlementEvents(tx, supplierId, orderNumbers);
+    return new Map(current.map(({ period, revision }) => [revision.id, projectCommissionSettlement({
+      packageId: revision.id, month: period.month, snapshot: revision.facts, accruedMinor: BigInt(revision.commissionMinor.toFixed(0)),
+      confirmedPayments: paymentsByPeriod.get(period.id) ?? [], appliedCredit: incoming.get(revision.id),
+      usedReturnCredit: outgoing.get(revision.id), ...returnInputs,
+    })]));
   }
 
   private async settlementEvents(tx: Prisma.TransactionClient, supplierId: string, orderNumbers: string[]) {
@@ -180,6 +199,10 @@ export class CommissionPackagesService {
       }, include: revisionDetails });
       if (existing?.reason === input.reason) return this.summarize(tx, period, existing, existing.id === latest.id);
       if (latest.id !== id) throw new ConflictException("Комплект уже исправлен");
+      const allocations = await tx.commissionCreditApplication.count({ where: {
+        OR: [{ sourcePackageId: id }, { targetPackageId: id }],
+      } });
+      if (allocations) throw new ConflictException("Комплект с проведённым зачётом требует отдельной сверки");
       const { from, to } = commissionTestMonthBounds(period.month);
       const corrected = await this.issue(tx, period, latest.revision + 1, input.reason, from, to, context);
       return this.summarize(tx, period, corrected, true);
@@ -245,6 +268,48 @@ export class CommissionPackagesService {
       if (inserted.count !== 1) throw new ConflictException("Банковская операция уже учтена");
       await this.audit(tx, context, "commission.payment.confirmed", id, { bankReference: input.bankReference, amountMinor: input.amountMinor, receivedAt: input.receivedAt });
       return this.summarize(tx, period, current, true);
+    });
+  }
+
+  async applyCredit(targetId: string, input: ApplyCommissionCredit, context: SupplierActorContext) {
+    await this.requireAccess(context, true);
+    return this.db.$transaction(async tx => {
+      const source = await this.scopedRevision(tx, input.sourcePackageId, context, true);
+      const target = await this.scopedRevision(tx, targetId, context, true);
+      if (source.period.supplierOrganizationId !== target.period.supplierOrganizationId)
+        throw new NotFoundException("Комплект комиссии не найден");
+      if (source.period.month >= target.period.month)
+        throw new ConflictException("Выберите счёт за более поздний расчётный месяц");
+      // Lock months in chronological order, also serializing against bank reconciliation and corrections.
+      await this.lock(tx, source.period);
+      await this.lock(tx, target.period);
+      const existing = await tx.commissionCreditApplication.findUnique({ where: { id: input.idempotencyKey } });
+      if (existing) {
+        if (existing.sourcePackageId !== input.sourcePackageId || existing.targetPackageId !== targetId || existing.amountMinor.toFixed(0) !== input.amountMinor)
+          throw new ConflictException("Ключ зачёта уже использован с другими данными");
+        return commissionCreditApplicationSchema.parse({ ...existing, amountMinor: existing.amountMinor.toFixed(0), appliedAt: existing.appliedAt.toISOString() });
+      }
+      if ((await this.latest(tx, source.period))?.id !== input.sourcePackageId || (await this.latest(tx, target.period))?.id !== targetId)
+        throw new ConflictException("Для зачёта нужны действующие версии комплектов");
+      const settlements = await this.settlements(tx, source.period.supplierOrganizationId, [source, target]);
+      const origin = settlements.get(input.sourcePackageId)!;
+      const destination = settlements.get(targetId)!;
+      const amount = BigInt(input.amountMinor);
+      if (origin.returnCreditMinor === null || origin.lateReturns.some(entry => commissionSettlementMonth(new Date(entry.occurredAt)) >= target.period.month))
+        throw new ConflictException("Кредитовый остаток требует сверки или относится к более позднему периоду");
+      if (amount > BigInt(origin.returnCreditMinor)) throw new ConflictException("Сумма превышает доступный кредитовый остаток");
+      if (destination.debtMinor === null || amount > BigInt(destination.debtMinor))
+        throw new ConflictException("Сумма превышает подтверждённый долг по счёту или долг требует сверки");
+      const application = {
+        id: input.idempotencyKey, sourcePackageId: input.sourcePackageId, targetPackageId: targetId,
+        amountMinor: input.amountMinor, appliedAt: new Date(),
+      };
+      const inserted = await tx.commissionCreditApplication.createMany({ skipDuplicates: true, data: application });
+      if (inserted.count !== 1) throw new ConflictException("Ключ зачёта уже использован");
+      await this.audit(tx, context, "commission.credit.applied", targetId, {
+        id: application.id, sourcePackageId: application.sourcePackageId, amountMinor: application.amountMinor,
+      });
+      return commissionCreditApplicationSchema.parse({ ...application, appliedAt: application.appliedAt.toISOString() });
     });
   }
 
@@ -332,10 +397,12 @@ export class CommissionPackagesService {
 
   private async summarize(tx: Prisma.TransactionClient, period: Period, revision: Revision, isCurrent: boolean) {
     const cash = await tx.commissionBankReceipt.aggregate({ where: { periodId: period.id }, _sum: { amountMinor: true } });
-    return this.view(period, revision, isCurrent, BigInt(cash._sum.amountMinor?.toFixed(0) ?? "0"));
+    const credits = await tx.commissionCreditApplication.aggregate({ where: { targetPackageId: revision.id }, _sum: { amountMinor: true } });
+    return this.view(period, revision, isCurrent, BigInt(cash._sum.amountMinor?.toFixed(0) ?? "0"),
+      BigInt(credits._sum.amountMinor?.toFixed(0) ?? "0"));
   }
 
-  private view(period: Period, revision: Revision, isCurrent: boolean, cash: bigint) {
+  private view(period: Period, revision: Revision, isCurrent: boolean, cash: bigint, appliedCredit: bigint) {
     const calendar = supplierCalendarFieldsSchema.parse(revision.calendar);
     const complete = documentKinds.every(kind => revision.documents.some(file => file.kind === kind));
     const sent = revision.notification.status === "SENT" ? revision.notification.sentAt : null;
@@ -347,7 +414,7 @@ export class CommissionPackagesService {
       revision: revision.revision, isCurrent, reason: revision.reason, invoiceNumber: revision.invoiceNumber,
       documents: revision.documents, availableAt: revision.availableAt.toISOString(), noticeSentAt: sent?.toISOString() ?? null,
       noticeStatus: sent ? "SENT" : ["FAILED", "DEAD"].includes(revision.notification.status) ? "FAILED" : "WAITING", dueAt: due?.toISOString() ?? null,
-      commissionMinor: accrued.toString(), ...commissionInvoiceBalance(accrued, cash, isCurrent, receipts.length), receipts,
+      commissionMinor: accrued.toString(), ...commissionInvoiceBalance(accrued, cash, isCurrent, receipts.length, appliedCredit), receipts,
     });
   }
 

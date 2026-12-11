@@ -24,4 +24,11 @@ describe("commission package rules", () => {
   it("closes a month at local midnight including the December boundary", () => {
     expect(commissionTestMonthBounds("2026-12")).toEqual({ from: new Date("2026-11-30T19:00:00Z"), to: new Date("2026-12-31T19:00:00Z") });
   });
+
+  it("distinguishes credit settlement from bank payment", () => {
+    expect(commissionInvoiceBalance(1_200_000n, 0n, true, 0, 1_000_000n))
+      .toMatchObject({ status: "PARTIALLY_SETTLED", outstandingMinor: "200000", confirmedMinor: "0" });
+    expect(commissionInvoiceBalance(1_200_000n, 200_000n, true, 0, 1_000_000n))
+      .toMatchObject({ status: "SETTLED", outstandingMinor: "0", confirmedMinor: "200000" });
+  });
 });

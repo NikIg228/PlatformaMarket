@@ -1,5 +1,5 @@
 import type {
-  CommissionDocumentKind, CommissionPackageList, CommissionPackageQuery, CommissionPackageView, CorrectCommissionPackage,
+  ApplyCommissionCredit, CommissionCreditApplication, CommissionDocumentKind, CommissionPackageList, CommissionPackageQuery, CommissionPackageView, CorrectCommissionPackage,
   PublishCommissionPackage, ReconcileCommissionPayment, UploadCommissionReceipt,
 } from "@marketplace/schemas";
 import type { ClientTransport } from "../transport-contract";
@@ -29,6 +29,10 @@ export function uploadCommissionReceipt(transport: ClientTransport, id: string, 
 
 export function reconcileCommissionPayment(transport: ClientTransport, id: string, input: ReconcileCommissionPayment) {
   return transport.post<CommissionPackageView>(`${operatorRevision(id)}/bank-receipts`, input);
+}
+
+export function applyCommissionCredit(transport: ClientTransport, id: string, input: ApplyCommissionCredit) {
+  return transport.post<CommissionCreditApplication>(`${operatorRevision(id)}/credit-applications`, input);
 }
 
 export function downloadCommissionDocument(transport: ClientTransport, id: string, kind: CommissionDocumentKind, operator: boolean) {

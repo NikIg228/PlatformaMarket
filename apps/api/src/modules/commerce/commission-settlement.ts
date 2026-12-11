@@ -21,6 +21,8 @@ type Input = {
   confirmedPayments: CommissionSettlement["confirmedPayments"];
   orderHistory: ReadonlyMap<string, CommissionSettlementEvent[]>;
   monthsWithPositiveReceipts: ReadonlySet<string>;
+  appliedCredit?: bigint;
+  usedReturnCredit?: bigint;
 };
 
 export function commissionSettlementMonth(at: Date) {
@@ -40,8 +42,11 @@ export function commissionSnapshotOrders(snapshot: unknown) {
 
 export function projectCommissionSettlement(input: Input): CommissionSettlement {
   const invoice = input.accruedMinor > 0n ? input.accruedMinor : 0n;
+  const appliedCredit = input.appliedCredit ?? 0n;
+  const usedReturnCredit = input.usedReturnCredit ?? 0n;
   const cash = input.confirmedPayments.reduce((sum, entry) => sum + BigInt(entry.amountMinor), 0n);
-  const appliedCash = cash < invoice ? cash : invoice;
+  const cashCapacity = invoice > appliedCredit ? invoice - appliedCredit : 0n;
+  const appliedCash = cash < cashCapacity ? cash : cashCapacity;
   const snapshotOrders = commissionSnapshotOrders(input.snapshot);
   let requiresReview = !snapshotOrders;
   let reductions = 0n;
@@ -70,12 +75,16 @@ export function projectCommissionSettlement(input: Input): CommissionSettlement 
   }
 
   const revised = invoice - reductions;
-  if (revised < 0n) requiresReview = true;
+  const coverage = appliedCredit + appliedCash;
+  const earnedReturnCredit = coverage > revised ? coverage - revised : 0n;
+  if (revised < appliedCredit || earnedReturnCredit < usedReturnCredit) requiresReview = true;
   return {
     packageId: input.packageId, confirmedPayments: input.confirmedPayments, lateReturns,
     accruedAfterReturnsMinor: requiresReview ? null : revised.toString(),
-    debtMinor: requiresReview ? null : (revised > appliedCash ? revised - appliedCash : 0n).toString(),
-    returnCreditMinor: requiresReview ? null : (appliedCash > revised ? appliedCash - revised : 0n).toString(),
+    debtMinor: requiresReview ? null : (revised > coverage ? revised - coverage : 0n).toString(),
+    returnCreditMinor: requiresReview ? null : (earnedReturnCredit - usedReturnCredit).toString(),
+    appliedCreditMinor: appliedCredit.toString(),
+    usedReturnCreditMinor: usedReturnCredit.toString(),
     unallocatedPaymentMinor: (cash - appliedCash).toString(),
   };
 }

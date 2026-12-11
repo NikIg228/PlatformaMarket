@@ -3057,6 +3057,8 @@ model CommissionPackageRevision {
   documents       CommissionPackageFile[]
   declarations    CommissionPaymentProof[]
   bankReceipts    CommissionBankReceipt[]
+  creditApplicationsOut CommissionCreditApplication[] @relation("CommissionCreditSource")
+  creditApplicationsIn  CommissionCreditApplication[] @relation("CommissionCreditTarget")
 
   @@unique([periodId, revision])
 }
@@ -3104,6 +3106,19 @@ model CommissionBankReceipt {
 
   @@unique([operatorOrganizationId, bankReference])
   @@index([periodId])
+}
+
+model CommissionCreditApplication {
+  id              String                    @id @db.Uuid
+  sourcePackageId String                    @db.Uuid
+  targetPackageId String                    @db.Uuid
+  amountMinor     Decimal                   @db.Decimal(20, 0)
+  appliedAt       DateTime                  @default(now())
+  source          CommissionPackageRevision @relation("CommissionCreditSource", fields: [sourcePackageId], references: [id], onDelete: Restrict)
+  target          CommissionPackageRevision @relation("CommissionCreditTarget", fields: [targetPackageId], references: [id], onDelete: Restrict)
+
+  @@index([sourcePackageId])
+  @@index([targetPackageId])
 }
 
 model PaymentProvider {

@@ -1,15 +1,18 @@
 import { createHash, randomUUID } from "node:crypto";
 import { expect, test, type Locator } from "@playwright/test";
-import { commissionPackageListSchema, type CommissionSettlement } from "@marketplace/schemas";
+import { applyCommissionCreditSchema, commissionCreditApplicationSchema, commissionPackageListSchema, commissionPackageViewSchema, type CommissionSettlement } from "@marketplace/schemas";
 import { PDFDocument } from "pdf-lib";
 import { offerPromotionFixture } from "../fixtures/offer-promotion";
 
-test("П35: два поступления и кредит после подтверждённого возврата в следующем месяце", async ({ page, request }, info) => {
+test("П35: два банковских поступления, кредит после возврата и однократный зачёт", async ({ page, request }, info) => {
   test.setTimeout(180_000);
   const fixture = await offerPromotionFixture();
   const { db, key, buyer, supplier, operator, main } = fixture;
   const local = new Date(Date.now() + 5 * 3_600_000);
-  const month = new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
+  const earlierMonth = (offset: number) => new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth() - offset, 1)).toISOString().slice(0, 7);
+  const month = earlierMonth(3);
+  const returnMonth = earlierMonth(2);
+  const targetMonth = earlierMonth(1);
   const currentMonth = local.toISOString().slice(0, 7);
   const priorReceiptAt = new Date(`${month}-12T10:00:00+05:00`);
   const root = "/commission-packages";
@@ -199,10 +202,144 @@ test("П35: два поступления и кредит после подтв�
     await supplierItem.getByText("Подтверждённые поступления по счёту").focus();
     await expect(supplierItem.getByText("Подтверждённые поступления по счёту")).toBeFocused();
     expect(await supplierItem.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
-    console.log(`${order.orderNumber}: ${month} 6000 + 4000 KZT, ${currentMonth} accrued 0, historical bank 10000, credit 10000`);
+
+    // Model the elapsed time between the confirmed return and the next closed invoice.
+    await db.commerceMetricEvent.update({ where: { id: events[0]!.id }, data: { occurredAt: new Date(`${returnMonth}-12T10:00:00+05:00`) } });
+    const nextCart = await db.cart.create({ data: { buyerOrganizationId: buyer.organizationId, createdById: buyer.userId, status: "CHECKED_OUT" } });
+    await db.supplierOrder.create({ data: {
+      orderNumber: `P35-CREDIT-${key.slice(0, 12)}`, status: "DELIVERED", paymentStatus: "PAID", subtotalAmountMinor: "12000000", currency: "KZT", commerceDataset: "TEST",
+      supplier: { connect: { id: supplier.organizationId } }, buyer: { connect: { id: buyer.organizationId } },
+      checkout: { create: { cartId: nextCart.id, buyerOrganizationId: buyer.organizationId, totalAmountMinor: "12000000",
+        currency: "KZT", status: "COMPLETED", idempotencyKey: randomUUID(), pricingSnapshot: {} } },
+      metricEvents: { create: { sourceKey: `p35-credit-target:${key}`, kind: "RECEIVED", occurredAt: new Date(`${targetMonth}-12T10:00:00+05:00`),
+        goodsAmountMinor: "12000000", commissionAmountMinor: "1200000" } },
+    } });
+    const target = commissionPackageViewSchema.parse(await api(operator, `${root}/operator/publish`, { supplierId: supplier.organizationId, month: targetMonth }));
+    expect(target).toMatchObject({ invoiceMinor: "1200000", confirmedMinor: "0", outstandingMinor: "1200000" });
+    const creditPath = `${root}/operator/${target.id}/credit-applications`;
+    const payload = { sourcePackageId: original.id, amountMinor: "1000000" };
+    await api(operator, creditPath, { ...payload, amountMinor: "0", idempotencyKey: randomUUID() }, 400);
+    await api(buyer, creditPath, { ...payload, idempotencyKey: randomUUID() }, 403);
+    await api(supplier, creditPath, { ...payload, idempotencyKey: randomUUID() }, 403);
+    const outsider = await offerPromotionFixture();
+    try {
+      await outsider.db.organization.update({ where: { id: outsider.operator.organizationId }, data: { commerceDataset: "TEST" } });
+      const role = await outsider.db.role.findFirstOrThrow({ where: { organizationId: outsider.operator.organizationId } });
+      const permission = await outsider.db.permission.findUniqueOrThrow({ where: { code: "payment.reconcile" } });
+      await outsider.db.rolePermission.create({ data: { roleId: role.id, permissionId: permission.id } });
+      await api(outsider.operator, creditPath, { ...payload, idempotencyKey: randomUUID() }, 404);
+    } finally { await outsider.dispose(); }
+    await api(operator, creditPath, { ...payload, amountMinor: "1000001", idempotencyKey: randomUUID() }, 409);
+    await api(operator, `${root}/operator/${original.id}/credit-applications`,
+      { sourcePackageId: target.id, amountMinor: "1", idempotencyKey: randomUUID() }, 409);
+    const fault = `p35_audit_${key.replaceAll("-", "")}`;
+    await db.$executeRawUnsafe(`ALTER TABLE "AuditLog" ADD CONSTRAINT "${fault}"
+      CHECK (NOT ("action" = 'commission.credit.applied' AND "entityId"::text = '${target.id}')) NOT VALID`);
+    try {
+      await api(operator, creditPath, { ...payload, idempotencyKey: randomUUID() }, 500);
+    } finally {
+      await db.$executeRawUnsafe(`ALTER TABLE "AuditLog" DROP CONSTRAINT "${fault}"`);
+    }
+    expect(await db.commissionCreditApplication.count({ where: { targetPackageId: target.id } })).toBe(0);
+    await operatorSection.getByLabel("Расчётный месяц").fill("");
+    await Promise.all([reloadOperator(), reloadSupplier()]);
+    const operatorTarget = operatorSection.locator(`#commission-${target.id}`);
+    const supplierTarget = page.locator(`#commission-${target.id}`);
+    const sourceControl = operatorTarget.getByLabel("Счёт с кредитовым остатком");
+    await sourceControl.focus();
+    await expect(sourceControl).toBeFocused();
+    await sourceControl.selectOption(original.id);
+    await operatorTarget.getByLabel("Сумма зачёта, ₸").fill("10000");
+    const submitCredit = operatorTarget.getByRole("button", { name: "Зачесть кредит" });
+
+    let originalCommand: ReturnType<typeof applyCommissionCreditSchema.parse> | undefined;
+    let firstHttpStatus: number | undefined;
+    await operatorPage.route(`**/api${creditPath}`, async route => {
+      originalCommand = applyCommissionCreditSchema.parse(route.request().postDataJSON());
+      const response = await route.fetch();
+      firstHttpStatus = response.status();
+      await route.abort();
+    }, { times: 1 });
+
+    // Force both independent submissions to contend for the same source row.
+    const sourcePeriod = await db.commissionPeriod.findUniqueOrThrow({ where: { supplierOrganizationId_month: { supplierOrganizationId: supplier.organizationId, month } } });
+    let started!: () => void;
+    let release!: () => void;
+    const locked = new Promise<void>(resolve => { started = resolve; });
+    const untilRelease = new Promise<void>(resolve => { release = resolve; });
+    const hold = db.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM "CommissionPeriod" WHERE id = ${sourcePeriod.id}::uuid FOR UPDATE`;
+      started();
+      await untilRelease;
+    }, { timeout: 25_000 });
+    const blocked = async () => (await db.$queryRaw<{ count: number }[]>`
+      SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname = current_database()
+        AND wait_event_type = 'Lock' AND query LIKE '%SELECT id FROM "CommissionPeriod"%'
+    `)[0]!.count;
+    let competing: ReturnType<typeof request.post> | undefined;
+    try {
+      await Promise.race([locked, hold]);
+      await submitCredit.click();
+      await expect.poll(blocked).toBeGreaterThanOrEqual(1);
+      competing = request.post(`/api${creditPath}`, { headers: { authorization: `Bearer ${operator.accessToken}` },
+        data: { ...payload, idempotencyKey: randomUUID() },
+      });
+      await expect.poll(blocked).toBeGreaterThanOrEqual(2);
+    } finally {
+      release();
+      await hold;
+    }
+    expect((await competing!)?.status()).toBe(409);
+    await expect(operatorSection.getByRole("alert")).toBeVisible();
+    expect(firstHttpStatus).toBe(201);
+    expect(originalCommand).toMatchObject(payload);
+    const [retryRequest] = await Promise.all([
+      operatorPage.waitForRequest(result => result.url().endsWith(creditPath) && result.method() === "POST"),
+      submitCredit.click(),
+    ]);
+    expect(retryRequest.postDataJSON()).toEqual(originalCommand);
+    await expect(amount(operatorTarget, "Осталось оплатить")).toHaveText(money("2 000"));
+    const repeated = commissionCreditApplicationSchema.parse(await api(operator, creditPath, originalCommand!));
+    expect(repeated).toMatchObject({ ...payload, id: originalCommand!.idempotencyKey, targetPackageId: target.id });
+    await api(operator, creditPath, { ...originalCommand, amountMinor: "900000" }, 409);
+    await api(operator, creditPath, { ...payload, idempotencyKey: randomUUID() }, 409);
+    await api(operator, `${root}/operator/${target.id}/correct`, { expectedRevision: 1, reason: "Требуется бухгалтерская сверка" }, 409);
+    await expect(operatorTarget.getByText("Исправление комплекта после зачёта требует отдельной сверки.")).toBeVisible();
+    await expect(operatorTarget.getByRole("button", { name: "Выпустить исправление" })).toHaveCount(0);
+    await reloadSupplier();
+    for (const view of [operatorTarget, supplierTarget]) {
+      await expect(amount(view, "Зачтено из кредитового остатка")).toHaveText(money("10 000"));
+      await expect(amount(view, "Осталось оплатить")).toHaveText(money("2 000"));
+      await expect(amount(view, "Подтверждено по банку")).toHaveText(money("0"));
+      await expect(view.getByText("Частично погашен", { exact: true })).toBeVisible();
+    }
+    for (const view of views) {
+      await expect(amount(view, "Кредитовый остаток")).toHaveText(money("0"));
+      await expect(amount(view, "Использовано из кредитового остатка")).toHaveText(money("10 000"));
+    }
+    const filtered = await settlement(operator, `${root}/operator?supplierId=${supplier.organizationId}&month=${targetMonth}`, target.id);
+    expect(filtered).toMatchObject({ appliedCreditMinor: "1000000", debtMinor: "200000", confirmedPayments: [] });
+    const filteredPackages = commissionPackageListSchema.parse(await api(operator, `${root}/operator?supplierId=${supplier.organizationId}&month=${targetMonth}`));
+    expect(filteredPackages.packages[0]).toMatchObject({ status: "PARTIALLY_SETTLED", confirmedMinor: "0", outstandingMinor: "200000" });
+    expect(await settlement(supplier, root, target.id)).toEqual(filtered);
+    expect(await settlement(operator, operatorUrl, original.id)).toMatchObject({
+      confirmedPayments: reconciled.confirmedPayments, returnCreditMinor: "0", usedReturnCreditMinor: "1000000",
+    });
+    expect(await db.commissionCreditApplication.count({ where: { targetPackageId: target.id } })).toBe(1);
+    expect(await db.auditLog.count({ where: { entityId: target.id, action: "commission.credit.applied" } })).toBe(1);
+    expect(await db.commissionBankReceipt.count({ where: { revisionId: target.id } })).toBe(0);
+    expect(await db.commissionBankReceipt.count({ where: { revisionId: original.id } })).toBe(2);
+    const archiveAfterCredit = await request.get(invoicePath, { headers: { authorization: `Bearer ${supplier.accessToken}` } });
+    expect(archiveAfterCredit.status()).toBe(200);
+    expect(createHash("sha256").update(await archiveAfterCredit.body()).digest("hex")).toBe(originalChecksum);
+    expect(await supplierTarget.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+    await supplierTarget.screenshot({ path: info.outputPath("supplier-credit-applied.png") });
+    await operatorTarget.screenshot({ path: info.outputPath("operator-credit-applied.png") });
+    console.log(`${order.orderNumber}: historical cash 6000 + 4000 KZT, credit 10000 applied once, target 12000, debt 2000 KZT`);
   } finally {
     const periods = { supplierOrganizationId: supplier.organizationId };
     const revisions = await db.commissionPackageRevision.findMany({ where: { period: periods }, select: { id: true, notificationId: true } });
+    await db.commissionCreditApplication.deleteMany({ where: { target: { period: periods } } });
     await db.commissionBankReceipt.deleteMany({ where: { period: periods } });
     await db.commissionPackageFile.deleteMany({ where: { revisionId: { in: revisions.map(revision => revision.id) } } });
     await db.commissionPackageRevision.deleteMany({ where: { period: periods } });

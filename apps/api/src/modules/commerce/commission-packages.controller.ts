@@ -1,7 +1,7 @@
 import { BadRequestException, Body, Controller, Get, Headers, Param, ParseUUIDPipe, Post, Query, StreamableFile } from "@nestjs/common";
 import { ApiOkResponse, ApiProduces, ApiTags } from "@nestjs/swagger";
 import {
-  commissionDocumentKindSchema, commissionDownloadQuerySchema, commissionPackageQuerySchema, correctCommissionPackageSchema,
+  applyCommissionCreditSchema, commissionDocumentKindSchema, commissionDownloadQuerySchema, commissionPackageQuerySchema, correctCommissionPackageSchema,
   publishCommissionPackageSchema, reconcileCommissionPaymentSchema, uploadCommissionReceiptSchema,
 } from "@marketplace/schemas";
 import type { z } from "zod";
@@ -61,6 +61,13 @@ export class CommissionPackagesController {
   @ApiCoreResponse("CommissionPackageView", 201)
   reconcile(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Headers("x-user-id") actorId: string, @Headers("x-organization-id") organizationId: string) {
     return this.packages.reconcile(id, input(reconcileCommissionPaymentSchema, body), { actorId, organizationId });
+  }
+
+  @Post("operator/:id/credit-applications")
+  @ApiCoreBody("ApplyCommissionCredit")
+  @ApiCoreResponse("CommissionCreditApplication", 201)
+  applyCredit(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Headers("x-user-id") actorId: string, @Headers("x-organization-id") organizationId: string) {
+    return this.packages.applyCredit(id, input(applyCommissionCreditSchema, body), { actorId, organizationId });
   }
 
   @Get(":id/documents/:kind")
