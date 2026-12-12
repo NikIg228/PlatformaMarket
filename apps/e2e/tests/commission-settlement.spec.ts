@@ -122,7 +122,9 @@ test("П35: банковские поступления, зачёт, выгру�
       await invoice.getByLabel("Номер операции банка").fill(reference);
       await invoice.getByLabel("Сумма, ₸").fill(value);
       const time = new Date(Date.parse(receivedAt) + 5 * 3_600_000).toISOString().slice(0, 19);
-      await invoice.getByLabel("Поступление по времени Казахстана").fill(time);
+      // Chromium normalizes zero seconds out of datetime-local values.
+      const inputTime = time.endsWith(":00") ? time.slice(0, 16) : time;
+      await invoice.getByLabel("Поступление по времени Казахстана").fill(inputTime);
       await invoice.getByRole("button", { name: "Подтвердить поступление" }).click();
       return new Date(`${time}+05:00`).toISOString();
     }
