@@ -1,6 +1,7 @@
 import { ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { createHash, randomUUID } from "node:crypto";
+import { transferCorrectionSchema } from "@marketplace/schemas";
 import type { OrderWorkflowCommand, OrderWorkflowResult } from "@marketplace/schemas";
 import { PrismaService } from "../../platform/prisma/prisma.service";
 import { environment } from "../../platform/config/environment";
@@ -58,8 +59,8 @@ export class OrderWorkflowService {
 
   async get(orderId: string, context: SupplierActorContext) {
     await this.visible(orderId, context, true);
-    const order = await this.prisma.supplierOrder.findUniqueOrThrow({ where: { id: orderId }, include: { paymentAllocation: true, pickupDefectWait: true, items: { include: { reservation: { include: { externalReservation: true } }, offer: { include: { productVariant: { include: { product: true } } } }, warehouse: true } }, buyer: true, supplier: true, shipments: { include: { items: true, fulfillmentSteps: true, warehouse: true } }, transferClaims: { orderBy: { createdAt: "asc" } }, workflowEvents: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true, action: true, actorId: true, organizationId: true, createdAt: true, details: true } } } });
-    const { transferClaims, workflowEvents, paymentAllocation, pickupDefectWait: wait, items, ...detail } = order;
+    const order = await this.prisma.supplierOrder.findUniqueOrThrow({ where: { id: orderId }, include: { transferCorrections: { select: { payload: true }, orderBy: { createdAt: "asc" } }, paymentAllocation: true, pickupDefectWait: true, items: { include: { reservation: { include: { externalReservation: true } }, offer: { include: { productVariant: { include: { product: true } } } }, warehouse: true } }, buyer: true, supplier: true, shipments: { include: { items: true, fulfillmentSteps: true, warehouse: true } }, transferClaims: { orderBy: { createdAt: "asc" } }, workflowEvents: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true, action: true, actorId: true, organizationId: true, createdAt: true, details: true } } } });
+    const { transferCorrections, transferCorrectionId, transferClaims, workflowEvents, paymentAllocation, pickupDefectWait: wait, items, ...detail } = order;
     const [policy, reductions, returns, paidParts, platformaDelivery] = await Promise.all([paymentPolicy(this.prisma, order.supplierOrganizationId),
       this.prisma.orderPaymentReduction.findMany({ where: { supplierOrderId: order.id }, orderBy: { createdAt: "asc" } }),
       this.prisma.orderManualReturn.findMany({ where: { supplierOrderId: order.id }, orderBy: { createdAt: "asc" } }),
@@ -70,7 +71,10 @@ export class OrderWorkflowService {
       action === "REPORT_MANUAL_REFUND_NOT_RECEIVED" && details && typeof details === "object" && "returnId" in details
         ? [details.returnId] : []));
     return { orderId: order.id, order: { ...detail, payableAmountMinor: supplierOrderPayableMinor(order), items: items.map(({ reservation, ...item }) => item) }, supplierContacts: supplierOrderContacts(contactProfile), version: order.version, status: order.status, paymentStatus: order.paymentStatus, paymentChannel: paymentAllocation ? "CARD" : "BANK_TRANSFER", invoiceDocumentId: order.manualInvoiceDocumentId,
-      claims: transferClaims.map(({ reviewPolicySnapshot, reviewStartedAt, reportedById, remindedAt, backupNotifiedAt, ...claim }) => claim),
+      correctionPending: Boolean(transferCorrectionId), correctionTestMode: testWaybillEnabled(order),
+      corrections: transferCorrections?.map(record => transferCorrectionSchema.parse(record.payload)),
+      claims: transferClaims.map(({ reviewPolicySnapshot, reviewStartedAt, reportedById, remindedAt, backupNotifiedAt, correctedAmountMinor, ...claim }) =>
+        ({ ...claim, receivedAmountMinor: correctedAmountMinor ?? claim.receivedAmountMinor })),
       events: workflowEvents, reservationState: orderReservationState(order),
       manualInvoiceReservation: order.manualInvoiceDocumentId && order.manualInvoiceDueAt ? {
         dueAt: order.manualInvoiceDueAt.toISOString(), reviewUntil: order.manualReviewUntil?.toISOString() ?? null,
@@ -117,6 +121,8 @@ export class OrderWorkflowService {
         return previous.result as unknown as OrderWorkflowResult;
       }
       if (order.version !== input.expectedVersion) throw new ConflictException("Заказ изменился. Обновите страницу и проверьте условия");
+      if (order.transferCorrectionId && !["RECEIVE_SHIPMENT", "REORDER"].includes(input.action))
+        throw new ConflictException("Оплата на повторной проверке. Дождитесь решения по обращению.");
       const usesLegacyPaymentGate = input.action === "ACCEPT_COMPOSITION" || input.action === "ISSUE_INVOICE" || (input.action === "REPORT_TRANSFER" && !manualInvoiceHoldEnd(order));
       if (usesLegacyPaymentGate) assertProposalPaymentAllowed(order);
       if (usesLegacyPaymentGate && orderReservationState(order).status === "DUE")
@@ -236,8 +242,9 @@ export class OrderWorkflowService {
       const confirmed = new Prisma.Decimal(before.confirmedAmountMinor).plus(received);
       const paid = confirmed.gte(supplierOrderPayableMinor(order));
       const remaining = order.paymentStatus === "UNPAID" ? unpaidOrderStock(order) : order;
-      const late = Boolean(holdEnd && order.paymentStatus === "UNPAID" && (order.manualReserveReleasedAt || now >= holdEnd || !(await canUseOrderStock(tx, remaining, now))));
-      if (paid && order.paymentStatus === "UNPAID" && !late) await consumeOrderStock(tx, remaining);
+      const allHanded = order.items.length > 0 && order.items.every(item => item.paidPartQuantity?.eq(item.acceptedQuantity));
+      const late = Boolean(!allHanded && holdEnd && order.paymentStatus === "UNPAID" && (order.manualReserveReleasedAt || now >= holdEnd || !(await canUseOrderStock(tx, remaining, now))));
+      if (paid && order.paymentStatus === "UNPAID" && !late && !allHanded) await consumeOrderStock(tx, remaining);
       if (paid) await tx.orderPaymentReduction.updateMany({ where: { supplierOrderId: order.id, status: "PENDING" },
         data: { status: "SUPERSEDED", decidedAt: new Date() } });
       await tx.orderTransferClaim.update({ where: { id: claim.id }, data: { status: "CONFIRMED", receivedAmountMinor: received, confirmedAt: new Date(), confirmedById: context.actorId, nextCheckAt: null } });
@@ -303,7 +310,7 @@ export class OrderWorkflowService {
       const claim = await tx.orderTransferClaim.create({ data: { supplierOrderId: order.id, invoiceDocumentId: input.invoiceDocumentId, documentId: input.documentId ?? null, amountMinor: input.amountMinor, currency: order.currency, paidAt: new Date(input.paidAt), comment: input.comment,
         reportedById: context.actorId, reviewPolicySnapshot: policy.policy ? policy.policy as Prisma.InputJsonValue : Prisma.DbNull } });
       await notifyPaymentReview(tx, order, claim, policy.policy?.primaryUserId ?? null, "REPORTED");
-      if (holdEnd && order.paymentStatus === "UNPAID") {
+      if (holdEnd && order.paymentStatus === "UNPAID" && !order.items.every(item => item.paidPartQuantity?.eq(item.acceptedQuantity))) {
         if (order.manualReserveReleasedAt || now >= holdEnd || order.status === "CANCELLED") {
           if (order.manualReserveReleasedAt) await ensureManualReviewCase(tx, order, context.actorId!);
           else await this.releaseInvoice(tx, order, now, context.actorId!);

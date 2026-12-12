@@ -24,7 +24,8 @@ export async function refreshFulfillmentStatus(tx: Prisma.TransactionClient, ord
   const order = await tx.supplierOrder.findUniqueOrThrow({ where: { id: orderId }, include: {
     items: true, shipments: { include: { items: true, fulfillmentSteps: true } },
   } });
-  const status = fulfillmentOrderStatus(order.items, order.shipments, (effectivePaymentStatus ?? order.paymentStatus) !== "UNPAID");
+  const fullyHanded = order.items.length > 0 && order.items.every(item => item.paidPartQuantity?.eq(item.acceptedQuantity));
+  const status = fulfillmentOrderStatus(order.items, order.shipments, fullyHanded || (effectivePaymentStatus ?? order.paymentStatus) !== "UNPAID");
   // All callers hold the order lock. Completion can occur when a final
   // fulfillment step follows buyer receipt; record that path as well.
   if (status === "DELIVERED") await tx.commerceMetricEvent.upsert({ where: { sourceKey: `fulfilled:${orderId}` }, update: {},

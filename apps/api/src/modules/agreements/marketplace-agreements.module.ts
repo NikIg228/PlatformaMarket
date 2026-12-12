@@ -12,5 +12,5 @@ import { SupplierLegalDocuments } from "./supplier-legal-documents";
 import { OrganizationsModule } from "../organizations/organizations.module";
 import { OrganizationOnboardingController } from "./organization-onboarding.controller";
 
-@Module({ imports: [DocumentsModule, BuyerSupplierAgreementsModule, OrganizationsModule], controllers: [MarketplaceAgreementsController, SignatureCallbacksController, SupplierTermsController, OrganizationOnboardingController], providers: [MarketplaceAgreementsService, SignatureCallbacksService, EdsSignatureVerificationService, SupplierTermsService, SupplierLegalDocuments], exports: [MarketplaceAgreementsService, SupplierTermsService] })
+@Module({ imports: [DocumentsModule, BuyerSupplierAgreementsModule, OrganizationsModule], controllers: [MarketplaceAgreementsController, SignatureCallbacksController, SupplierTermsController, OrganizationOnboardingController], providers: [MarketplaceAgreementsService, SignatureCallbacksService, EdsSignatureVerificationService, SupplierTermsService, SupplierLegalDocuments], exports: [MarketplaceAgreementsService, SupplierTermsService, EdsSignatureVerificationService] })
 export class MarketplaceAgreementsModule {}

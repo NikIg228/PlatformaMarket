@@ -548,6 +548,9 @@ export class MarketplaceApiClient {
 
   saveSupplierPaymentPolicy(input: SaveSupplierPaymentPolicy) { return ordersApi.saveSupplierPaymentPolicy(this, input); }
 
+  correctTransfer(orderId: string, input: import("@marketplace/schemas").TransferCorrectionCommand) {
+    return this.post<OrderWorkflowResult>(`/supplier-orders/${encodeURIComponent(orderId)}/workflow/transfer-corrections`, input);
+  }
   executeOrderWorkflow(orderId: string, input: OrderWorkflowCommand) { return ordersApi.executeOrderWorkflow(this, orderId, input); }
 
   listSupplierWarehouses(supplierId: string) { return supplierApi.listSupplierWarehouses(this, supplierId); }

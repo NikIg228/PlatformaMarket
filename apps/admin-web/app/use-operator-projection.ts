@@ -26,5 +26,5 @@ export function useOperatorProjection<T>(read: (api: MarketplaceApiClient, signa
     } finally { if (!controller.signal.aborted) setLoading(false); }
   }, [api, read, clearOnNotFound]);
   useEffect(() => { void refresh(); return () => pending.current?.abort(); }, [refresh]);
-  return { data, loading, error, errorStatus, refresh };
+  return { data, loading, error, errorStatus, refresh, api };
 }

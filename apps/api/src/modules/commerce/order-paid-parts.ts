@@ -4,7 +4,7 @@ import { closedReturnStatuses, orderPaidPartSchema, type OrderWorkflowCommand } 
 import { manualInvoiceHoldEnd } from "../inventory/manual-invoice-reservation";
 import type { SupplierActorContext } from "../suppliers/supplier-access.service";
 import { canUseOrderStock, consumeOrderStock, unpaidOrderStock } from "./manual-order-stock";
-import { returnedLineAmount } from "./order-manual-return";
+import { type CommitmentOrder, correctedCommitmentMinor, returnedLineAmount } from "./order-manual-return";
 import { supplierOrderPayableMinor } from "./order-proposal-payment";
 import type { Order } from "./order-workflow.service";
 
@@ -37,13 +37,15 @@ export function allocatePaidPart(amount: bigint, receipts: Allocation[], used: A
 
 function receipts(order: Pick<Order, "transferClaims">): Allocation[] {
   return order.transferClaims.filter(claim => claim.status === "CONFIRMED").map(claim => ({
-    claimId: claim.id, amountMinor: (claim.receivedAmountMinor ?? claim.amountMinor).toString(),
+    claimId: claim.id, amountMinor: (claim.correctedAmountMinor ?? claim.receivedAmountMinor ?? claim.amountMinor).toString(),
   }));
 }
 
-export function paidPartAvailable(order: Pick<Order, "transferClaims" | "paymentStatus" | "proposalState" | "paymentAllocation" | "status" | "deliveryRecipient" | "manualInvoiceDocumentId" | "manualInvoiceDueAt" | "manualReviewUntil" | "manualReserveReleasedAt" | "agreedProposalSnapshot">, parts: Part[], now: Date) {
+export function paidPartAvailable(order: Pick<Order, "transferClaims" | "paymentStatus" | "proposalState" | "paymentAllocation" | "status" | "deliveryRecipient" | "manualInvoiceDocumentId" | "manualInvoiceDueAt" | "manualReviewUntil" | "manualReserveReleasedAt" | "agreedProposalSnapshot"> & CommitmentOrder, parts: Part[], now: Date) {
   const holdEnd = manualInvoiceHoldEnd(order);
   const confirmed = receipts(order).reduce((sum, receipt) => sum + BigInt(receipt.amountMinor), 0n);
+  const committed = correctedCommitmentMinor(order);
+  if (committed && confirmed <= BigInt(committed.toFixed(0))) return false;
   return Boolean(holdEnd && holdEnd > now && !order.manualReserveReleasedAt && order.paymentStatus === "UNPAID" && !order.paymentAllocation && order.proposalState === "AGREED" && order.deliveryRecipient !== "PLATFORMA" && order.deliveryRecipient !== "PLATFORM" && !hasSupplierSchedule(order.agreedProposalSnapshot) &&
     ["AWAITING_PAYMENT", "ASSEMBLING", "READY_TO_SHIP", "SHIPPED", "IN_TRANSIT", "PARTIALLY_FULFILLED"].includes(order.status) &&
     order.transferClaims.every(claim => claim.status === "CONFIRMED") && confirmed > parts.filter(part => part.status === "ACCEPTED").reduce((sum, part) => sum + BigInt(part.amountMinor.toString()), 0n));
@@ -84,11 +86,18 @@ export async function applyPaidPart(tx: Prisma.TransactionClient, order: Order, 
       amountMinor: returnedLineAmount(item.totalPriceMinor, item.acceptedQuantity, item.paidPartQuantity, count).toString() };
   });
   const accepted = parts.filter(part => part.status === "ACCEPTED");
-  const delivery = order.deliveryRecipient === "SUPPLIER" && !accepted.length ? BigInt(order.deliveryAmountMinor.toString()) : 0n;
+  const committed = correctedCommitmentMinor(order);
+  const delivery = order.deliveryRecipient === "SUPPLIER" && !accepted.length && !committed?.gt(0) ? BigInt(order.deliveryAmountMinor.toString()) : 0n;
   const amount = lines.reduce((sum, line) => sum + BigInt(line.amountMinor), delivery);
   const allocated = accepted.reduce((sum, part) => sum + BigInt(part.amountMinor.toString()), 0n);
-  if (amount <= 0n || amount + allocated >= BigInt(supplierOrderPayableMinor(order))) return conflict("Выберите отдельную часть заказа с положительной суммой.");
-  const allocations = allocatePaidPart(amount, receipts(order), accepted.flatMap(part => part.allocations as Allocation[]));
+  const used = accepted.flatMap(part => part.allocations as Allocation[]);
+  // Superseded approvals no longer allocate cash. Cover the previously handed
+  // lines first, then allow only genuinely free receipts to fund this part.
+  const carried = committed ? BigInt(committed.toFixed(0)) - allocated : 0n;
+  if (carried < 0n) return conflict("Проверьте распределение оплаты по партиям.");
+  if (carried) used.push(...allocatePaidPart(carried, receipts(order), used));
+  if (amount <= 0n || amount + allocated + carried >= BigInt(supplierOrderPayableMinor(order))) return conflict("Выберите отдельную часть заказа с положительной суммой.");
+  const allocations = allocatePaidPart(amount, receipts(order), used);
   if (input.action === "PROPOSE_PAID_PART") {
     await tx.orderPaidPart.create({ data: { supplierOrderId: order.id, invoiceDocumentId: order.manualInvoiceDocumentId!, orderVersion: order.version,
       amountMinor: amount.toString(), deliveryAmountMinor: delivery.toString(), itemsSnapshot: lines, proposedById: context.actorId! } });

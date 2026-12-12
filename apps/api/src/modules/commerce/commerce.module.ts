@@ -15,6 +15,7 @@ import { ComplianceModule } from "../compliance/compliance.module";
 import { CommerceController } from "./commerce.controller";
 import { CommerceService } from "./commerce.service";
 import { MarketplaceAgreementsModule } from "../agreements/marketplace-agreements.module";
+import { TransferCorrectionService } from "./transfer-correction.service";
 import { OrderWorkflowController } from "./order-workflow.controller";
 import { OrderWorkflowService } from "./order-workflow.service";
 import { WorkspaceReadsController } from "./workspace-reads.controller";
@@ -35,7 +36,7 @@ import { PersonalCartService } from "./personal-cart.service";
 @Module({
   imports: [InventoryModule, SuppliersModule, IntegrationsModule, ComplianceModule, MarketplaceAgreementsModule, DocumentsModule, LogisticsModule, AuthSessionsModule],
   controllers: [OrderProposalsController, SupplierCalendarController, OrderDiscrepancyController, CommerceController, OrderWorkflowController, WorkspaceReadsController, SupplierPaymentPolicyController, CommerceAnalyticsController, CommissionPackagesController, PersonalCartController],
-  providers: [OrderProposalsService, OrderProposalTimersService, OrderResponseService, SupplierCalendarService, OrderDiscrepancyService, SupplierAuxiliaryReadsService, CommerceService, OrderWorkflowService, WorkspaceReadsService, SupplierPaymentPolicyService, PaymentReviewService, CommerceAnalyticsService, CommissionPackagesService, PersonalCartService],
+  providers: [TransferCorrectionService, OrderProposalsService, OrderProposalTimersService, OrderResponseService, SupplierCalendarService, OrderDiscrepancyService, SupplierAuxiliaryReadsService, CommerceService, OrderWorkflowService, WorkspaceReadsService, SupplierPaymentPolicyService, PaymentReviewService, CommerceAnalyticsService, CommissionPackagesService, PersonalCartService],
   exports: [CommerceService, OrderWorkflowService],
 })
 export class CommerceModule {}

@@ -20,7 +20,7 @@ import { lockInventoryBalances } from "../inventory/lot-eligibility";
 
 function lateFulfillmentBudget(order: ProposalOrder) {
   if (!manualInvoiceHoldEnd(order) || !order.manualReserveReleasedAt || order.paymentStatus !== "UNPAID" || order.status !== "AWAITING_PAYMENT" ||
-    order.paymentAllocation || order.checkout.paymentIntent || order.shipments.length || order.items.some(item => item.paidPartQuantity.gt(0)) || order.transferClaims.some(claim => claim.status !== "CONFIRMED")) return null;
+    order.paymentAllocation || order.checkout.paymentIntent || order.shipments.some(shipment => shipment.status !== "CANCELLED") || order.items.some(item => item.paidPartQuantity.gt(0)) || order.transferClaims.some(claim => claim.status !== "CONFIRMED")) return null;
   const budget = new Prisma.Decimal(manualPaymentSummary(supplierOrderPayableMinor(order), order.transferClaims).confirmedAmountMinor);
   return budget.gt(0) ? budget : null;
 }
@@ -110,6 +110,7 @@ export class OrderProposalsService {
           throw new ConflictException("Ключ повтора уже использован для другого действия");
         return previous.result as unknown as OrderProposalResult;
       }
+      if (order.transferCorrectionId) throw new ConflictException("Оплата на повторной проверке");
       if (order.version !== input.expectedVersion) throw new ConflictException("Заказ изменился. Обновите условия перед повтором");
       const late = lateFulfillmentBudget(order);
       if (!late) {

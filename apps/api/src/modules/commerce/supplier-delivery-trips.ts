@@ -24,7 +24,7 @@ export async function allocateFirstTrip(tx: Prisma.TransactionClient, order: Ord
   if (!agreement?.decidedById) throw new ConflictException("Требуется согласие клиники на график доставки.");
   const claims = await tx.orderTransferClaim.findMany({ where: { supplierOrderId: order.id, status: "CONFIRMED" }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
   const allocations = allocatePaidPart(BigInt(amount), claims.map(claim => ({
-    claimId: claim.id, amountMinor: (claim.receivedAmountMinor ?? claim.amountMinor).toString(),
+    claimId: claim.id, amountMinor: (claim.correctedAmountMinor ?? claim.receivedAmountMinor ?? claim.amountMinor).toString(),
   })), []);
   const quantities = new Map(first.items.map(line => [line.itemId, new Prisma.Decimal(line.quantity)]));
   const itemsSnapshot = first.items.map(line => {

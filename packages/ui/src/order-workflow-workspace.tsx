@@ -49,6 +49,7 @@ import { DmButton, DmDisclosureSummary } from "./actions";
 import { DmFeedback, LoadingState, Section } from "./primitives";
 import { formatDate, errorMessage as describeError } from "./format";
 import { formatMoney } from "./money";
+import { TransferCorrections } from "./transfer-corrections";
 import { usePermissions } from "./permissions";
 import {
   WorkflowCommandTracker,
@@ -83,6 +84,7 @@ const errorMessage = (cause: unknown, fallback: string) =>
 type Api = Partial<OrderPaymentApi> & Partial<OrderDiscrepancyApi> &
   Partial<PaymentPolicyApi> &
   Partial<OrderInvoiceApi> & Partial<OrderWaybillTestApi> & {
+    correctTransfer?(id: string, input: import("@marketplace/schemas").TransferCorrectionCommand): Promise<unknown>;
     getOrderWorkflow(id: string): Promise<OrderWorkflowResponse>;
     executeOrderWorkflow(
       id: string,
@@ -97,6 +99,11 @@ const labels: Record<string, string> = {
   REPORT_TRANSFER: "Клиника сообщила о переводе",
   REQUEST_PAYMENT_DETAILS: "Поставщик запросил уточнение оплаты",
   CONFIRM_TRANSFER: "Поставщик подтвердил поступление",
+  REQUEST_CORRECTION: "Поставщик сообщил об ошибке перевода",
+  SIGN_CORRECTION: "Поставщик подписал исправление",
+  REVIEW_CORRECTION: "Оператор проверил исправление",
+  RESPOND_CORRECTION: "Клиника ответила на исправление",
+  RESOLVE_CORRECTION: "Оператор рассмотрел спор об оплате",
   RECORD_LATE_TRANSFER: "Поставщик зафиксировал позднее поступление",
   DECLARE_LATE_REFUND: "Поставщик оформил возврат позднего перевода",
   CANCEL: "Клиника отменила неоплаченный заказ",
@@ -457,7 +464,7 @@ function OrderWorkflowSession({
     );
   const buyer = organizationId === data.order.buyerOrganizationId;
   const supplier = organizationId === data.order.supplierOrganizationId;
-  const paidPartsPanel = buyer || supplier ? <OrderPaidPartsPanel data={data} buyer={buyer} supplier={supplier} busy={busy} canAct={canAct} perform={perform} /> : null;
+  const paidPartsPanel = !data.correctionPending && (buyer || supplier) ? <OrderPaidPartsPanel data={data} buyer={buyer} supplier={supplier} busy={busy} canAct={canAct} perform={perform} /> : null;
   const platformaPanel = buyer || supplier ? <PlatformaDeliveryPanel data={data} buyer={buyer} supplier={supplier} busy={busy} canAct={canAct} perform={perform} /> : null;
   const deliveryPlan = <SupplierDeliveryPlan snapshot={data.order.agreedProposalSnapshot} supplierName={data.order.supplier?.displayName}
     confirmedAmountMinor={data.paymentSummary?.confirmedAmountMinor} timezone={data.order.responseCalendar?.calendar.timezone} />;
@@ -479,7 +486,7 @@ function OrderWorkflowSession({
     ["CONFIRMED", "AWAITING_PAYMENT", "PAID"].includes(data.status) &&
     (!data.claims.length || replacementInvoice);
   const mayReport =
-    buyer &&
+    !data.correctionPending && buyer &&
     !cardPayment &&
     (!reserveOverdue || invoiceNeedsReview) &&
     Boolean(data.invoiceDocumentId) &&
@@ -535,7 +542,7 @@ function OrderWorkflowSession({
               />
               </details>
             ) : null;
-  const paymentReduction = buyer || supplier ? (
+  const paymentReduction = !data.correctionPending && (buyer || supplier) ? (
     <PaymentReductionPanel data={data} busy={busy} organizationId={organizationId} canAct={canAct} perform={perform} />
   ) : null;
   const paymentPolicy = supplier && has("supplier.profile.manage") && api.getSupplierPaymentPolicy && api.saveSupplierPaymentPolicy ? (
@@ -546,6 +553,9 @@ function OrderWorkflowSession({
       </Suspense>
     </details>
   ) : null;
+  const corrections = api.correctTransfer && (buyer || supplier) ? <TransferCorrections
+    party={supplier ? "supplier" : "buyer"} data={data} correct={(id,command)=>api.correctTransfer!(id,command)}
+    upload={input=>api.uploadDocument(input)} refresh={refresh} download={download} /> : null;
   if (paymentOnly && cardPayment) return <p role="status">{overview.payment.label}</p>;
   if (paymentOnly) return <div className="dm-order-detail">
     {readError ? <DmFeedback tone="warning" title="Не удалось обновить заказ" description={readError} action={<DmButton onClick={() => void refresh()}>Повторить загрузку</DmButton>} /> : null}
@@ -555,6 +565,7 @@ function OrderWorkflowSession({
       retry={() => void perform()} refresh={() => void refresh()} />
     {supplier ? <OrderInvoicePanel api={api} resource={invoiceResource} orderId={orderId} orderVersion={data.version} onConfirmed={refresh} onDownload={download} canIssue={has("order.confirm", "document.issue")} busy={busy} /> : null}
     {data.invoiceDocumentId ? <DmButton onClick={() => void download(data.invoiceDocumentId!)}>Скачать счёт на оплату</DmButton> : buyer ? <p>Поставщик ещё не выставил счёт. Он появится здесь после подтверждения.</p> : null}
+    {corrections}
     {transferForm}
     <TransferReviewPanel data={data} busy={busy} supplier={supplier} party={buyer || supplier} canAct={canAct} perform={perform} download={download} />
     {data.claims.length ? <PaymentSummaryPanel data={data} compact showConfigurationWarning={false} /> : null}
@@ -622,6 +633,7 @@ function OrderWorkflowSession({
         canRecover={!!pending.current.retained() && canAct(pending.current.retained()!.action)}
         retry={() => void perform()} refresh={() => void refresh()}
       />
+      {data.correctionPending ? <DmFeedback tone="neutral" title="Оплата на повторной проверке" description="Повторно платить не нужно. Решение доступно во вкладке «Оплата»." /> : null}
       <OrderDetailOverview
         data={data}
         supplier={supplier}
@@ -708,6 +720,7 @@ function OrderWorkflowSession({
             </DmTabList>
           </div>
           <div {...panel("payment")}>
+            {corrections}
             {supplier && !cardPayment ? (
               <details className="dm-order-disclosure" open={mayInvoice}>
               <DmDisclosureSummary>Счёт на оплату</DmDisclosureSummary>
@@ -799,7 +812,7 @@ function OrderWorkflowSession({
           <div {...panel("shipments")}>
             {deliveryPlan}
             {platformaPanel}
-            {renderFulfillment?.(data, refresh)}
+            {data.correctionPending && supplier ? <p>Новая выдача приостановлена на время проверки оплаты.</p> : renderFulfillment?.(data, refresh)}
             {(buyer || supplier) &&
             api.getOrderDiscrepancies &&
             api.executeOrderDiscrepancy &&

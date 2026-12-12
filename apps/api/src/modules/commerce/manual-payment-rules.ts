@@ -1,7 +1,7 @@
 import type { PaymentSummary, SupplierPaymentPolicyFields } from "@marketplace/schemas";
 
 type Money = { toString(): string };
-type Claim = { status: string; amountMinor: Money; receivedAmountMinor?: Money | null };
+type Claim = { status: string; amountMinor: Money; receivedAmountMinor?: Money | null; correctedAmountMinor?: Money | null };
 export const maxMinorAmount = BigInt("99999999999999999999");
 
 export function partialCancellationRefundMinor(returns: readonly { kind: string; status: string; amountMinor: Money }[]) {
@@ -12,13 +12,13 @@ export function partialCancellationRefundMinor(returns: readonly { kind: string;
 export function manualPaymentSummary(total: Money, claims: readonly Claim[], partialCancellationMinor = 0n): PaymentSummary {
   const expected = BigInt(total.toString()) + partialCancellationMinor;
   const confirmed = claims.filter(claim => claim.status === "CONFIRMED")
-    .reduce((sum, claim) => sum + BigInt((claim.receivedAmountMinor ?? claim.amountMinor).toString()), BigInt(0));
+    .reduce((sum, claim) => sum + BigInt((claim.correctedAmountMinor ?? claim.receivedAmountMinor ?? claim.amountMinor).toString()), BigInt(0));
   const remaining = expected > confirmed ? expected - confirmed : BigInt(0);
   const overpaid = confirmed > expected ? confirmed - expected : BigInt(0);
   return {
     confirmedAmountMinor: confirmed.toString(), remainingAmountMinor: remaining.toString(), overpaidAmountMinor: overpaid.toString(),
     status: claims.some(claim => claim.status === "DISPUTED") ? "DISPUTED" : overpaid > 0 ? "OVERPAID"
-      : remaining === BigInt(0) ? "PAID" : confirmed > 0 ? "PARTIALLY_RECEIVED" : claims.length ? "PENDING" : "UNREPORTED",
+      : remaining === BigInt(0) ? "PAID" : confirmed > 0 ? "PARTIALLY_RECEIVED" : claims.some(claim => claim.status !== "CONFIRMED") ? "PENDING" : "UNREPORTED",
   };
 }
 

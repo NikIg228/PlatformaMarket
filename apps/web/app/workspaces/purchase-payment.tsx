@@ -37,6 +37,8 @@ export function PurchasePayment({data,supplier,refresh,error}:{data:OrderWorkflo
   const latePaid=Boolean(invoiceExpired && data.paymentSummary?.confirmedAmountMinor && data.paymentSummary.confirmedAmountMinor!=='0' && data.claims.every(claim=>claim.status==='CONFIRMED'));
   const needsReconciliation=Boolean(invoice && (invoiceExpired || data.claims.length));
   const waitingReview=data.claims.some(claim=>claim.status!=='CONFIRMED');
+  const corrected = !waitingReview && data.corrections?.some(entry=>entry.status==='APPLIED');
+  const checking = Boolean(data.correctionPending);
   const date=(value:string)=>new Intl.DateTimeFormat(locale==='kk'?'kk-KZ':'ru-KZ',{dateStyle:'medium',timeStyle:'short',timeZone:invoice?.timezone}).format(new Date(value));
   const expiredProposal=review==='expired'&&hasExpiredOrderProposal(resource.data);
   const reviewTitle=expiredProposal?'Срок предложения истёк':review==='proposal'?(supplier?'Ожидаем согласования клиники':'Согласуйте условия заказа'):review==='delivery'?'Согласование доставки':'Требуется актуализация';
@@ -70,8 +72,11 @@ export function PurchasePayment({data,supplier,refresh,error}:{data:OrderWorkflo
         <div className={styles.totals}><span>Доставка</span><span>{amounts.deliveryAmountMinor===null?'Не согласована':formatMoney(amounts.deliveryAmountMinor,order.currency)}</span></div>
         <div className={payment.desktopTotal}><strong>{review&&resource.data.agreed?'Последний согласованный итог':paymentDue?'Итого к оплате':'Итого'}</strong><strong>{total}</strong></div>
         {invoice ? <><p>Срок счёта: {date(invoice.dueAt)} по времени поставщика</p>{invoice.reviewUntil ? <p>Резерв на время сверки: до {date(invoice.reviewUntil)}</p> : null}
-          {needsReconciliation ? <p role="status">{invoice.releasedAt ? 'Резерв освобождён.' : invoiceExpired ? 'Срок резерва истёк.' : waitingReview?'Перевод ожидает подтверждения поставщика.':'Поступление подтверждено.'} {latePaid ? 'Деньги подтверждены. Согласуйте исполнение или оформите возврат.' : invoiceExpired||waitingReview?'Дождитесь сверки перед повторной оплатой.':data.paymentSummary?.remainingAmountMinor!=='0'?'По счёту остаётся доплата.':''}</p> : null}</> : null}
-        {review?<>
+          {checking ? <p role="status">Проверяем исправление перевода. До решения повторно платить не нужно.</p> :
+           corrected && data.paymentSummary ? <p role="status">Оплата исправлена. Учтено {formatMoney(data.paymentSummary.confirmedAmountMinor,order.currency)}. Остаток по счёту {formatMoney(data.paymentSummary.remainingAmountMinor,order.currency)}.
+             {invoiceExpired ? ' Резерв истёк. Дождитесь согласования условий перед оплатой.' : ''}</p> :
+           needsReconciliation ? <p role="status">{invoice.releasedAt ? 'Резерв освобождён.' : invoiceExpired ? 'Срок резерва истёк.' : waitingReview?'Перевод ожидает подтверждения поставщика.':'Поступление подтверждено.'} {latePaid ? 'Деньги подтверждены. Согласуйте исполнение или оформите возврат.' : invoiceExpired||waitingReview?'Дождитесь сверки перед повторной оплатой.':data.paymentSummary?.remainingAmountMinor!=='0'?'По счёту остаётся доплата.':''}</p> : null}</> : null}
+        {checking ? detailsButton : review?<>
           <DmFeedback tone="warning" title="" description={review==='proposal'?(supplier?'Клиника проверяет предложенные условия. Оплата станет доступна после согласования.':'Проверьте состав, стоимость и доставку перед оплатой.'):review==='delivery'?(supplier?'Подтвердите способ, стоимость и срок доставки вместе с составом заказа.':'Способ доставки выбран. Поставщик уточнит стоимость и срок — вы согласуете их до оплаты.'):(supplier?'Резерв или срок условий истёк. Заказ сохранён. Проверьте наличие и подтвердите условия заново.':'Срок резерва или условий истёк. Заказ сохранён. Поставщик проверит наличие и условия — после этого можно оплатить.')}/>
           {!stale?<PurchaseConfirmation order={order} events={data.events} supplier={supplier} compact latePayment={latePaid} revalidation={review==='expired'} refresh={async()=>{await refresh();await resource.refreshAfterWrite();}}/>:null}
           {latePaid?detailsButton:null}
@@ -79,8 +84,8 @@ export function PurchasePayment({data,supplier,refresh,error}:{data:OrderWorkflo
           {bankTransferDetails?<>{detailsButton}{invoiceDownload}</>:!stale?<OrderPaymentChoice api={api} orderId={order.id} version={order.version} locale={locale} presentation="choices" onStarted={refresh} renderAction={action}>{action(detailsButton)}{invoiceDownload}</OrderPaymentChoice>:null}
           <p className={styles.note}>Покупатель и получатель документов — клиника.</p>
         </PermissionFields>:<>
-          <p className={payment.status} role="status">{data.claims.length?'Клиника сообщила о переводе':data.paymentChannel==='CARD'?'Ожидаем подтверждения банка':'Ожидаем оплату клиники'}</p>
-          <p className={styles.note}>{data.paymentChannel==='CARD'?'Оплата картой. Статус обновится после подтверждения банка.':data.claims.length?'Проверьте поступление по банковскому счёту.':'Клиника выбирает способ оплаты.'}</p>
+          {!corrected ? <><p className={payment.status} role="status">{data.claims.length?'Клиника сообщила о переводе':data.paymentChannel==='CARD'?'Ожидаем подтверждения банка':'Ожидаем оплату клиники'}</p>
+          <p className={styles.note}>{data.paymentChannel==='CARD'?'Оплата картой. Статус обновится после подтверждения банка.':data.claims.length?'Проверьте поступление по банковскому счёту.':'Клиника выбирает способ оплаты.'}</p></> : null}
           {data.paymentChannel!=='CARD'?(needsReconciliation?detailsButton:action(detailsButton)):action(has('support.ticket.view')?<DmButton as="a" href={`/${role}/messages?contextType=ORDER&contextId=${order.id}`}>Написать клинике</DmButton>:null)}
           {latePaid&&!stale?<PurchaseConfirmation order={order} events={data.events} supplier compact latePayment refresh={async()=>{await refresh();await resource.refreshAfterWrite();}}/>:null}
           {!cardPayment&&!latePaid&&!data.invoiceDocumentId&&!data.claims.length&&resource.data.agreed&&!stale?<PurchaseConfirmation order={order} events={data.events} supplier compact refresh={async()=>{await refresh();await resource.refreshAfterWrite();}}/>:null}

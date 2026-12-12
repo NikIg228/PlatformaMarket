@@ -148,6 +148,20 @@ async function assertPickupCanResume(tx: Prisma.TransactionClient, order: Order)
   await assertShipmentLotsUsable(tx, order.supplierOrganizationId, reservations);
 }
 
+// P12 preserves the quantity already handed over. New P06 approvals add
+// their own quantities, so the cumulative value covers both without overlap.
+export type CommitmentOrder = Pick<Order, "transferClaims" | "deliveryRecipient" | "deliveryAmountMinor"> & {
+  items: Pick<Order["items"][number], "paidPartQuantity" | "totalPriceMinor" | "acceptedQuantity">[];
+};
+
+export function correctedCommitmentMinor(order: CommitmentOrder) {
+  if (!order.transferClaims.some(claim => claim.correctedAmountMinor != null)) return null;
+  const lines = order.items.filter(item => item.paidPartQuantity.gt(0));
+  return lines.reduce((sum, item) =>
+    sum.plus(returnedLineAmount(item.totalPriceMinor, item.acceptedQuantity, zero(), item.paidPartQuantity)),
+    order.deliveryRecipient === "SUPPLIER" && lines.length ? order.deliveryAmountMinor : zero());
+}
+
 export async function manualReturn(tx: Prisma.TransactionClient, order: Order, input: OrderWorkflowCommand, context: SupplierActorContext, now: Date): Promise<Prisma.SupplierOrderUpdateInput> {
   if (order.paymentAllocation) fail("Возврат внешнего платёжного контура выполняется отдельно.");
   const returns = await tx.orderManualReturn.findMany({ where: { supplierOrderId: order.id }, orderBy: { createdAt: "asc" } });
@@ -161,7 +175,10 @@ export async function manualReturn(tx: Prisma.TransactionClient, order: Order, i
         fail("Сначала завершите проверку позднего перевода и открытых возвратов.");
       const allocated = await tx.orderPaidPart.aggregate({ where: { supplierOrderId: order.id, status: "ACCEPTED" }, _sum: { amountMinor: true } });
       const alreadyReturned = committed.filter(value => value.kind === "UNALLOCATED_TRANSFER").reduce((sum, value) => sum.plus(value.amountMinor), zero());
-      const amount = confirmed.minus(allocated._sum.amountMinor ?? 0).minus(alreadyReturned);
+      // A P12 correction supersedes the previous allocations, not the shipment.
+      // Even after expiry, money covering dispatched lines cannot be refunded as free credit.
+      const protectedAmount = correctedCommitmentMinor(order) ?? allocated._sum.amountMinor ?? 0;
+      const amount = confirmed.minus(protectedAmount).minus(alreadyReturned);
       if (amount.lte(0)) fail("Нет нераспределённой суммы для возврата.");
       await tx.orderManualReturn.create({ data: { supplierOrderId: order.id, kind: "UNALLOCATED_TRANSFER", status: "AGREED", reason: input.reason,
         amountMinor: amount, currency: order.currency, itemsSnapshot: [], requestedById: context.actorId, decidedAt: now, refundDueAt: manualRefundDeadline(now) } });

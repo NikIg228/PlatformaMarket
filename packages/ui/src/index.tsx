@@ -40,3 +40,4 @@ export { TestWaybillStatus } from "./order-waybill-test-signing";
 export { VatLineAmount, VatBreakdown } from "./vat-breakdown";
 export { orderStatusLabel, orderStatusTone, orderPaymentPresentation, orderItemCount } from "./order-presentation";
 export { SupplierDeliveryPlan } from "./supplier-delivery-plan";
+export { TransferCorrections } from "./transfer-corrections";

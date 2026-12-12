@@ -25,7 +25,7 @@ export function PaymentSummaryPanel({ data, compact = false, showConfigurationWa
   return <Section title="Расчёт оплаты"><dl>
     <dt>Сумма заказа</dt><dd>{formatMoney(data.order.subtotalAmountMinor, data.order.currency)}</dd>
     <dt>Поставщик подтвердил получение</dt><dd>{formatMoney(summary.confirmedAmountMinor, data.order.currency)}</dd>
-    <dt>{data.manualInvoiceReservation?.releasedAt ? "Разница по исходному счёту" : data.manualInvoiceReservation && data.claims.some(claim => claim.status !== "CONFIRMED") ? "Сумма к сверке по счёту" : "Осталось оплатить"}</dt><dd>{formatMoney(["CANCELLED", "REJECTED"].includes(data.status) ? "0" : summary.remainingAmountMinor, data.order.currency)}</dd>
+    <dt>{data.correctionPending ? "Остаток до решения по исправлению" : data.manualInvoiceReservation?.releasedAt ? "Разница по исходному счёту" : data.manualInvoiceReservation && data.claims.some(claim => claim.status !== "CONFIRMED") ? "Сумма к сверке по счёту" : "Осталось оплатить"}</dt><dd>{formatMoney(["CANCELLED", "REJECTED"].includes(data.status) ? "0" : summary.remainingAmountMinor, data.order.currency)}</dd>
     <dt>Переплата к возврату</dt><dd>{formatMoney(outstandingOverpaid > BigInt(0) ? outstandingOverpaid.toString() : "0", data.order.currency)}</dd>
     {refunded > BigInt(0) ? <><dt>Клиника подтвердила получение возвратов</dt><dd>{formatMoney(refunded.toString(), data.order.currency)}</dd></> : null}
   </dl>{!compact ? <p>Квитанции не входят в полученную сумму до проверки поставщиком. Сборка доступна после полной оплаты. Переплата учитывается отдельно и не переносится на другие заказы.</p> : null}
@@ -83,7 +83,7 @@ function TransferReview({ claim, index, busy, supplier, party, canAct, perform, 
   const validNextDate = nextDate && Number.isFinite(nextDate.getTime()) && nextDate.getTime() > Date.now() && nextDate.getTime() <= Date.now() + 7 * 86400000;
   const documentId = claim.documentId;
   return <article className="dm-order-transfer-review">
-    <h3>Перевод {index} · {statuses[claim.status] ?? claim.status}</h3>
+    <h3>Перевод {index} · {claim.status === "CONFIRMED" && claim.receivedAmountMinor === "0" ? "Исправлено, поступления нет" : statuses[claim.status] ?? claim.status}</h3>
     <p>{formatDate(claim.paidAt, true)} · Заявлено {formatMoney(claim.amountMinor, claim.currency)}{claim.status === "CONFIRMED" ? ` · Получено ${formatMoney(claim.receivedAmountMinor ?? claim.amountMinor, claim.currency)}` : ""}</p>
     {claim.comment ? <p>{claim.comment}</p> : null}
     {claim.checkedAt ? <p>Проверено {formatDate(claim.checkedAt, true)}. {claim.nextCheckAt ? `Следующая проверка: ${formatDate(claim.nextCheckAt, true)}.` : ""}</p> : null}

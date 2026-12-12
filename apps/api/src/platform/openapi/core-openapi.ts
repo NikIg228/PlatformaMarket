@@ -43,7 +43,7 @@ import { startConversationSchema, conversationMessageInputSchema, conversationQu
 import { workspaceCorrectionOfferPageSchema, workspaceInventoryPageSchema, workspaceLotPageSchema, workspaceReservationPageSchema, workspaceOverridePageSchema } from "@marketplace/schemas";
 import { createInvitationSchema, acceptInvitationSchema, invitationProofSchema, invitationDetailsSchema, invitationListSchema, invitationCreatedSchema, invitationDeliveredSchema, invitationAcceptedSchema, identityCommandResultSchema, identitySessionRevokedSchema, identityRolesSchema, identityMembersSchema, identitySessionsSchema } from "@marketplace/schemas";
 import { createOfferPromotionSchema, reviseOfferPromotionSchema, offerPromotionCommandSchema, offerPromotionSchema, promotionPageSchema, publicPromotionPageSchema, promotionListQuerySchema } from "@marketplace/schemas";
-import { orderWorkflowCommandSchema, orderWorkflowResponseSchema, orderWorkflowResultSchema } from "@marketplace/schemas";
+import { transferCorrectionCommandSchema, orderWorkflowCommandSchema, orderWorkflowResponseSchema, orderWorkflowResultSchema } from "@marketplace/schemas";
 import { orderProposalCommandSchema, orderProposalsResponseSchema, orderProposalResultSchema } from "@marketplace/schemas";
 import { saveSupplierPaymentPolicySchema, supplierPaymentPolicyResponseSchema } from "@marketplace/schemas";
 import { saveSupplierCalendarSchema, supplierCalendarResponseSchema } from "@marketplace/schemas";
@@ -331,6 +331,7 @@ const coreZodSchemas = {
   ProfileAvatar: profileAvatarSchema,
   UpdateProductRequest: updateProductSchema,
   UpdatedCatalogProduct: updatedCatalogProductSchema,
+  TransferCorrectionCommand: transferCorrectionCommandSchema,
   OrderWorkflowCommand: orderWorkflowCommandSchema,
   OrderWorkflowResponse: orderWorkflowResponseSchema,
   OrderWorkflowResult: orderWorkflowResultSchema,

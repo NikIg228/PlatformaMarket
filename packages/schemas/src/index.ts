@@ -49,6 +49,7 @@ export * from "./organization-profile.js";
 export * from "./organization-requisites.js";
 export * from "./offer-editor.js";
 export * from "./order-workflow.js";
+export * from "./transfer-corrections.js";
 export * from "./manual-payments.js";
 export * from "./order-returns.js";
 export * from "./promotions.js";

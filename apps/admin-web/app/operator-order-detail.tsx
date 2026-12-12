@@ -3,7 +3,7 @@ import { useCallback } from "react";
 import type { MarketplaceApiClient } from "@marketplace/api-client";
 import type { OperatorOrderDetail as Detail } from "@marketplace/schemas";
 import { adminSectionQuery, type AdminQuery } from "@marketplace/schemas/product-navigation";
-import { DmButton, DmSurface, DmTable, ErrorState, LoadingState, StatusTag } from "@marketplace/ui";
+import { TransferCorrections, DmButton, DmSurface, DmTable, ErrorState, LoadingState, StatusTag } from "@marketplace/ui";
 import { formatDate } from "@marketplace/ui/format";
 import { orderStatusLabel } from "./operator-order-labels";
 import { formatMoney } from "@marketplace/ui";
@@ -12,14 +12,24 @@ import { OperatorOrderDocuments } from "./operator-order-documents";
 import { orderHref, orderNavigate } from "./operator-order-navigation";
 import styles from "./operator-orders.module.css";
 
-const eventLabels: Record<string, string> = { ACCEPT_COMPOSITION: "Клиника согласовала состав", ISSUE_INVOICE: "Поставщик выставил счёт", REPORT_TRANSFER: "Клиника сообщила о переводе", REQUEST_PAYMENT_DETAILS: "Запрошено уточнение оплаты", CONFIRM_TRANSFER: "Поставщик подтвердил поступление", CANCEL: "Заказ отменён", RECORD_TRANSFER_CHECK: "Проверен перевод", OPEN_PAYMENT_DISPUTE: "Открыт спор по оплате", PROPOSE_PAYMENT_REDUCTION: "Предложено уменьшение заказа", DECIDE_PAYMENT_REDUCTION: "Рассмотрено уменьшение заказа", REQUEST_RETURN: "Запрошен возврат", DECIDE_RETURN: "Рассмотрен возврат", SEND_RETURN_GOODS: "Товар отправлен обратно", RECEIVE_RETURN_GOODS: "Возврат товара получен", SEND_MANUAL_REFUND: "Сообщено об отправке денег", RECEIVE_MANUAL_REFUND: "Подтверждено получение возврата денег", RECEIVE_SHIPMENT: "Клиника зафиксировала получение", REORDER: "Создан повторный заказ", SUBMIT: "Подано заявление о расхождении", RESPOND: "Поставщик ответил по расхождению", DECIDE: "Клиника рассмотрела ответ", DISPATCH_RESUPPLY: "Отправлена допоставка" };
+const eventLabels: Record<string, string> = { REQUEST_CORRECTION:"Исправление перевода", SIGN_CORRECTION:"Исправление подписано", REVIEW_CORRECTION:"Проверка оператора", RESPOND_CORRECTION:"Ответ клиники", RESOLVE_CORRECTION:"Решение по спору", ACCEPT_COMPOSITION: "Клиника согласовала состав", ISSUE_INVOICE: "Поставщик выставил счёт", REPORT_TRANSFER: "Клиника сообщила о переводе", REQUEST_PAYMENT_DETAILS: "Запрошено уточнение оплаты", CONFIRM_TRANSFER: "Поставщик подтвердил поступление", CANCEL: "Заказ отменён", RECORD_TRANSFER_CHECK: "Проверен перевод", OPEN_PAYMENT_DISPUTE: "Открыт спор по оплате", PROPOSE_PAYMENT_REDUCTION: "Предложено уменьшение заказа", DECIDE_PAYMENT_REDUCTION: "Рассмотрено уменьшение заказа", REQUEST_RETURN: "Запрошен возврат", DECIDE_RETURN: "Рассмотрен возврат", SEND_RETURN_GOODS: "Товар отправлен обратно", RECEIVE_RETURN_GOODS: "Возврат товара получен", SEND_MANUAL_REFUND: "Сообщено об отправке денег", RECEIVE_MANUAL_REFUND: "Подтверждено получение возврата денег", RECEIVE_SHIPMENT: "Клиника зафиксировала получение", REORDER: "Создан повторный заказ", SUBMIT: "Подано заявление о расхождении", RESPOND: "Поставщик ответил по расхождению", DECIDE: "Клиника рассмотрела ответ", DISPATCH_RESUPPLY: "Отправлена допоставка" };
 
 export function OperatorOrderDetail({ id, state, write }: { id: string; state: AdminQuery; write: (state: AdminQuery) => void }) {
   const read = useCallback((api: MarketplaceApiClient, signal: AbortSignal) => api.operatorOrder(id, signal), [id]);
-  const { data, loading, error, errorStatus, refresh } = useOperatorProjection(read, true);
+  const { data, loading, error, errorStatus, refresh, api } = useOperatorProjection(read, true);
   return <div className={styles.section} aria-busy={loading}>
     {loading && !data ? <LoadingState label="Загружаем карточку заказа" /> : null}
     {error ? <ErrorState presentation="inline" title={errorStatus === 404 ? "Заказ не найден" : "Карточка заказа недоступна"} description={errorStatus === 404 ? "Вернитесь к реестру и выберите заказ заново." : error} action={<DmButton onClick={() => void refresh()}>Повторить загрузку карточки</DmButton>} /> : null}
+    {data?.workflow.corrections?.length ? <TransferCorrections data={data.workflow} party="operator"
+      correct={(orderId, command) => api.correctTransfer(orderId, command)} refresh={refresh}
+      download={async documentId => {
+        const { blob, fileName } = await api.downloadDocument(documentId);
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(blob);
+        link.download = fileName ?? "payment.pdf";
+        link.click();
+        URL.revokeObjectURL(link.href);
+      }} /> : null}
     {data ? <OrderFacts data={data} state={state} write={write} /> : null}
   </div>;
 }

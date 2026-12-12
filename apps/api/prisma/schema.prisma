@@ -2636,6 +2636,8 @@ model SupplierOrder {
   buyerSupplierAgreementId String?                 @db.Uuid
   transactionMode          String                  @default("ONE_TIME")
   version                  Int                     @default(1)
+  transferCorrectionId    String? @db.Uuid
+  transferCorrections     TransferCorrection[]
   manualInvoiceDocumentId  String?                 @db.Uuid
   manualInvoiceDueAt       DateTime?
   manualReviewUntil        DateTime?
@@ -2746,7 +2748,18 @@ model OrderChangeRequest {
   @@index([supplierOrderId, createdAt])
 }
 
+model TransferCorrection {
+  id                 String @id @db.Uuid
+  supplierOrderId    String @db.Uuid
+  supplierOrder      SupplierOrder @relation(fields: [supplierOrderId], references: [id], onDelete: Restrict)
+  payload            Json
+  signature          Json?
+  createdAt          DateTime @default(now())
+  @@index([supplierOrderId, createdAt])
+}
+
 model OrderTransferClaim {
+  correctedAmountMinor Decimal? @db.Decimal(20, 0)
   id                String @id @default(uuid()) @db.Uuid
   supplierOrderId   String @db.Uuid
   invoiceDocumentId String @db.Uuid

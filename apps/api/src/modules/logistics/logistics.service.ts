@@ -207,6 +207,7 @@ export class LogisticsService {
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "SupplierOrder" WHERE id = ${order.id}::uuid FOR UPDATE`;
       const current = await tx.supplierOrder.findUniqueOrThrow({ where: { id: order.id }, include: { items: true, shipments: { include: { items: true } } } });
+      if (current.transferCorrectionId) throw new ConflictException("Оплата на повторной проверке");
       if (!["PAID", "UNPAID"].includes(current.paymentStatus) || ["CANCELLED", "REJECTED", "DELIVERED", "RETURN_DISPUTE"].includes(current.status)) throw new ConflictException("Order can no longer be shipped");
       if (input.method !== "PICKUP" && agreedPickupAddress(current.agreedProposalSnapshot)) {
         throw new ConflictException("По заказу согласован самовывоз. Создайте отгрузку для самовывоза.");
@@ -296,6 +297,7 @@ export class LogisticsService {
       if (isPlatformaTestShipment(currentOrder, currentShipment)) throw new ConflictException("Статус доставки Platforma обновляет тестовый перевозчик.");
       if (currentShipment.items.some(item => item.resupplyQuantity.gt(0))) throw new ConflictException("Исходная отгрузка сохранена с недостачей; используйте связанную допоставку.");
       if (currentShipment.resupplyDiscrepancyId && input.status !== "IN_TRANSIT") throw new ConflictException("Для допоставки доступна передача в пути; получение подтверждает клиника.");
+      if (currentOrder.transferCorrectionId && !currentShipment.dispatchedAt) throw new ConflictException("Оплата на повторной проверке");
       if (!shipmentCovered(currentOrder, currentShipment) || ["CANCELLED", "REJECTED", "DELIVERED", "RETURN_DISPUTE"].includes(currentOrder.status)) throw new ConflictException("Order can no longer be shipped");
       if (input.status === "DISPATCHED" && ((currentOrder.pickupDefectWait && pickupDefectWaitHoldStatuses.includes(currentOrder.pickupDefectWait.status)) || await tx.orderManualReturn.findFirst({
         where: { supplierOrderId: currentOrder.id, kind: { in: cancellationHandoffHoldKinds }, status: { in: cancellationHandoffHoldStatuses } },
@@ -352,6 +354,7 @@ export class LogisticsService {
       if (isPlatformaTestShipment(current.shipment.supplierOrder, current.shipment)) throw new ConflictException("Статус доставки Platforma обновляет тестовый перевозчик.");
       if (current.shipment.items.some(item => item.resupplyQuantity.gt(0))) throw new ConflictException("Этап исходной отгрузки закрыт с недостачей; используйте допоставку.");
       if (current.status !== step.status || !canTransitionFulfillment(current.status, input.status)) throw new ConflictException("Fulfillment step changed; refresh the order");
+      if (current.shipment.supplierOrder.transferCorrectionId && !current.shipment.dispatchedAt) throw new ConflictException("Оплата на повторной проверке");
       if (!shipmentCovered(current.shipment.supplierOrder, current.shipment) || ["CANCELLED", "REJECTED", "RETURN_DISPUTE"].includes(current.shipment.supplierOrder.status) || ["CANCELLED", "RETURNED"].includes(current.shipment.status)) throw new ConflictException("Fulfillment is no longer available");
       if (["DELIVERY", "PICKUP"].includes(current.type) && input.status === "COMPLETED") throw new ConflictException("Получение товара подтверждает клиника");
       if (["IN_PROGRESS", "COMPLETED"].includes(input.status) && current.shipment.fulfillmentSteps.some(candidate => candidate.sequence < current.sequence && !["COMPLETED", "CANCELLED"].includes(candidate.status))) throw new ConflictException("Previous fulfillment steps must be completed first");

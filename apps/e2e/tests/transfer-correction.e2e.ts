@@ -1,0 +1,334 @@
+import { readFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { expect, test, type Page, type Locator } from '@playwright/test';
+import PDFDocument from 'pdfkit';
+import { offerPromotionFixture } from '../fixtures/offer-promotion';
+
+type Actor = Awaited<ReturnType<typeof offerPromotionFixture>>['buyer'];
+
+function syntheticPdf(summary: string) {
+  return new Promise<Buffer>((resolve, reject) => {
+    const pdf = new PDFDocument();
+    const chunks: Buffer[] = [];
+    pdf.on('data', chunk => chunks.push(chunk));
+    pdf.on('end', () => resolve(Buffer.concat(chunks)));
+    pdf.on('error', reject);
+    pdf.text(summary);
+    pdf.end();
+  });
+}
+
+const button = (scope: Page | Locator, name: string) => scope.getByRole('button', { name, exact: true });
+
+
+for (const [handed,actual,dispute] of [[0,0,false],[6,0,false],[8,60000,true],[10,0,false],[0,60000,false],[6,60000,false],[0,10000,false],[6,80000,false]] as const)
+test(`P12: handed ${handed}, actual ${actual}, disputed ${dispute}`, async ({ page, browser, request, baseURL }, info) => {
+  const fixture = await offerPromotionFixture({ operatorOrderRead: true });
+  const { db, buyer, supplier, operator, main, gift } = fixture;
+  const orgs = [buyer.organizationId, supplier.organizationId];
+  const scopedOrders = { buyerOrganizationId: buyer.organizationId, supplierOrganizationId: supplier.organizationId };
+  const seller = await browser.newPage({ baseURL });
+
+  async function api(actor: Actor, path: string, input?: object, expected = input ? 201 : 200) {
+    const headers = { authorization: 'Bearer ' + actor.accessToken };
+    const response = input ? await request.post('/api' + path, { headers, data: input }) : await request.get('/api' + path, { headers });
+    const result = await response.json();
+    expect(response.status(), `${path} ${JSON.stringify(result)}`).toBe(expected);
+    return result;
+  }
+  async function grant(actor: Actor, codes: string[]) {
+    const role = await db.role.findFirstOrThrow({ where: { organizationId: actor.organizationId } });
+    const permissions = await db.permission.findMany({ where: { code: { in: codes } } });
+    expect(permissions).toHaveLength(codes.length);
+    await db.rolePermission.createMany({ data: permissions.map(permission => ({ roleId: role.id, permissionId: permission.id })), skipDuplicates: true });
+  }
+  async function submit(page: Page, path: string, trigger: Locator, action?: string, expected = 201) {
+    const pending = page.waitForResponse(response => new URL(response.url()).pathname === '/api' + path &&
+      response.request().method() === 'POST' && (!action || response.request().postDataJSON()?.action === action), { timeout: 25_000 });
+    await trigger.press('Enter');
+    const response = await pending;
+    expect(response.status(), `${path} ${await response.text()}`).toBe(expected);
+    return { input: response.request().postDataJSON(), result: await response.json() };
+  }
+  try {
+    expect(await db.$queryRaw`SELECT current_database() AS name`).toEqual([{ name: 'dentmarket_audit_20260914' }]);
+    await db.organization.updateMany({ where: { id: { in: orgs } }, data: { commerceDataset: 'TEST' } });
+    await grant(buyer, ['payment.view', 'delivery.view', 'organization.members.manage']);
+    await grant(supplier, ['payment.transfer.confirm', 'payment.view', 'document.view', 'document.upload', 'delivery.view', 'shipment.manage', 'document.issue', 'organization.members.manage']);
+    await grant(operator, ['document.view','payment.reconcile','support.ticket.view']);
+    await grant(supplier, ['document.sign']);
+    const setupRequisites = async (actor: Actor) => {
+      const route = '/organizations/current/requisites';
+      const before = await api(actor, route);
+      const bankId = randomUUID(), periodId = randomUUID();
+      const period = { id: periodId, status: 'VAT_PAYER', effectiveFrom: '2026-01-01', effectiveTo: null, reference: null };
+      await api(actor, route, { expectedVersion: before.version, expectedOrganizationVersion: before.source.organizationVersion, idempotencyKey: randomUUID(), fields: {
+        legalForm: 'LEGAL_ENTITY', bankAccounts: [{ id: bankId, bankName: 'Synthetic Bank', iban: 'KZ86125KZT5004100100', bic: 'FAKEKZXX', kbe: '17', currency: 'KZT' }],
+        defaultBankAccountId: bankId, taxPeriods: [period],
+      } });
+      const next = await api(actor, route);
+      await api(actor, route + '/confirm', { expectedVersion: next.version, expectedOrganizationVersion: next.source.organizationVersion, idempotencyKey: randomUUID(), acknowledged: true });
+      return { current: (await api(actor, route)).current, periodId };
+    };
+    const vat = await setupRequisites(supplier);
+    await setupRequisites(buyer);
+    const taxSnapshot = {
+      selection: { mode: 'TAXABLE', rate: '16', basis: null }, ruleId: 'KZ_STANDARD_2026_V1', source: 'EXPLICIT', defaultVersion: null,
+      declaredAt: new Date().toISOString(), declaredById: supplier.userId,
+      profile: { revisionId: vat.current.id, version: vat.current.version, organizationVersion: vat.current.source.organizationVersion,
+        taxPeriodId: vat.periodId, status: 'VAT_PAYER', effectiveFrom: '2026-01-01', effectiveTo: null },
+    };
+    const offerIds = [main.id, gift.id];
+    await db.offerPrice.updateMany({ where: { offerId: { in: offerIds } }, data: { amountMinor: 1000000, taxSnapshot, vatRate: 16 } });
+    const offers = await db.supplierOffer.findMany({ where: { id: { in: offerIds } } });
+    for (const offer of offers) await db.productVariant.update({ where: { id: offer.productVariantId }, data: { saleUnitId: offer.saleUnitId } });
+
+    const inventory = await db.inventoryBalance.findFirstOrThrow({ where: { offerId: main.id }, include: { warehouse: true } });
+    const stock = async () => {
+      const balance = await db.inventoryBalance.findUniqueOrThrow({ where: { id: inventory.id } });
+      return [balance.quantityOnHand, balance.quantityAvailable, balance.quantityReserved].map(String);
+    };
+    expect(await stock()).toEqual(['100', '100', '0']);
+
+    const cart = await api(buyer, `/buyers/${buyer.organizationId}/carts`, { currency: 'KZT' });
+    await api(buyer, `/carts/${cart.id}/items`, { offerId: main.id, quantity: 10 });
+    const cartState = await api(buyer, `/carts/${cart.id}`);
+    const checkout = await api(buyer, `/carts/${cart.id}/checkout`, {
+      expectedVersion: cartState.version, idempotencyKey: randomUUID(), deliveryRequest: { method: 'PICKUP' },
+    });
+    expect(checkout.supplierOrders).toHaveLength(1);
+    const [order] = checkout.supplierOrders;
+    const [line] = order.items;
+    const path = `/supplier-orders/${order.id}`;
+    const workflow = (actor = buyer) => api(actor, path + '/workflow');
+    const send = (actor: Actor, input: object, status = 201) => api(actor, path + '/workflow', input, status);
+    const command = async (action: string, fields: object) => ({ action, ...fields, expectedVersion: (await workflow()).version, idempotencyKey: randomUUID() });
+    const readyAt = new Date(Date.now() + 3_600_000).toISOString();
+
+    const proposal = await api(supplier, path+'/proposals', {action:'PUBLISH',expectedVersion:order.version,idempotencyKey:randomUUID(),reason:'Самовывоз по П12',
+      proposal:{lines:[{lineId:line.id,sourceItemId:line.id,offerId:line.offerId,warehouseId:inventory.warehouseId,quantity:line.quantity,
+        unitPriceMinor:line.unitPriceMinor,priceTerms:'',readyAt,giftForLineId:null}],
+        delivery:{method:'PICKUP',address:inventory.warehouse.addressLine,readyAt},terms:'Учебный заказ'}});
+    await api(buyer, path + '/proposals', { action: 'ACCEPT', expectedVersion: proposal.version, proposalId: proposal.proposalId, idempotencyKey: randomUUID() });
+    const invoice = await api(supplier, '/documents/upload', {
+      ownerOrganizationId: supplier.organizationId, supplierOrderId: order.id, kind: 'INVOICE', format: 'PDF', title: 'Тестовый счёт',
+      documentNumber: randomUUID(), amountMinor: '10000000', currency: 'KZT', fileName: 'synthetic.pdf', contentBase64: (await syntheticPdf('Synthetic invoice 10 x 10000 = 100000 KZT')).toString('base64'), requiredSignatureCount: 0,
+    });
+    await send(supplier, await command('ISSUE_INVOICE', { documentId: invoice.id }));
+    expect(await stock()).toEqual(['100','90','10']);
+    await send(buyer, await command('REPORT_TRANSFER', { invoiceDocumentId: invoice.id, amountMinor: '10000000', paidAt: new Date().toISOString(), comment: 'Тестовый перевод' }));
+    const reported = await workflow();
+    const confirm = await command('CONFIRM_TRANSFER', { claimId: reported.claims[0].id, receivedAmountMinor: '10000000' });
+    const confirmation = await send(supplier, confirm);
+    expect((await send(supplier, confirm)).eventId).toBe(confirmation.eventId);
+    const paid = await workflow();
+    expect(paid).toMatchObject({ order: { items: [{ acceptedQuantity: '10' }] }, status: 'PAID', paymentStatus: 'PAID',
+      paymentSummary: { confirmedAmountMinor: '10000000', remainingAmountMinor: '0' } });
+
+    expect(await stock()).toEqual(['90','90','0']);
+    const route=path+'/workflow/transfer-corrections';
+    const makeShipment = (quantity:number) => ({warehouseId:inventory.warehouseId,method:'PICKUP',recipientName:'Клиника',
+      items:[{supplierOrderItemId:paid.order.items[0].id,quantity}],fulfillmentSteps:[]});
+    let shipment = await api(supplier,path+'/shipments',makeShipment(handed || 10));
+    const transition = async (status:string) => {
+      shipment=await api(supplier,'/shipments/'+shipment.id+'/transitions',{status,version:shipment.version});
+    };
+    for(const step of ['PLANNED','PACKING','READY']) await transition(step);
+    if(handed){
+      await transition('DISPATCHED');
+      await send(buyer,await command('RECEIVE_SHIPMENT',{shipmentId:shipment.id,items:[{shipmentItemId:shipment.items[0].id,deliveredQuantity:String(handed)}]}));
+    }
+    const expired = actual === 10000 || (actual === 60000 && handed === 6);
+    if (expired) {
+      const due = new Date(Date.now()-60000);
+      await db.supplierOrder.update({ where:{id:order.id}, data:{manualInvoiceDueAt:due,manualReviewUntil:due} });
+    }
+    const original=await workflow();
+    const admin=await browser.newPage({baseURL});
+    await admin.addInitScript(actor=>sessionStorage.setItem('dentmarket_admin_session',JSON.stringify({
+      ...actor,activeOrganizationId:actor.organizationId,user:{id:actor.userId,displayName:'Оператор'},expiresAt:actor.accessTokenExpiresAt
+    })),operator);
+    await page.addInitScript(actor=>sessionStorage.setItem('dentmarket:buyer-session',JSON.stringify(actor)),buyer);
+    await seller.addInitScript(actor=>sessionStorage.setItem('dentmarket:supplier-session',JSON.stringify(actor)),supplier);
+    const open=async (p:Page, corrected=false) => {
+      await p.goto(p===admin?'/admin?section=orders&orderId='+order.id:(p===page?'/clinic/orders/':'/supplier/orders/')+order.id);
+      if (corrected && !handed && p!==admin) await button(p,p===page?'Статус перевода':'Проверить перевод').click();
+      else if(p!==admin) await p.getByRole('tab',{name:'Оплата',exact:true}).press('Enter');
+    };
+    const panel=(p:Page)=>p.getByRole('region',{name:'Исправление перевода',exact:true}).first();
+    const reason=(p:Page)=>panel(p).getByLabel('Основание решения');
+    await open(seller);
+    await button(seller,'Сообщить об ошибке в оплате').click();
+    await panel(seller).getByLabel('Фактически получено, ₸').fill(String(actual));
+    await reason(seller).fill('Уточнение по выписке');
+    const proofBuffer = await syntheticPdf('Payment record '+actual);
+    await panel(seller).locator('input[type=file]').setInputFiles({name:'proof.pdf',mimeType:'application/pdf',buffer:proofBuffer});
+    const requested=await submit(seller,route,button(seller,'Отправить на подпись'));
+    expect(await api(supplier,route,requested.input)).toEqual(requested.result);
+    await api(supplier,route,{...requested.input,reason:'Изменение повтора'},409);
+    await api(buyer,route,requested.input,403);
+    await send(buyer, await command('REPORT_TRANSFER',{invoiceDocumentId:invoice.id,amountMinor:'10000000',paidAt:new Date().toISOString()}),409);
+    if (!handed && !actual) {
+      await grant(operator,['payment.transfer.confirm','document.upload']);
+      await api(operator,route,requested.input,404);
+      await api(supplier,route,{ ...requested.input,idempotencyKey:randomUUID() },409);
+    }
+    if(!handed) await api(supplier,'/shipments/'+shipment.id+'/transitions',{status:'DISPATCHED',version:shipment.version},409);
+    const current=await workflow();
+    expect(current.corrections).toHaveLength(1);
+    const record=current.corrections[0];
+    const decision=await command('REVIEW_CORRECTION',{approve:true,reason:'Без подписи',correctionId:record.id});
+    await api(operator,route,decision,409);
+    await api(supplier,route,await command('SIGN_CORRECTION',{correctionId:record.id,checksum:'0'.repeat(64),testOnly:true}),409);
+    await submit(seller,route,button(seller,'Подписать тестовой подписью'));
+    await open(admin);
+    await expect(panel(admin)).toContainText('На проверке у оператора');
+    await reason(admin).fill('Сверено с выпиской поставщика');
+    if (!handed && !actual) {
+      const action=await command('REVIEW_CORRECTION',{approve:true,reason:'Проверка отката',correctionId:record.id});
+      const signPermission=await db.permission.findUniqueOrThrow({where:{code:'document.sign'}});
+      const signer=await db.role.findFirstOrThrow({ where:{organizationId:supplier.organizationId}});
+      await db.rolePermission.deleteMany({where:{roleId:signer.id,permissionId:signPermission.id}});
+      await api(operator,route,action,403);
+      await grant(supplier,['document.sign']);
+      const trigger='p12_rollback_'+randomUUID().replaceAll('-','');
+      await db.$executeRawUnsafe(`CREATE FUNCTION "${trigger}"() RETURNS trigger AS $$ BEGIN IF NEW."aggregateId" = '${order.id}' AND NEW."payload"->>'action' = 'REVIEW_CORRECTION' THEN RAISE EXCEPTION 'synthetic correction rollback'; END IF; RETURN NEW; END; $$ LANGUAGE plpgsql`);
+      await db.$executeRawUnsafe(`CREATE TRIGGER "${trigger}" BEFORE INSERT ON "OutboxEvent" FOR EACH ROW EXECUTE FUNCTION "${trigger}"()`);
+      try {
+        await api(operator,route,action,500);
+        expect((await workflow()).corrections[0].status).toBe('REVIEW');
+        expect(await stock()).toEqual(['90','90','0']);
+        expect((await workflow()).paymentStatus).toBe('PAID');
+      } finally {
+        await db.$executeRawUnsafe(`DROP TRIGGER "${trigger}" ON "OutboxEvent"`);
+        await db.$executeRawUnsafe(`DROP FUNCTION "${trigger}"()`);
+      }
+    }
+    const approved=await submit(admin,route,button(admin,'Одобрить исправление'));
+    let last=approved,actor=operator;
+    if(handed){
+      expect((await workflow()).paymentStatus).toBe('PAID');
+      await open(page);
+      await expect(panel(page)).toContainText('Нужен ответ клиники');
+      await reason(page).fill(dispute?'Прошу проверить расхождение':'Подтверждаю сумму');
+      last=await submit(page,route,button(page,dispute?'Оспорить исправление':'Согласиться с исправлением'));
+      actor=buyer;
+      if(dispute){
+        expect((await workflow()).paymentStatus).toBe('PAID');
+        await open(admin);
+        await expect(panel(admin)).toContainText('Открыт спор по оплате');
+        await reason(admin).fill('Обе выписки подтверждают исправление');
+        last=await submit(admin,route,button(admin,'Разрешить спор и исправить'));
+        actor=operator;
+      }
+    }
+    expect(await api(actor,route,last.input)).toEqual(last.result);
+    const result=await workflow();
+    const debt=BigInt(handed)*10000n>BigInt(actual)?(BigInt(handed)*10000n-BigInt(actual))*100n:0n;
+    expect(result).toMatchObject({status:handed?original.status:'AWAITING_PAYMENT',paymentStatus:'UNPAID',correctionPending:false,
+      paymentSummary:{confirmedAmountMinor:String(BigInt(actual)*100n)},returns:[],corrections:[{status:'APPLIED',debtMinor:String(debt),
+      unshippedMinor:String(10000000n-BigInt(actual)*100n-debt)}]});
+    expect(result.manualInvoiceReservation.dueAt).toEqual(original.manualInvoiceReservation.dueAt);
+    expect(result.manualInvoiceReservation.reviewUntil).toEqual(original.manualInvoiceReservation.reviewUntil);
+    expect(await stock()).toEqual([String(100-handed),expired ? String(100-handed) : '90',expired ? '0' : String(10-handed)]);
+    if (expired && handed) {
+      await send(supplier,await command('DECLARE_LATE_REFUND',{reason:'Недопустимый возврат за выданное'}),409);
+    }
+    const claim=await db.orderTransferClaim.findUniqueOrThrow({where:{id:record.claimId}});
+    expect(claim.receivedAmountMinor?.toString()).toBe('10000000');
+    expect(claim.correctedAmountMinor?.toString()).toBe(String(BigInt(actual)*100n));
+    expect(await db.supportTicket.count({ where: {id:record.ticketId,status:'RESOLVED'} })).toBe(1);
+    expect(await db.orderWorkflowEvent.count({where:{supplierOrderId:order.id,action:last.input.action}})).toBe(1);
+    expect(await db.outboxEvent.count({where:{aggregateId:order.id,payload:{path:['eventId'],equals:last.result.eventId}}})).toBe(1);
+    expect(await db.transferCorrection.count({where:{supplierOrderId:order.id}})).toBe(1);
+    await page.setViewportSize({width:390,height:880});
+    for(const p of [page,seller,admin]){
+      await open(p,true);
+      await expect(panel(p)).toContainText('Оплата исправлена');
+      await expect(panel(p)).toContainText('Тестовая подпись поставщика');
+      expect(await panel(p).evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+      if (!handed && !actual && p !== admin) {
+        await expect(p.getByText('Перевод 1 · Исправлено, поступления нет')).toBeVisible();
+      }
+      if (handed===6 && !actual) {
+        const [download] = await Promise.all([
+          p.waitForEvent('download'),
+          button(panel(p),'Основание поставщика (PDF)').click(),
+        ]);
+        expect((await readFile(await download.path())).equals(proofBuffer)).toBe(true);
+        await expect(panel(p)).toContainText(/60\s*000/);
+        await expect(panel(p)).toContainText(/40\s*000/);
+      }
+      if(handed===6)await panel(p).screenshot({path:info.outputPath(p===page?'clinic.png':p===seller?'supplier.png':'operator.png')});
+    }
+    if (handed === 10 || (handed === 6 && !actual)) {
+      await send(buyer,await command('REPORT_TRANSFER',{invoiceDocumentId:invoice.id,amountMinor:'10000000',paidAt:new Date().toISOString()}));
+      const pending = (await workflow()).claims.find((c:{status:string})=>c.status==='PENDING');
+      await send(supplier,await command('CONFIRM_TRANSFER',{claimId:pending.id}));
+      expect((await workflow()).paymentStatus).toBe('PAID');
+      expect(await stock()).toEqual(['90','90','0']);
+    }
+    if (handed===6 && actual===80000) {
+      const propose = async (qty: string, status=201) => send(supplier,await command('PROPOSE_PAID_PART',{items:[{itemId:paid.order.items[0].id,quantity:qty}]}),status);
+      await propose('3',409);
+      await propose('2');
+      const part=(await workflow()).paidParts.find((p:{status:string})=>p.status==='PENDING');
+      await send(buyer,await command('DECIDE_PAID_PART',{partId:part.id,accepted:true}));
+      expect(await stock()).toEqual(['92','90','2']);
+      await propose('1',409);
+    }
+    if(!handed && actual===60000) {
+      await send(supplier,await command('PROPOSE_PAID_PART',{items:[{itemId:paid.order.items[0].id,quantity:'7'}]}),409);
+      await send(supplier,await command('PROPOSE_PAID_PART',{items:[{itemId:paid.order.items[0].id,quantity:'6'}]}));
+      const part=(await workflow()).paidParts.find((p:{status:string})=>p.status==='PENDING');
+      await send(buyer,await command('DECIDE_PAID_PART',{partId:part.id,accepted:true}));
+      expect(await stock()).toEqual(['94','90','4']);
+      const nextShip=await api(supplier,path+'/shipments',makeShipment(6));
+      let version=nextShip.version;
+      const transitions='/shipments/'+nextShip.id+'/transitions';
+      for(const status of ['PLANNED','PACKING','READY'])version=(await api(supplier,transitions,{status,version})).version;
+      const create=await command('REQUEST_CORRECTION',{claimId:record.claimId,proofId:record.proofId,actualMinor:'0',reason:'Параллельная проверка'});
+      const race=await Promise.all([[route,create],[transitions,{status:'DISPATCHED',version}]].map(([url,data])=>
+        request.post('/api'+url,{headers:{authorization:'Bearer '+supplier.accessToken},data})));
+      expect(race.map(r=>r.status()).sort()).toEqual([201,409]);
+      if(race[0].status()===201){
+        const opened=(await workflow()).corrections.at(-1);
+        await api(operator,route,await command('REVIEW_CORRECTION',{correctionId:opened.id,approve:false,reason:'Не подтверждается'}));
+        expect((await workflow()).corrections.at(-1).status).toBe('REJECTED');
+      }
+      expect(await stock()).toEqual(['94','90','4']);
+    }
+    await admin.close();
+    console.log(order.orderNumber, 'handed',handed,'actual',actual,'debtMinor',debt,'stock',await stock());
+  } finally {
+    await seller.close();
+    const orders = await db.supplierOrder.findMany({ where: scopedOrders, select: { id: true } });
+    const ids = orders.map(order => order.id);
+    const shipments = await db.shipment.findMany({ where: { supplierOrderId: { in: ids } }, select: { id: true } });
+    const shipmentIds = shipments.map(shipment => shipment.id);
+    const documents = await db.document.findMany({ where: { supplierOrderId: { in: ids }, ownerOrganizationId: { in: orgs } }, select: { id: true } });
+    await db.orderPaidPart.deleteMany({where:{supplierOrderId:{in:ids}}});
+    await db.transferCorrection.deleteMany({where:{supplierOrderId:{in:ids}}});
+    const tickets = await db.supportTicket.findMany({where:{organizationId:{in:orgs}},select:{id:true}});
+    const ticketIds=tickets.map(t=>t.id);
+    await db.supportLink.deleteMany({where:{ticketId:{in:ticketIds}}});
+    await db.outboxEvent.deleteMany({where:{aggregateId:{in:ticketIds}}});
+    await db.supportTicket.deleteMany({where:{id:{in:ticketIds}}});
+    await db.orderManualReturn.deleteMany({ where: { supplierOrderId: { in: ids } } });
+    await db.orderPaymentReduction.deleteMany({ where: { supplierOrderId: { in: ids } } });
+    await db.orderTransferClaim.deleteMany({ where: { supplierOrderId: { in: ids } } });
+    await db.notification.deleteMany({ where: { recipientOrganizationId: { in: orgs } } });
+    await db.documentParticipant.deleteMany({ where: { documentId: { in: documents.map(document => document.id) } } });
+    await db.document.deleteMany({ where: { id: { in: documents.map(document => document.id) } } });
+    await db.uploadAsset.deleteMany({ where: { organizationId: { in: orgs } } });
+    await db.fulfillmentStep.deleteMany({ where: { shipmentId: { in: shipmentIds } } });
+    await db.shipmentItem.deleteMany({ where: { shipmentId: { in: shipmentIds } } });
+    await db.orderDiscrepancyEvent.deleteMany({ where: { supplierOrderId: { in: ids } } });
+    await db.orderDiscrepancy.deleteMany({ where: { supplierOrderId: { in: ids } } });
+    await db.shipment.deleteMany({ where: { id: { in: shipmentIds } } });
+    await db.outboxEvent.deleteMany({ where: { aggregateId: { in: [...documents.map(document => document.id), ...shipmentIds] } } });
+    await db.organizationRequisitesRevision.deleteMany({ where: { organizationId: { in: orgs } } });
+    await db.organizationRequisites.deleteMany({ where: { organizationId: { in: orgs } } });
+    await fixture.dispose();
+  }
+});

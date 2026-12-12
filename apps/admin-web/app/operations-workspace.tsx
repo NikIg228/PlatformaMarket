@@ -15,7 +15,7 @@ import { Settings24Regular } from "@fluentui/react-icons/svg/settings";
 import { ShieldLock24Regular } from "@fluentui/react-icons/svg/shield-lock";
 import { DmButton } from "@marketplace/ui/actions";
 import { ActionFeedback } from "@marketplace/ui/action-feedback";
-import { AdminShell } from "./admin-shell";
+import dynamic from "next/dynamic";
 import { frontendFeatures } from "@marketplace/api-client";
 import { type ReactNode } from "react";
 import { adminSectionQuery, type AdminSection } from "@marketplace/schemas/product-navigation";
@@ -54,6 +54,11 @@ import {
 
 import { useAdminAccess } from "./use-admin-access";
 import { OperatorNotifications } from "./operator-notifications";
+
+// The shell and its drawer are needed only after operator access is confirmed.
+const AdminShell = dynamic(() => import("./admin-shell").then(module => module.AdminShell), {
+  loading: () => <main className={styles.authLoading}><LoadingState label="Загружаем кабинет…" /></main>,
+});
 
 type SectionId = AdminSection;
 
