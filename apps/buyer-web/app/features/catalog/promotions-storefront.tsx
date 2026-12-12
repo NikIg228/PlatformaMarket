@@ -8,8 +8,9 @@ import { fetchLiveCatalog } from "../../catalog/live-search";
 import type { SearchResult } from "../../catalog-search-types";
 import { PromotionPreview } from "./promotion-preview";
 import { FeaturedPromotions } from "./featured-promotions";
+import { promotionProductHref } from "./promotion-display";
 
-export function PromotionsStorefront({ featured = false, productId, hideEmpty = false }: { featured?: boolean; productId?: string; hideEmpty?: boolean }) {
+export function PromotionsStorefront({ featured = false, productId, hideEmpty = false, returnUrl }: { featured?: boolean; productId?: string; hideEmpty?: boolean; returnUrl?: string }) {
   const preview = process.env.NODE_ENV === "development" && featured && !productId;
   const api = useMemo(() => new MarketplaceApiClient(process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:4012/api", {}), []);
   const [page, setPage] = useState<PublicPromotionPage | null>(null), [error, setError] = useState<string | null>(null), [loading, setLoading] = useState(true);
@@ -60,11 +61,11 @@ export function PromotionsStorefront({ featured = false, productId, hideEmpty = 
         <DmField label="Сортировка"><DmSelect value={query.sort ?? "ENDING"} onChange={(_, data) => update({ sort: data.value as PromotionListQuery["sort"] })}><option value="ENDING">Скоро заканчиваются</option><option value="NEWEST">Сначала новые</option></DmSelect></DmField>
       </form> : null}
       {loading ? <LoadingState label="Загружаем акции" /> : error ? <ErrorState description={error} action={<DmButton onClick={() => setRetry(value => value + 1)}>Повторить загрузку</DmButton>} /> : page?.items.length ? page.items.map(item => <article key={item.id}>
-        <h3><Link href={`/products/${item.productId}`}>{item.terms.name}</Link></h3>
+        <h3><Link href={promotionProductHref(item, returnUrl)}>{item.terms.name}</Link></h3>
         <p>{item.offerName} · {item.supplierName}</p><p>{item.terms.description}</p>
         {item.terms.kind === "BUY_X_GET_Y" ? <p>За {item.terms.buyQuantity} — подарок {item.giftName} × {item.terms.giftQuantity}. Цена покупки: {formatMoney(item.unitPriceMinor, item.currency)}.</p> : <p>Обычная цена: <s>{formatMoney(item.baseAmountMinor, item.currency)}</s> · Цена по акции: <strong>{formatMoney(item.unitPriceMinor, item.currency)}</strong></p>}
         <p>От {item.terms.minimumQuantity} · до {formatDate(item.terms.endsAt)}. С другими скидками не суммируется.</p>
-        <Link href={`/products/${item.productId}`}>Выбрать предложение</Link>
+        <Link href={promotionProductHref(item, returnUrl)}>Выбрать предложение</Link>
       </article>) : <EmptyState title="Действующих акций нет" description="Измените фильтры или вернитесь позже." />}
       {!productId ? <div><DmButton disabled={loading || !query.offset} onClick={() => update({ offset: Math.max(0, (query.offset ?? 0) - 12) })}>Назад</DmButton> <DmButton disabled={loading || !page || (query.offset ?? 0) + page.items.length >= page.total} onClick={() => update({ offset: (query.offset ?? 0) + 12 })}>Далее</DmButton></div> : null}
     </div>

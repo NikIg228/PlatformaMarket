@@ -1,8 +1,9 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHmac, randomUUID } from "node:crypto";
+import { requireSupplierCycleApi } from "./lib/supplier-cycle-target.mjs";
 
-const API = process.env.API_URL ?? "http://127.0.0.1:4012/api";
+const API = await requireSupplierCycleApi();
 const CALLBACK_SECRET =
   process.env.SIGNATURE_CALLBACK_SECRET ??
   "local-signature-callback-secret-2026";
@@ -31,6 +32,7 @@ async function request(
   console.log(`[pdf-cycle] ${method} ${endpoint}`);
   const response = await fetch(`${API}${endpoint}`, {
     method,
+    redirect: "error",
     headers: {
       ...(body ? { "content-type": "application/json" } : {}),
       ...(identity ? identityHeaders(identity) : {}),

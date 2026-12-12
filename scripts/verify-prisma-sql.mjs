@@ -8,7 +8,7 @@ const db = new PrismaClient({ datasourceUrl: url });
 try {
   assertPrismaSqlDiff(url);
   await assertSqlOnlyContract(db, schema);
-  console.log("PASS: Prisma/SQL diff empty; generated search vector and quantity CHECKs intact.");
+  console.log("PASS: Prisma/SQL diff empty; generated search vector, quantity CHECKs and live agreement index intact.");
 } finally {
   await db.$disconnect();
 }

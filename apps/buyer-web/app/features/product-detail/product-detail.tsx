@@ -139,7 +139,7 @@ export function ProductDetail({ initial, returnTo, description, sourceUrl, image
               : <><h2>Документы на товар</h2>{documents.length ? <div className={styles.stack}>{documents.map(document => <div className={styles.document} key={document.href}><div className={styles.choiceGroup}><strong>{document.name}</strong><p className={styles.caption}>{document.description} · {document.format}</p></div><DmButton as="a" href={document.href} download aria-label={`Скачать: ${document.name}`}>Скачать PDF</DmButton></div>)}</div> : <p className={styles.muted}>Файлы документов пока не опубликованы. Запросите документы на выбранный товар у поставщика перед покупкой.</p>}</>}
         </div></DmSurface>}
       </section>
-      {frontendFeatures.promotions ? <PromotionsStorefront productId={initial.product.id} hideEmpty /> : null}
+      {frontendFeatures.promotions ? <PromotionsStorefront productId={initial.product.id} returnUrl={currentReturn} hideEmpty /> : null}
     </main>
   </div>;
 }

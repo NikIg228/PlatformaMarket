@@ -200,3 +200,39 @@ test("shell preserves real link destinations and permits logout recovery", async
   await expect(page).toHaveURL(/\/admin\/login$/);
   expect(count).toBe(2); expect(unexpected).toEqual([]);
 });
+
+test("an earlier logout receipt preserves the replacement session and ends the pending state", async ({ page }) => {
+  const replacement = "10000000-0000-4000-8000-000000000002";
+  let attempts = 0;
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const unexpected = await shellPage(page, 0, async route => {
+    attempts++;
+    expect(route.request().postDataJSON().sessionId).toBe(attempts === 1 ? sessionId : replacement);
+    if (attempts === 1) await pending;
+    return route.fulfill({ json: { sessionId, status: "REVOKED", loginStatus: "SAME_SESSION" } });
+  });
+  const profile = page.getByRole("button", { name: "Меню профиля", exact: true });
+  await profile.click();
+  await page.getByRole("menuitem", { name: "Выйти", exact: true }).press("Enter");
+  try {
+    await expect.poll(() => attempts).toBe(1);
+    await page.evaluate(id => {
+      const key = "dentmarket_admin_session";
+      const previous = JSON.parse(sessionStorage.getItem(key)!);
+      sessionStorage.setItem(key, JSON.stringify({ ...previous, sessionId: id, accessToken: "synthetic-operator-b" }));
+    }, replacement);
+  } finally {
+    release();
+  }
+  await expect(profile).toHaveAttribute("aria-busy", "false");
+  await expect(page).toHaveURL(/\/admin\?section=support$/);
+  await profile.click();
+  await page.getByRole("menuitem", { name: "Выйти", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Повторить выход", exact: true })).toBeVisible();
+  expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem("dentmarket_admin_session") ?? "null")?.sessionId)).toBe(replacement);
+  expect(attempts).toBe(2);
+  expect(unexpected).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});

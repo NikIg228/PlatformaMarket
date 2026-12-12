@@ -81,5 +81,26 @@ export class BuyerSupplierAgreementsService {
   }
   async requestNonRenewal(id: string, reason: string, context: SupplierActorContext) { const agreement = await this.require(id, context); if (agreement.status !== "ACTIVE") throw new ConflictException("Only an active agreement can be marked non-renewing"); return this.prisma.buyerSupplierAgreement.update({ where: { id }, data: { status: "NON_RENEWING", terminationReason: reason } }); }
   async presentation(id: string, context: SupplierActorContext) { const agreement = await this.require(id, context); await this.reconcile(id); return this.prisma.buyerSupplierAgreement.findUniqueOrThrow({ where: { id }, include: { supplier: true, buyer: true, document: { include: { signatures: true } } } }); }
-  async processRenewals(supplierOrganizationId?: string, buyerOrganizationId?: string) { const now = new Date(); const where: Prisma.BuyerSupplierAgreementWhereInput = { status: { in: ["ACTIVE", "NON_RENEWING"] }, endsAt: { lte: now }, ...(supplierOrganizationId ? { supplierOrganizationId } : {}), ...(buyerOrganizationId ? { buyerOrganizationId } : {}) }; const expired = await this.prisma.buyerSupplierAgreement.findMany({ where }); for (const agreement of expired) { if (agreement.status === "ACTIVE" && agreement.autoRenew) await this.prisma.buyerSupplierAgreement.update({ where: { id: agreement.id }, data: { startsAt: agreement.endsAt, endsAt: addYear(agreement.endsAt!), renewalCount: { increment: 1 }, lastRenewedAt: now } }); else await this.prisma.buyerSupplierAgreement.update({ where: { id: agreement.id }, data: { status: "EXPIRED" } }); } }
+  async processRenewals(supplierOrganizationId?: string, buyerOrganizationId?: string) {
+    const now = new Date();
+    const where: Prisma.BuyerSupplierAgreementWhereInput = {
+      status: { in: ["ACTIVE", "NON_RENEWING"] },
+      endsAt: { lte: now },
+      ...(supplierOrganizationId ? { supplierOrganizationId } : {}),
+      ...(buyerOrganizationId ? { buyerOrganizationId } : {}),
+    };
+    const expired = await this.prisma.buyerSupplierAgreement.findMany({ where });
+    for (const { id, status, endsAt, autoRenew } of expired) {
+      if (!endsAt) continue;
+      const observed = { id, status, endsAt, autoRenew };
+      if (status === "ACTIVE" && autoRenew) {
+        await this.prisma.buyerSupplierAgreement.updateMany({
+          where: observed,
+          data: { startsAt: endsAt, endsAt: addYear(endsAt), renewalCount: { increment: 1 }, lastRenewedAt: now },
+        });
+      } else {
+        await this.prisma.buyerSupplierAgreement.updateMany({ where: observed, data: { status: "EXPIRED" } });
+      }
+    }
+  }
 }

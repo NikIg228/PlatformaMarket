@@ -1,9 +1,11 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHmac, randomUUID } from "node:crypto";
-import { parse } from "../apps/api/node_modules/csv-parse/lib/sync.js";
+import { createRequire } from "node:module";
+import { requireSupplierCycleApi } from "./lib/supplier-cycle-target.mjs";
 
-const API = process.env.API_URL ?? "http://127.0.0.1:4012/api";
+const API = await requireSupplierCycleApi();
+const { parse } = createRequire(new URL("../apps/api/package.json", import.meta.url))("csv-parse/sync");
 const SECRET =
   process.env.SIGNATURE_CALLBACK_SECRET ??
   "local-signature-callback-secret-2026";
@@ -42,6 +44,7 @@ async function request(
 ) {
   const response = await fetch(`${API}${endpoint}`, {
     method,
+    redirect: "error",
     headers: {
       ...(body ? { "content-type": "application/json" } : {}),
       ...headers(identity),

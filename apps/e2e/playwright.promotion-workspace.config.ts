@@ -5,7 +5,7 @@ if (process.env.DEPLOYMENT_PROFILE !== "go_live") throw new Error("Promotion wor
 
 export default defineConfig({
   ...canonical,
-  testMatch: "promotion-workspace.spec.ts",
+  testMatch: ["promotion-workspace.spec.ts", "promoted-offer-navigation.spec.ts"],
   webServer: Array.isArray(canonical.webServer) ? canonical.webServer.map((server, index) =>
     index === 0 ? { ...server, env: { ...server.env, DEPLOYMENT_PROFILE: "go_live" } } : server) : [],
 });

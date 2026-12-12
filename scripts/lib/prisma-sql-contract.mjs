@@ -55,4 +55,24 @@ export async function assertSqlOnlyContract(db, schema) {
     assert.equal(constraint.convalidated, true, `Unvalidated SQL CHECK ${name}`);
     assert.equal(normalize(constraint.definition), normalize(expression), `Changed SQL CHECK ${name}`);
   }
+
+  const [liveAgreementIndex] = await db.$queryRaw`
+    SELECT x.indisunique AS "unique", x.indisvalid AS valid, x.indisready AS ready,
+      x.indnatts::int AS "columnCount",
+      ARRAY[pg_get_indexdef(x.indexrelid, 1, true), pg_get_indexdef(x.indexrelid, 2, true),
+        pg_get_indexdef(x.indexrelid, 3, true)] AS columns,
+      pg_get_expr(x.indpred, x.indrelid) AS predicate
+    FROM pg_index x JOIN pg_class t ON t.oid = x.indrelid
+    JOIN pg_namespace n ON n.oid = t.relnamespace
+    JOIN pg_class i ON i.oid = x.indexrelid
+    WHERE n.nspname = ${schema} AND t.relname = 'BuyerSupplierAgreement'
+      AND i.relname = 'BuyerSupplierAgreement_live_parties_status_key'`;
+  assert.ok(liveAgreementIndex?.unique && liveAgreementIndex.valid && liveAgreementIndex.ready,
+    "Missing or invalid unique live agreement index");
+  assert.equal(liveAgreementIndex.columnCount, 3);
+  assert.deepEqual(liveAgreementIndex.columns.map(column => column.replaceAll('"', "")),
+    ["supplierOrganizationId", "buyerOrganizationId", "status"]);
+  assert.equal(liveAgreementIndex.predicate?.replaceAll('::"BuyerSupplierAgreementStatus"', "").replace(/[\s()]/g, ""),
+    "status=ANYARRAY['DRAFT','AWAITING_SIGNATURE','ACTIVE','NON_RENEWING']",
+    "Live agreement uniqueness must exclude terminal statuses");
 }

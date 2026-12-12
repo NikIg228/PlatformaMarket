@@ -1,6 +1,32 @@
 import { describe, expect, it, vi } from "vitest";
 import { DocumentsService } from "./documents.service";
 
+describe("Order document template selection", () => {
+  it.each(["preparation", "shipment pack"] as const)("uses the latest effective revision for %s", async mode => {
+    const shipment = { id: "shipment", status: "DISPATCHED", shipmentNumber: "SHIP-1", items: [],
+      destinationAddress: { line1: "Test street" }, warehouse: { name: "Warehouse", addressLine: "Test street" } };
+    const order = { id: "order", status: "CONFIRMED", paymentStatus: "PAID", supplierOrganizationId: "supplier",
+      orderNumber: "ORDER-1", items: [], shipments: [shipment], subtotalAmountMinor: 500n, currency: "KZT",
+      supplier: { legalName: "Supplier", bin: "980000000001" }, buyer: { legalName: "Buyer", bin: "970000000001" } };
+    const findTemplates = vi.fn(async ({ where, orderBy }: { where: { code: { in: string[] } }; orderBy: { version: string } }) =>
+      (orderBy.version === "desc" ? [2, 1] : [1, 2]).flatMap(version =>
+        where.code.in.map(code => ({ id: `${code}-v${version}`, code, version }))));
+    const prisma = { supplierOrder: { findUnique: vi.fn().mockResolvedValue(order) },
+      documentTemplate: { findMany: findTemplates }, document: { findFirst: vi.fn().mockResolvedValue(null) } };
+    const service = new DocumentsService(prisma as never, {} as never, {} as never, {} as never, {} as never);
+    const generate = vi.spyOn(service, "generate").mockResolvedValue({} as never);
+    const context = { actorId: "actor", organizationId: "supplier" };
+    if (mode === "preparation") await service.prepareOrderDocuments(order.id, context);
+    else await service.generateOrderDocumentPack(order.id, { shipmentId: shipment.id }, context);
+    const codes = ["ORDER_SPECIFICATION_RU", "INVOICE_RU", ...(mode === "shipment pack" ? ["WAYBILL_RU"] : [])];
+    expect(generate.mock.calls.map(([input]) => input.templateId)).toEqual(codes.map(code => `${code}-v2`));
+    expect(findTemplates).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
+      status: "ACTIVE", effectiveFrom: { lte: expect.any(Date) },
+      OR: [{ effectiveTo: null }, { effectiveTo: { gte: expect.any(Date) } }],
+    }) }));
+  });
+});
+
 describe("DocumentsService signature status", () => {
   it("does not sign or regenerate a shipment preview through generic document endpoints", async () => {
     const service = new DocumentsService({} as never, {} as never, {} as never, {} as never, {} as never);

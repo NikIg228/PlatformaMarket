@@ -3793,7 +3793,7 @@ model BuyerSupplierAgreement {
   createdAt              DateTime                     @default(now())
   updatedAt              DateTime                     @updatedAt
 
-  @@unique([supplierOrganizationId, buyerOrganizationId, status], map: "BuyerSupplierAgreement_parties_status_key")
+  // The migration enforces uniqueness for live statuses with a partial PostgreSQL index.
   @@index([supplierOrganizationId, buyerOrganizationId, status, endsAt], map: "BuyerSupplierAgreement_parties_status_ends_idx")
   @@index([buyerOrganizationId, status, endsAt], map: "BuyerSupplierAgreement_buyer_status_ends_idx")
 }

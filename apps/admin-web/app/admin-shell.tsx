@@ -24,9 +24,8 @@ export function AdminShell({ navigation, active, title, onNavigate, actions, chi
     if (logoutPending) return;
     setLogoutPending(true); setLogoutError("");
     void logoutAdmin().catch(() => {
-      setLogoutPending(false);
       setLogoutError("Не удалось подтвердить выход на сервере. Проверьте соединение и повторите выход.");
-    });
+    }).finally(() => setLogoutPending(false));
   };
   return <AppShell variant="workspace" productName="PlatformaMarket" productMark="PM"
     brandHref={home} brandImage={brand.src} workspaceLabel="Операторский кабинет"

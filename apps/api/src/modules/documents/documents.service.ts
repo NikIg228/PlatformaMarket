@@ -486,6 +486,26 @@ export class DocumentsService {
     }
   }
 
+  private async activeOrderTemplates(templateCodes: string[]) {
+    const now = new Date();
+    const templates = await this.prisma.documentTemplate.findMany({
+      where: {
+        code: { in: templateCodes },
+        status: "ACTIVE",
+        effectiveFrom: { lte: now },
+        OR: [{ effectiveTo: null }, { effectiveTo: { gte: now } }],
+      },
+      orderBy: { version: "desc" },
+    });
+    const byCode = new Map<string, (typeof templates)[number]>();
+    for (const template of templates) {
+      if (!byCode.has(template.code)) byCode.set(template.code, template);
+    }
+    const missing = templateCodes.filter(code => !byCode.has(code));
+    if (missing.length) throw new ConflictException(`Active document templates are missing: ${missing.join(", ")}`);
+    return byCode;
+  }
+
   async prepareOrderDocuments(orderId: string, context: SupplierActorContext) {
     const order = await this.prisma.supplierOrder.findUnique({
       where: { id: orderId },
@@ -504,19 +524,7 @@ export class DocumentsService {
     }
 
     const definitions = orderDocumentDefinitions.slice(0, 2);
-    const now = new Date();
-    const templates = await this.prisma.documentTemplate.findMany({
-      where: {
-        code: { in: definitions.map(({ templateCode }) => templateCode) },
-        status: "ACTIVE",
-        effectiveFrom: { lte: now },
-        OR: [{ effectiveTo: null }, { effectiveTo: { gte: now } }],
-      },
-      orderBy: { version: "desc" },
-    });
-    const templateByCode = new Map(templates.map((template) => [template.code, template]));
-    const missingTemplates = definitions.filter(({ templateCode }) => !templateByCode.has(templateCode));
-    if (missingTemplates.length) throw new ConflictException(`Active document templates are missing: ${missingTemplates.map(({ templateCode }) => templateCode).join(", ")}`);
+    const templateByCode = await this.activeOrderTemplates(definitions.map(({ templateCode }) => templateCode));
 
     const tax = documentVat(order.items);
     const orderItems = order.items.map((item, index) => {
@@ -602,20 +610,7 @@ export class DocumentsService {
     const destinationAddress = formatDestinationAddress(shipment.destinationAddress);
     if (!destinationAddress) throw new ConflictException("Shipment destination address is required for the waybill");
 
-    const templates = await this.prisma.documentTemplate.findMany({
-      where: {
-        code: { in: orderDocumentDefinitions.map(({ templateCode }) => templateCode) },
-        status: "ACTIVE",
-        effectiveFrom: { lte: new Date() },
-        OR: [{ effectiveTo: null }, { effectiveTo: { gte: new Date() } }],
-      },
-      orderBy: { version: "desc" },
-    });
-    const templateByCode = new Map(templates.map((template) => [template.code, template]));
-    const missingTemplates = orderDocumentDefinitions.filter(({ templateCode }) => !templateByCode.has(templateCode));
-    if (missingTemplates.length) {
-      throw new ConflictException(`Active document templates are missing: ${missingTemplates.map(({ templateCode }) => templateCode).join(", ")}`);
-    }
+    const templateByCode = await this.activeOrderTemplates(orderDocumentDefinitions.map(({ templateCode }) => templateCode));
 
     const orderItemById = new Map(order.items.map((item) => [item.id, item]));
     const tax = documentVat(order.items);

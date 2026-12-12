@@ -22,7 +22,7 @@ export function deliveryDestination(pathname: string, search: string, cityId: st
   if (!pathname.startsWith("/products/")) return target;
   const selection = new URLSearchParams({ returnTo: target });
   const previous = new URLSearchParams(search);
-  for (const key of ["variant", "packaging"]) {
+  for (const key of ["offer", "variant", "packaging"]) {
     const value = previous.get(key);
     if (value) selection.set(key, value);
   }

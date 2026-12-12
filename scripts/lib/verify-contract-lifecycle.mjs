@@ -26,7 +26,7 @@ export async function verifyContractLifecycle({ prisma, createBuyer, runId }) {
   const evidence = { ipAddress: null, userAgent: "contract-lifecycle-fixture" };
   const review = { expectedVersion: 1, status: "APPROVED", organizationVerified: true,
     representativeVerified: true, reason: "Synthetic checks only" };
-  let documentId;
+  const documentIds = [];
   try {
     await prisma.organizationCapability.createMany({ data: [
       { organizationId: seller.organizationId, capability: "SUPPLIER" },
@@ -93,7 +93,8 @@ export async function verifyContractLifecycle({ prisma, createBuyer, runId }) {
     const document = await prisma.document.create({ data: { ownerOrganizationId: seller.organizationId,
       kind: "FRAMEWORK_SUPPLY_AGREEMENT", format: "PDF", source: "GENERATED", status: "SIGNED",
       title: `Synthetic framework ${runId}`, documentNumber: `${runId}-framework`, metadata: { notLegallyBinding: true } } });
-    documentId = document.id;
+    documentIds.push(document.id);
+    const documentId = document.id;
     const now = Date.now();
     const agreement = await prisma.buyerSupplierAgreement.create({ data: {
       agreementNumber: `${runId}-framework`, supplierOrganizationId: seller.organizationId,
@@ -110,14 +111,41 @@ export async function verifyContractLifecycle({ prisma, createBuyer, runId }) {
     await prisma.buyerSupplierAgreement.update({ where: { id: agreement.id }, data: { endsAt: new Date(now - 1) } });
     assert.deepEqual(await state(), { agreement: null, frameworkAgreementAvailable: false, oneTimeDealAvailable: true });
     assert.equal((await prisma.buyerSupplierAgreement.findUniqueOrThrow({ where: { id: agreement.id } })).status, "EXPIRED");
+
+    const historicalDocument = await prisma.document.create({ data: { ownerOrganizationId: seller.organizationId,
+      kind: "FRAMEWORK_SUPPLY_AGREEMENT", format: "PDF", source: "GENERATED", status: "SIGNED",
+      title: `Synthetic second framework ${runId}`, documentNumber: `${runId}-framework-second`, metadata: { notLegallyBinding: true } } });
+    documentIds.push(historicalDocument.id);
+    const nextAgreement = await prisma.buyerSupplierAgreement.create({ data: {
+      agreementNumber: `${runId}-framework-second`, supplierOrganizationId: seller.organizationId,
+      buyerOrganizationId: foreign.organizationId, documentId: historicalDocument.id, templateVersion: 1,
+      status: "ACTIVE", autoRenew: false, startsAt: new Date(now - 120_000), endsAt: new Date(now - 1),
+    } });
+    await Promise.all([state(), state()]);
+    const expired = await prisma.buyerSupplierAgreement.findMany({ where: { id: { in: [agreement.id, nextAgreement.id] } }, select: { status: true, documentId: true } });
+    assert.equal(expired.length, 2);
+    assert.ok(expired.every(item => item.status === "EXPIRED"));
+    assert.deepEqual(new Set(expired.map(item => item.documentId)), new Set(documentIds));
+
+    const renewalDate = new Date(now - 1_000);
+    await prisma.buyerSupplierAgreement.update({ where: { id: nextAgreement.id }, data: {
+      status: "ACTIVE", autoRenew: true, renewalMode: "AUTO_ANNUAL", endsAt: renewalDate,
+    } });
+    await Promise.all([state(), state(), state()]);
+    const renewed = await prisma.buyerSupplierAgreement.findUniqueOrThrow({ where: { id: nextAgreement.id } });
+    assert.equal(renewed.renewalCount, 1);
+    assert.deepEqual(renewed.startsAt, renewalDate);
+    const nextRenewal = new Date(renewalDate);
+    nextRenewal.setUTCFullYear(nextRenewal.getUTCFullYear() + 1);
+    assert.deepEqual(renewed.endsAt, nextRenewal);
   } finally {
     const receipts = await prisma.supplierTermsAcceptance.findMany({ where: { organizationId: seller.organizationId }, select: { id: true } });
     await prisma.outboxEvent.deleteMany({ where: { aggregateId: { in: receipts.map(value => value.id) } } });
     await prisma.supplierTermsAcceptance.deleteMany({ where: { organizationId: seller.organizationId } });
     await prisma.buyerSupplierAgreement.deleteMany({ where: { supplierOrganizationId: seller.organizationId } });
-    if (documentId) await prisma.document.delete({ where: { id: documentId } });
+    await prisma.document.deleteMany({ where: { id: { in: documentIds } } });
     await prisma.warehouse.deleteMany({ where: { supplierOrganizationId: seller.organizationId } });
     await prisma.organizationCredential.deleteMany({ where: { organizationId: seller.organizationId } });
   }
-  console.log("Contract lifecycle: draft/replay/reacceptance, immutable evidence, separate admission, organization version and effective framework dates PASS");
+  console.log("Contract lifecycle: immutable acceptance, organization versions, separate admission, two historical expiries and one concurrent renewal PASS");
 }

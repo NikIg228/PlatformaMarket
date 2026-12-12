@@ -5,11 +5,12 @@ import { DmButton, DmFeedback, DmField, DmFileInput, DmHeading, DmSurface, DmTex
 import { dmLinkButtonProps } from "@marketplace/ui/link-button";
 import { useWorkspace } from "./workspace";
 import { useSigningAdmission } from "./use-signing-admission";
+import { withWorkspaceLocale } from "./workspace-locale";
 import styles from "./account-settings.module.css";
 import layout from "./requisites.module.css";
 
 export function SettingsSigningAdmission({ onDirtyChange }: { onDirtyChange: (dirty: boolean) => void }) {
-  const state = useSigningAdmission(), { role } = useWorkspace(), has = usePermissions();
+  const state = useSigningAdmission(), { role, locale } = useWorkspace(), has = usePermissions();
   const fileId = useId(), form = useRef<HTMLFormElement>(null);
   const dirty = Boolean(state.file || state.description || state.busy);
   useEffect(() => {
@@ -35,7 +36,8 @@ export function SettingsSigningAdmission({ onDirtyChange }: { onDirtyChange: (di
     {data ? <>
       <dl className={layout.summary}><dt>Организация</dt><dd>{data.requisites.source.legalName}</dd><dt>Подписант</dt><dd>{ip ? "Индивидуальный предприниматель лично" : "Руководитель юридического лица"}</dd>
         {data.identity.status === "VERIFIED" ? <><dt>Подтверждённый ИИН</dt><dd>{data.identity.maskedIin}</dd></> : null}</dl>
-      {!verified ? <DmFeedback presentation="note" tone="warning" title="Сначала подтвердите личность" description="Используйте свою ЭЦП в личном профиле." action={<Link href={`/${role}/profile`} {...dmLinkButtonProps()}>Открыть профиль</Link>} /> : null}
+      {/* The signing page needs its own document response and connection policy. */}
+      {!verified ? <DmFeedback presentation="note" tone="warning" title="Сначала подтвердите личность" description="Используйте свою ЭЦП в личном профиле." action={<a href={withWorkspaceLocale(`/${role}/profile`, locale)} {...dmLinkButtonProps()}>Открыть профиль</a>} /> : null}
       {!requisitesReady ? <DmFeedback presentation="note" tone="warning" title="Нужны подтверждённые реквизиты" description="Проверьте юридическую форму и актуальность реквизитов организации." action={<Link href={`/${role}/settings?tab=requisites`} {...dmLinkButtonProps()}>Открыть реквизиты</Link>} /> : null}
       {admission?.status === "PENDING_REVIEW" ? <DmFeedback presentation="inline" tone="info" title="Заявка на проверке" description="Основание получено. Можно закрыть страницу и вернуться позже. Повторная заявка не требуется." /> : null}
       {admission?.status === "APPROVED" ? <DmFeedback presentation="inline" tone="success" title="Первичный допуск подтверждён" description="Оператор подтвердил ваши полномочия руководителя или ИП. Для смены подписанта обратитесь в поддержку." /> : null}

@@ -100,6 +100,12 @@ test("migration replay, search writes, metadata upgrade and drift detection", { 
       assertPrismaSqlDiff(url);
       await assertSqlOnlyContract(db, schema);
     });
+    await t.test("loss of the SQL-only live agreement index is rejected", async () => {
+      await probe(async tx => {
+        await tx.$executeRawUnsafe('DROP INDEX "BuyerSupplierAgreement_live_parties_status_key"');
+        await assert.rejects(assertSqlOnlyContract(tx, schema), /unique live agreement index/);
+      });
+    });
   } finally {
     await db.$disconnect();
     try {
