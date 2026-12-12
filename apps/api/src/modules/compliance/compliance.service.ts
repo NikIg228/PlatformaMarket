@@ -126,10 +126,11 @@ export class ComplianceService {
     return this.evaluateInternal(input, context, authoritative);
   }
 
-  async assertOfferAllowed(buyerOrganizationId: string, offerId: string, warehouseId: string, inventoryLotId: string | null, context: SupplierActorContext) {
-    const offer = await this.prisma.supplierOffer.findUnique({ where: { id: offerId }, select: { supplierOrganizationId: true } });
+  async assertOfferAllowed(buyerOrganizationId: string, offerId: string, warehouseId: string, inventoryLotId: string | null, context: SupplierActorContext, transaction?: Prisma.TransactionClient) {
+    const db = transaction ?? this.prisma;
+    const offer = await db.supplierOffer.findUnique({ where: { id: offerId }, select: { supplierOrganizationId: true } });
     if (!offer) throw new NotFoundException("Supplier offer not found");
-    const check = await this.evaluateInternal({ sellerOrganizationId: offer.supplierOrganizationId, buyerOrganizationId, offerId, warehouseId, inventoryLotId }, context);
+    const check = await this.evaluateInternal({ sellerOrganizationId: offer.supplierOrganizationId, buyerOrganizationId, offerId, warehouseId, inventoryLotId }, context, false, transaction);
     if (check.status === "BLOCKED") throw new ForbiddenException("Compliance rules prohibit this offer");
     if (check.status === "REVIEW_REQUIRED") throw new ConflictException("Offer requires compliance review before checkout");
     return check;
@@ -148,27 +149,28 @@ export class ComplianceService {
     return check;
   }
 
-  private async evaluateInternal(input: ComplianceEvaluationInput, context: SupplierActorContext, authoritative = false) {
+  private async evaluateInternal(input: ComplianceEvaluationInput, context: SupplierActorContext, authoritative = false, transaction?: Prisma.TransactionClient) {
     if (authoritative && input.sellerOrganizationId !== context.organizationId && !await this.isOperator(context.organizationId)) throw new ForbiddenException("Only the seller or marketplace operator may change publication");
     const at = input.at ? new Date(input.at) : new Date();
-    const seller = await this.prisma.organization.findUnique({ where: { id: input.sellerOrganizationId }, include: { capabilities: true, supplierProfile: true, credentials: true } });
+    const db = transaction ?? this.prisma;
+    const seller = await db.organization.findUnique({ where: { id: input.sellerOrganizationId }, include: { capabilities: true, supplierProfile: true, credentials: true } });
     if (!seller) throw new NotFoundException("Seller organization not found");
-    const buyer = input.buyerOrganizationId ? await this.prisma.organization.findUnique({ where: { id: input.buyerOrganizationId }, include: { capabilities: true } }) : null;
+    const buyer = input.buyerOrganizationId ? await db.organization.findUnique({ where: { id: input.buyerOrganizationId }, include: { capabilities: true } }) : null;
     if (input.buyerOrganizationId && !buyer) throw new NotFoundException("Buyer organization not found");
-    const offer = input.offerId ? await this.prisma.supplierOffer.findUnique({ where: { id: input.offerId }, include: { publication: true, productVariant: { include: { product: { include: { categories: true, industries: { include: { industry: true } } } } } } } }) : null;
+    const offer = input.offerId ? await db.supplierOffer.findUnique({ where: { id: input.offerId }, include: { publication: true, productVariant: { include: { product: { include: { categories: true, industries: { include: { industry: true } } } } } } } }) : null;
     if (input.offerId && (!offer || offer.supplierOrganizationId !== seller.id)) throw new BadRequestException("Offer does not belong to the seller");
-    const warehouse = input.warehouseId ? await this.prisma.warehouse.findUnique({ where: { id: input.warehouseId } }) : null;
+    const warehouse = input.warehouseId ? await db.warehouse.findUnique({ where: { id: input.warehouseId } }) : null;
     if (input.warehouseId && (!warehouse || warehouse.supplierOrganizationId !== seller.id)) throw new BadRequestException("Warehouse does not belong to the seller");
-    const lot = input.inventoryLotId ? await this.prisma.inventoryLot.findUnique({ where: { id: input.inventoryLotId } }) : null;
+    const lot = input.inventoryLotId ? await db.inventoryLot.findUnique({ where: { id: input.inventoryLotId } }) : null;
     if (input.inventoryLotId && (!lot || lot.supplierOrganizationId !== seller.id || (warehouse && lot.warehouseId !== warehouse.id))) throw new BadRequestException("Inventory lot does not belong to the seller warehouse");
     if (lot && offer && (lot.productVariantId !== offer.productVariantId || (lot.offerId && lot.offerId !== offer.id))) throw new BadRequestException("Inventory lot does not belong to this offer variant");
     if (input.supplierOrderId) {
-      const order = await this.prisma.supplierOrder.findUnique({ where: { id: input.supplierOrderId } });
+      const order = await db.supplierOrder.findUnique({ where: { id: input.supplierOrderId } });
       if (!order || order.supplierOrganizationId !== seller.id || (buyer && order.buyerOrganizationId !== buyer.id)) throw new BadRequestException("Supplier order does not match compliance parties");
     }
     const categoryIds = new Set(offer?.productVariant.product.categories.map(({ categoryId }) => categoryId) ?? []);
     const industryCodes = new Set(offer?.productVariant.product.industries.map(({ industry }) => industry.code) ?? []);
-    const activeRules = await this.prisma.complianceRule.findMany({ where: { status: "ACTIVE", effectiveFrom: { lte: at }, OR: [{ effectiveTo: null }, { effectiveTo: { gte: at } }] }, orderBy: [{ priority: "asc" }, { version: "desc" }] });
+    const activeRules = await db.complianceRule.findMany({ where: { status: "ACTIVE", effectiveFrom: { lte: at }, OR: [{ effectiveTo: null }, { effectiveTo: { gte: at } }] }, orderBy: [{ priority: "asc" }, { version: "desc" }] });
     const rules = activeRules.filter((rule) => (!rule.categoryId || categoryIds.has(rule.categoryId)) && (!rule.industryCode || industryCodes.has(rule.industryCode)) && (!rule.productType || rule.productType === offer?.productVariant.product.productType) && (!rule.regulatoryClass || rule.regulatoryClass === offer?.productVariant.product.regulatoryClass)).map((rule): ComplianceRuleInput => ({
       id: rule.id,
       code: rule.code,
@@ -194,7 +196,7 @@ export class ComplianceService {
     });
     const strongest = result.matchedRules.reduce<ComplianceRuleInput | null>((selected, rule) => !selected || this.decisionWeight(rule.decision) > this.decisionWeight(selected.decision) || (rule.decision === selected.decision && rule.priority < selected.priority) ? rule : selected, null);
     const snapshot = { sellerOrganizationId: seller.id, buyerOrganizationId: buyer?.id ?? null, offerId: offer?.id ?? null, warehouseId: warehouse?.id ?? null, inventoryLotId: lot?.id ?? null, supplierOrderId: input.supplierOrderId ?? null, productId: offer?.productVariant.product.id ?? null, productType: offer?.productVariant.product.productType ?? null, regulatoryClass: offer?.productVariant.product.regulatoryClass ?? null, categoryIds: [...categoryIds], industryCodes: [...industryCodes], verifiedCredentialTypes, at: at.toISOString() };
-    const check = await this.prisma.$transaction(async (tx) => {
+    const persist = async (tx: Prisma.TransactionClient) => {
       const created = await tx.complianceCheck.create({ data: {
         sellerOrganizationId: seller.id,
         buyerOrganizationId: buyer?.id,
@@ -218,8 +220,10 @@ export class ComplianceService {
       await tx.auditLog.create({ data: { ...context, action: "compliance.evaluated", entityType: "ComplianceCheck", entityId: created.id, after: { ...snapshot, status: created.status, decision: created.decision, riskLevel: created.riskLevel, reasons: result.reasons } } });
       await tx.outboxEvent.create({ data: { aggregateType: "ComplianceCheck", aggregateId: created.id, eventType: result.status === "BLOCKED" ? "ComplianceBlocked" : result.status === "REVIEW_REQUIRED" ? "ComplianceReviewRequired" : "CompliancePassed", payload: { complianceCheckId: created.id, sellerOrganizationId: seller.id, buyerOrganizationId: buyer?.id ?? null, offerId: offer?.id ?? null, status: result.status, riskLevel: result.riskLevel, reasons: result.reasons } } });
       return created;
-    });
-    return check;
+    };
+    // A successful checkout check rolls back with the order. A rejection is
+    // still recorded for review when the checkout transaction is rolled back.
+    return transaction && result.status === "PASSED" ? persist(transaction) : this.prisma.$transaction(persist);
   }
 
   async reviewCheck(checkId: string, input: ReviewComplianceCheckInput, context: SupplierActorContext) {

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { Prisma } from "@prisma/client";
+import { ConflictException } from "@nestjs/common";
 import { CommerceService } from "./commerce.service";
 import { defaultSupplierCalendar } from "@marketplace/schemas";
 import { supplierResponseDeadline } from "./supplier-calendar-rules";
@@ -121,6 +122,65 @@ describe("checkout accepted commercial snapshot", () => {
     expect(inventory.reserveForOrder).toHaveBeenCalledTimes(1);
     expect(tx.supplierOffer.findFirst).toHaveBeenCalledTimes(1);
     expect(tx.commerceMetricEvent.create).toHaveBeenCalledTimes(1);
+  });
+
+  const serializationConflict = () => new Prisma.PrismaClientKnownRequestError("Synthetic serialization rollback", {
+    code: "P2034", clientVersion: "test",
+  });
+
+  it("retries a rolled-back checkout before reserving stock or publishing effects", async () => {
+    const { run, prisma, tx, inventory } = fixture();
+    prisma.$transaction.mockRejectedValueOnce(serializationConflict());
+    await expect(run()).resolves.toEqual({ id: "checkout" });
+    expect(prisma.$transaction).toHaveBeenCalledTimes(3);
+    expect(tx.checkout.create).toHaveBeenCalledTimes(1);
+    expect(inventory.reserveForOrder).toHaveBeenCalledTimes(1);
+    expect(tx.commerceMetricEvent.create).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["same-key", "another-key"])("resolves the winning cart after rollback with %s", async idempotencyKey => {
+    const { run, prisma, tx, inventory } = fixture();
+    prisma.$transaction.mockRejectedValueOnce(serializationConflict());
+    prisma.checkout.findUnique.mockResolvedValueOnce({ id: "checkout", idempotencyKey });
+    if (idempotencyKey === "same-key") await expect(run()).resolves.toEqual({ id: "checkout" });
+    else await expect(run()).rejects.toMatchObject({ status: 409 });
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(tx.checkout.create).not.toHaveBeenCalled();
+    expect(inventory.reserveForOrder).not.toHaveBeenCalled();
+  });
+
+  it("returns a conflict after exhausting serializable attempts without reserving stock", async () => {
+    const { run, prisma, tx, inventory } = fixture();
+    prisma.$transaction.mockRejectedValue(serializationConflict());
+    await expect(run()).rejects.toMatchObject({ status: 409 });
+    expect(prisma.$transaction).toHaveBeenCalledTimes(5);
+    expect(tx.checkout.create).not.toHaveBeenCalled();
+    expect(inventory.reserveForOrder).not.toHaveBeenCalled();
+  });
+
+  it("lets a transient offer-read failure reach the checkout retry without reporting false unavailability", async () => {
+    const { run, tx, inventory } = fixture();
+    tx.supplierOffer.findFirst.mockRejectedValueOnce(serializationConflict());
+    await expect(run()).resolves.toEqual({ id: "checkout" });
+    expect(tx.supplierOffer.findFirst).toHaveBeenCalledTimes(2);
+    expect(tx.checkout.create).toHaveBeenCalledTimes(1);
+    expect(inventory.reserveForOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries repricing after a transient database failure and writes one audit record", async () => {
+    const { service, tx } = fixture();
+    tx.supplierOffer.findFirst.mockRejectedValueOnce(serializationConflict());
+    await service.reprice("cart", context, 3);
+    expect(tx.cartItem.update).toHaveBeenCalledTimes(1);
+    expect(tx.auditLog.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves a business conflict and does not retry it as a database conflict", async () => {
+    const { run, prisma, inventory } = fixture();
+    prisma.$transaction.mockRejectedValueOnce(new ConflictException("Offer requires compliance review before checkout"));
+    await expect(run()).rejects.toMatchObject({ status: 409, message: "Offer requires compliance review before checkout" });
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(inventory.reserveForOrder).not.toHaveBeenCalled();
   });
 
   it("does not accept a price newer than the displayed snapshot", async () => {

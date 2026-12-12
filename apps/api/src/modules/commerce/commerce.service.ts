@@ -3,7 +3,7 @@ import { fullyReceived } from "../trust-commerce/order-review-eligibility";
 import { CartDeliveryService } from '../logistics/cart-delivery.service';
 import { v5 as uuidv5 } from "uuid";
 import { createPurchaseDraftSchema, orderQuantitySchema, orderLineQuantityLimit, parseFulfillmentQuantity, type CreatePurchaseDraftRequest } from "@marketplace/schemas";
-import { orderConfirmationConflict } from "./order-confirmation-conflict";
+import { orderConfirmationConflict as isSerializableConflict } from "./order-confirmation-conflict";
 import { revalidateOrderConfirmation } from "./order-confirmation-revalidation";
 import { supplierCalendarSnapshot } from "./supplier-calendar.service";
 import { supplierProcessingStart, supplierResponseDeadline } from "./supplier-calendar-rules";
@@ -50,6 +50,14 @@ import { documentReferenceInclude, hasConsistentDocumentReferences, withoutRefer
 import { assertOrganizationProfileComplete } from "../organizations/organization-profile.service";
 import { recoveredCartId, recoverFailedCart } from "./cart-recovery";
 import { claimCheckoutPromotion, releaseCheckoutPromotions } from "../promotions/checkout-promotions";
+import { randomInt } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+
+const cartTransactionAttempts = 5;
+
+function waitForCartRetry(attempt: number) {
+  return delay(50 * attempt + randomInt(40));
+}
 
 @Injectable()
 export class CommerceService {
@@ -460,6 +468,8 @@ export class CommerceService {
             message,
           };
         } catch (error) {
+          if (!(error instanceof NotFoundException || error instanceof ForbiddenException ||
+            error instanceof BadRequestException || error instanceof ConflictException)) throw error;
           return {
             item,
             result: null,
@@ -471,10 +481,7 @@ export class CommerceService {
             current: null,
             canCheckout: false,
             requiresAcceptance: false,
-            message:
-              error instanceof Error
-                ? error.message
-                : "Товар больше недоступен",
+            message: error.message,
           };
         }
       }),
@@ -500,7 +507,7 @@ export class CommerceService {
     this.assertCartVersion(cart, expectedVersion);
     if (acceptedItems?.some(({ cartItemId }) => !cart.items.some(({ id }) => id === cartItemId)))
       throw new BadRequestException("Accepted item does not belong to this cart");
-    await this.prisma.$transaction(async (tx) => {
+    const update = () => this.prisma.$transaction(async (tx) => {
       await this.claimCartVersion(tx, cartId, cart.version, cart.status);
       const current = await this.resolveCart(cart, context, tx);
       const resolved = current.lines.filter(
@@ -548,7 +555,16 @@ export class CommerceService {
         },
       });
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
-    return this.requireCart(cartId, context);
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        await update();
+        return this.requireCart(cartId, context);
+      } catch (error) {
+        if (!isSerializableConflict(error)) throw error;
+        if (attempt >= cartTransactionAttempts) throw this.cartConflict();
+        await waitForCartRetry(attempt);
+      }
+    }
   }
 
   async checkout(
@@ -583,8 +599,8 @@ export class CommerceService {
         itemId: string;
       }>;
     };
-    try {
-      created = await this.prisma.$transaction(
+    const create = () =>
+      this.prisma.$transaction(
         async (tx) => {
           await this.claimCartVersion(tx, cartId, cart.version, cart.status);
           if(input.deliveryPlan && input.deliveryRequest) throw new BadRequestException("Выберите один план доставки.");
@@ -624,9 +640,9 @@ export class CommerceService {
             if (deliveryWarehouseId && (result.balance?.warehouseId !== deliveryWarehouseId || (result.promotion?.gift && result.promotion.gift.balance.warehouseId !== deliveryWarehouseId))) throw new ConflictException('Склад отгрузки изменился. Уточните транспортную упаковку у поставщика и пересчитайте доставку.');
             if (!result.balance) throw new ConflictException("No fresh warehouse balance can fulfill this quantity");
             await this.compliance.assertOfferAllowed(cart.buyerOrganizationId,
-              result.offer.id, result.balance.warehouseId, result.lot?.id ?? null, context);
+              result.offer.id, result.balance.warehouseId, result.lot?.id ?? null, context, tx);
             if (result.promotion?.gift) await this.compliance.assertOfferAllowed(cart.buyerOrganizationId,
-              result.promotion.gift.offer.id, result.promotion.gift.balance.warehouseId, result.promotion.gift.lot?.id ?? null, context);
+              result.promotion.gift.offer.id, result.promotion.gift.balance.warehouseId, result.promotion.gift.lot?.id ?? null, context, tx);
           }
           const total = lines.reduce((sum, line) => sum.plus(line.result.total), new Prisma.Decimal(0));
           const groups = new Map<string, typeof lines>();
@@ -764,31 +780,29 @@ export class CommerceService {
         },
         { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
       );
-    } catch (error) {
-      // Preserve the actionable validation envelope instead of disguising a
-      // known terms conflict as an unknown concurrent transaction failure.
-      if (error instanceof ConflictException) {
-        const response = error.getResponse();
-        if (typeof response === "object" && "code" in response &&
-          (response.code === "CART_REVALIDATION_REQUIRED" || response.code === "CART_ITEMS_UNAVAILABLE")) throw error;
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        created = await create();
+        break;
+      } catch (error) {
+        const response = error instanceof ConflictException ? error.getResponse() : null;
+        const staleCart = response !== null && typeof response === "object" && "code" in response && response.code === "CART_VERSION_CONFLICT";
+        const serializationConflict = isSerializableConflict(error);
+        const duplicate = error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
+        if (!serializationConflict && !duplicate && !staleCart) throw error;
+
+        const raced = await this.prisma.checkout.findUnique({ where: { cartId } });
+        if (raced && raced.idempotencyKey === input.idempotencyKey) return this.getCheckout(raced.id, context);
+        if (raced) throw new ConflictException("Cart was checked out concurrently");
+        // Only the rolled-back SQL transaction can be retried. Reserving inventory
+        // and calling external systems begin after it commits.
+        if (serializationConflict && attempt < cartTransactionAttempts) {
+          await waitForCartRetry(attempt);
+          continue;
+        }
+        if (staleCart) throw error;
+        throw new ConflictException("Checkout conflicted with a concurrent transaction; retry the request");
       }
-      if (
-        error instanceof ConflictException ||
-        (error instanceof Prisma.PrismaClientKnownRequestError &&
-        ["P2002", "P2034"].includes(error.code))
-      ) {
-        const raced = await this.prisma.checkout.findUnique({
-          where: { cartId },
-        });
-        if (raced && raced.idempotencyKey === input.idempotencyKey)
-          return this.getCheckout(raced.id, context);
-        if (raced)
-          throw new ConflictException("Cart was checked out concurrently");
-        throw new ConflictException(
-          "Checkout conflicted with a concurrent transaction; retry the request",
-        );
-      }
-      throw error;
     }
 
     const reservedIds: string[] = [];
@@ -1281,7 +1295,7 @@ export class CommerceService {
       try {
         return await confirm();
       } catch (error) {
-        if (!orderConfirmationConflict(error)) throw error;
+        if (!isSerializableConflict(error)) throw error;
       }
     }
     throw new ConflictException(

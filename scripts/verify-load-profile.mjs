@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { PrismaClient } from "@prisma/client";
+import { completeFixtureOrganization } from "./lib/organization-profile-fixture.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const apiDirectory = path.join(root, "apps", "api");
@@ -463,18 +464,8 @@ try {
   prisma = new PrismaClient({ datasourceUrl: harnessUrl.toString() });
   await prisma.$connect();
 
-  const [operatorMembership, buyers, suppliers, postgresVersion] =
+  const [buyerOrganizations, suppliers, postgresVersion] =
     await Promise.all([
-      prisma.organizationMembership.findFirst({
-        where: {
-          status: "ACTIVE",
-          organization: {
-            capabilities: { some: { capability: "MARKETPLACE_OPERATOR" } },
-          },
-        },
-        select: { userId: true, organizationId: true },
-        orderBy: { createdAt: "asc" },
-      }),
       prisma.organization.findMany({
         where: {
           capabilities: { some: { capability: "BUYER" } },
@@ -491,15 +482,26 @@ try {
       }),
       prisma.$queryRawUnsafe("SELECT version() AS version"),
     ]);
-  assert(operatorMembership, "Marketplace operator identity is missing");
   assert(
-    buyers.length === 10,
-    `Expected 10 pilot buyers, received ${buyers.length}`,
+    buyerOrganizations.length === 10,
+    `Expected 10 pilot buyers, received ${buyerOrganizations.length}`,
   );
   assert(
     suppliers === 10,
     `Expected 10 pilot suppliers, received ${suppliers}`,
   );
+  const buyers = [];
+  for (const { id } of buyerOrganizations) {
+    await completeFixtureOrganization(prisma, id, harnessUrl);
+    const identity = await prisma.$transaction(async tx => {
+      const user = await tx.user.create({ data: { email: `${id}@example.invalid`, displayName: "Synthetic load buyer", emailVerifiedAt: new Date() } });
+      const role = await tx.role.create({ data: { organizationId: id, code: "load-buyer", name: "Synthetic load buyer",
+        permissions: { create: { permission: { connect: { code: "order.create" } } } } } });
+      return tx.organizationMembership.create({ data: { userId: user.id, organizationId: id, status: "ACTIVE",
+        roles: { create: { roleId: role.id } } }, select: { userId: true, organizationId: true } });
+    });
+    buyers.push({ id, identity });
+  }
 
   api = spawn(process.execPath, [apiEntry], {
     cwd: apiDirectory,
@@ -522,11 +524,10 @@ try {
   });
   await waitForReadiness();
 
-  const identity = operatorMembership;
   const initial = await request(
     "setup.search",
     `/marketplace/search?buyerOrganizationId=${buyers[0].id}&inStock=true&limit=100&sort=PRICE_ASC`,
-    { identity },
+    { identity: buyers[0].identity },
   );
   const products = initial.body?.items ?? [];
   const offers = products.flatMap((product) => product.offers ?? []);
@@ -546,6 +547,7 @@ try {
 
   for (let index = 0; index < 20; index += 1) {
     const buyer = buyers[index % buyers.length];
+    const { identity } = buyer;
     if (index % 2 === 0)
       await request(
         "warmup.search",
@@ -567,6 +569,7 @@ try {
     config.readConcurrency,
     async (index) => {
       const buyer = buyers[index % buyers.length];
+      const { identity } = buyer;
       if (index % 3 === 0) {
         const product = products[index % products.length];
         await request(
@@ -596,6 +599,7 @@ try {
     async (index) =>
       measured("write.flow", async () => {
         const buyer = buyers[index % buyers.length];
+        const { identity } = buyer;
         const offer =
           availableOffers[index % Math.min(availableOffers.length, 200)];
         const cart = (
@@ -620,7 +624,7 @@ try {
           })
         ).body;
         assert(validation.canCheckout, `Cart ${cart.id} failed validation`);
-        await request("write.cart.reprice", `/carts/${cart.id}/reprice`, {
+        const repriced = await request("write.cart.reprice", `/carts/${cart.id}/reprice`, {
           method: "POST",
           identity,
           body: { expectedVersion: validation.cartVersion, acceptedItems: validation.items.filter(item => item.current).map(item => ({ cartItemId: item.cartItemId, snapshot: item.current })) },
@@ -631,13 +635,13 @@ try {
           request("write.checkout", `/carts/${cart.id}/checkout`, {
             method: "POST",
             identity,
-            body: { idempotencyKey },
+            body: { idempotencyKey, expectedVersion: repriced.body.version },
             expected: [201],
           }),
           request("write.checkout", `/carts/${cart.id}/checkout`, {
             method: "POST",
             identity,
-            body: { idempotencyKey },
+            body: { idempotencyKey, expectedVersion: repriced.body.version },
             expected: [201],
           }),
         ]);
@@ -651,6 +655,13 @@ try {
     writeErrors.length === 0,
     `Write profile failed: ${writeErrors.slice(0, 5).join("; ")}`,
   );
+  const buyerIds = buyers.map(({ id }) => id);
+  const [checkoutCount, complianceCount] = await Promise.all([
+    prisma.checkout.count({ where: { buyerOrganizationId: { in: buyerIds }, status: "COMPLETED" } }),
+    prisma.complianceCheck.count({ where: { buyerOrganizationId: { in: buyerIds }, status: "PASSED" } }),
+  ]);
+  assert(checkoutCount === config.writeFlows, `Expected one completed checkout per request pair, found ${checkoutCount}`);
+  assert(complianceCount === 2 * config.writeFlows, `Expected one successful compliance check at add and checkout, found ${complianceCount}`);
 
   const scarceOffer = offers[Math.min(offers.length - 1, 499)];
   const scarceBalance = await prisma.inventoryBalance.findFirst({
@@ -686,6 +697,7 @@ try {
   const scarceCarts = await Promise.all(
     [0, 1].map(async (index) => {
       const buyer = buyers[index];
+      const { identity } = buyer;
       const cart = (
         await request("scarce.cart.create", `/buyers/${buyer.id}/carts`, {
           method: "POST",
@@ -700,15 +712,16 @@ try {
         body: { offerId: scarceOffer.id, quantity: 4 },
         expected: [201],
       });
-      return { cart, buyer };
+      const { body } = await request("scarce.cart.read", `/carts/${cart.id}`, { identity });
+      return { cart: body, identity };
     }),
   );
   const scarceResults = await Promise.all(
-    scarceCarts.map(({ cart }, index) =>
+    scarceCarts.map(({ cart, identity }, index) =>
       request("scarce.checkout", `/carts/${cart.id}/checkout`, {
         method: "POST",
         identity,
-        body: { idempotencyKey: `b46-scarce-${runId}-${index}` },
+        body: { idempotencyKey: `b46-scarce-${runId}-${index}`, expectedVersion: cart.version },
         expected: [201, 409],
       }),
     ),
@@ -735,6 +748,7 @@ try {
       let iteration = 0;
       while (Date.now() < soakDeadline) {
         const buyer = buyers[(worker + iteration) % buyers.length];
+        const { identity } = buyer;
         const product = products[(worker * 7 + iteration) % products.length];
         if (iteration % 2 === 0)
           await request(
