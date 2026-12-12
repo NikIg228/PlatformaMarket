@@ -21,8 +21,16 @@ function syntheticPdf(summary: string) {
 const button = (scope: Page | Locator, name: string) => scope.getByRole('button', { name, exact: true });
 
 
-for (const [handed,actual,dispute] of [[0,0,false],[6,0,false],[8,60000,true],[10,0,false],[0,60000,false],[6,60000,false],[0,10000,false],[6,80000,false]] as const)
-test(`P12: handed ${handed}, actual ${actual}, disputed ${dispute}`, async ({ page, browser, request, baseURL }, info) => {
+const cases = [
+  [0,0,false,'correction first'], [0,0,false,'cancellation first'], [0,0,false,'concurrent'],
+  [0,0,false],[6,0,false],[8,60000,true],[10,0,false],[0,60000,false],[6,60000,false],[0,10000,false],[6,80000,false],
+] as const;
+for (const [handed, actual, dispute, conflict] of cases)
+test(conflict ? 'P12 x P08: ' + conflict : `P12: handed ${handed}, actual ${actual}, disputed ${dispute}`, async ({ page, browser, request, baseURL }, info) => {
+  const units = conflict ? 3 : 10;
+  const unitMinor = conflict ? 150000n : 1000000n;
+  const invoiceMinor = String(BigInt(units) * unitMinor);
+  const available = String(100 - units);
   const fixture = await offerPromotionFixture({ operatorOrderRead: true });
   const { db, buyer, supplier, operator, main, gift } = fixture;
   const orgs = [buyer.organizationId, supplier.organizationId];
@@ -79,7 +87,7 @@ test(`P12: handed ${handed}, actual ${actual}, disputed ${dispute}`, async ({ pa
         taxPeriodId: vat.periodId, status: 'VAT_PAYER', effectiveFrom: '2026-01-01', effectiveTo: null },
     };
     const offerIds = [main.id, gift.id];
-    await db.offerPrice.updateMany({ where: { offerId: { in: offerIds } }, data: { amountMinor: 1000000, taxSnapshot, vatRate: 16 } });
+    await db.offerPrice.updateMany({ where: { offerId: { in: offerIds } }, data: { amountMinor: String(unitMinor), taxSnapshot, vatRate: 16 } });
     const offers = await db.supplierOffer.findMany({ where: { id: { in: offerIds } } });
     for (const offer of offers) await db.productVariant.update({ where: { id: offer.productVariantId }, data: { saleUnitId: offer.saleUnitId } });
 
@@ -91,7 +99,7 @@ test(`P12: handed ${handed}, actual ${actual}, disputed ${dispute}`, async ({ pa
     expect(await stock()).toEqual(['100', '100', '0']);
 
     const cart = await api(buyer, `/buyers/${buyer.organizationId}/carts`, { currency: 'KZT' });
-    await api(buyer, `/carts/${cart.id}/items`, { offerId: main.id, quantity: 10 });
+    await api(buyer, `/carts/${cart.id}/items`, { offerId: main.id, quantity: units });
     const cartState = await api(buyer, `/carts/${cart.id}`);
     const checkout = await api(buyer, `/carts/${cart.id}/checkout`, {
       expectedVersion: cartState.version, idempotencyKey: randomUUID(), deliveryRequest: { method: 'PICKUP' },
@@ -112,24 +120,24 @@ test(`P12: handed ${handed}, actual ${actual}, disputed ${dispute}`, async ({ pa
     await api(buyer, path + '/proposals', { action: 'ACCEPT', expectedVersion: proposal.version, proposalId: proposal.proposalId, idempotencyKey: randomUUID() });
     const invoice = await api(supplier, '/documents/upload', {
       ownerOrganizationId: supplier.organizationId, supplierOrderId: order.id, kind: 'INVOICE', format: 'PDF', title: 'Тестовый счёт',
-      documentNumber: randomUUID(), amountMinor: '10000000', currency: 'KZT', fileName: 'synthetic.pdf', contentBase64: (await syntheticPdf('Synthetic invoice 10 x 10000 = 100000 KZT')).toString('base64'), requiredSignatureCount: 0,
+      documentNumber: randomUUID(), amountMinor: invoiceMinor, currency: 'KZT', fileName: 'synthetic.pdf', contentBase64: (await syntheticPdf('Synthetic invoice ' + units + ' x ' + unitMinor / 100n + ' KZT')).toString('base64'), requiredSignatureCount: 0,
     });
     await send(supplier, await command('ISSUE_INVOICE', { documentId: invoice.id }));
-    expect(await stock()).toEqual(['100','90','10']);
-    await send(buyer, await command('REPORT_TRANSFER', { invoiceDocumentId: invoice.id, amountMinor: '10000000', paidAt: new Date().toISOString(), comment: 'Тестовый перевод' }));
+    expect(await stock()).toEqual(['100',available,String(units)]);
+    await send(buyer, await command('REPORT_TRANSFER', { invoiceDocumentId: invoice.id, amountMinor: invoiceMinor, paidAt: new Date().toISOString(), comment: 'Тестовый перевод' }));
     const reported = await workflow();
-    const confirm = await command('CONFIRM_TRANSFER', { claimId: reported.claims[0].id, receivedAmountMinor: '10000000' });
+    const confirm = await command('CONFIRM_TRANSFER', { claimId: reported.claims[0].id, receivedAmountMinor: invoiceMinor });
     const confirmation = await send(supplier, confirm);
     expect((await send(supplier, confirm)).eventId).toBe(confirmation.eventId);
     const paid = await workflow();
-    expect(paid).toMatchObject({ order: { items: [{ acceptedQuantity: '10' }] }, status: 'PAID', paymentStatus: 'PAID',
-      paymentSummary: { confirmedAmountMinor: '10000000', remainingAmountMinor: '0' } });
+    expect(paid).toMatchObject({ order: { items: [{ acceptedQuantity: String(units) }] }, status: 'PAID', paymentStatus: 'PAID',
+      paymentSummary: { confirmedAmountMinor: invoiceMinor, remainingAmountMinor: '0' } });
 
-    expect(await stock()).toEqual(['90','90','0']);
+    expect(await stock()).toEqual([available,available,'0']);
     const route=path+'/workflow/transfer-corrections';
     const makeShipment = (quantity:number) => ({warehouseId:inventory.warehouseId,method:'PICKUP',recipientName:'Клиника',
       items:[{supplierOrderItemId:paid.order.items[0].id,quantity}],fulfillmentSteps:[]});
-    let shipment = await api(supplier,path+'/shipments',makeShipment(handed || 10));
+    let shipment = await api(supplier,path+'/shipments',makeShipment(handed || units));
     const transition = async (status:string) => {
       shipment=await api(supplier,'/shipments/'+shipment.id+'/transitions',{status,version:shipment.version});
     };
@@ -157,25 +165,111 @@ test(`P12: handed ${handed}, actual ${actual}, disputed ${dispute}`, async ({ pa
     };
     const panel=(p:Page)=>p.getByRole('region',{name:'Исправление перевода',exact:true}).first();
     const reason=(p:Page)=>panel(p).getByLabel('Основание решения');
-    await open(seller);
-    await button(seller,'Сообщить об ошибке в оплате').click();
-    await panel(seller).getByLabel('Фактически получено, ₸').fill(String(actual));
-    await reason(seller).fill('Уточнение по выписке');
     const proofBuffer = await syntheticPdf('Payment record '+actual);
-    await panel(seller).locator('input[type=file]').setInputFiles({name:'proof.pdf',mimeType:'application/pdf',buffer:proofBuffer});
-    const requested=await submit(seller,route,button(seller,'Отправить на подпись'));
+    const requestInCabinet = async () => {
+      await open(seller);
+      await button(seller,'Сообщить об ошибке в оплате').click();
+      await panel(seller).getByLabel('Фактически получено, ₸').fill(String(actual));
+      await reason(seller).fill('Уточнение по выписке');
+      await panel(seller).locator('input[type=file]').setInputFiles({name:'proof.pdf',mimeType:'application/pdf',buffer:proofBuffer});
+      return submit(seller,route,button(seller,'Отправить на подпись'));
+    };
+
+    const dispatchBlocked = () => api(supplier,'/shipments/'+shipment.id+'/transitions',{status:'DISPATCHED',version:shipment.version},409);
+    const cancellation = {
+      action: 'REQUEST_RETURN', kind: 'PARTIAL_CANCELLATION', reason: 'Отмена одной единицы до выдачи',
+      items: [{ orderItemId: paid.order.items[0].id, quantity: '1', condition: 'Товар не выдан' }],
+      expectedVersion: original.version, idempotencyKey: randomUUID(),
+    };
+    const returnsTab = (p: Page) => p.getByRole('tab',{name:/^Возвраты/}).press('Enter');
+    const startConflict = async () => {
+      const proof = await api(supplier, '/documents/upload', {
+        ownerOrganizationId: supplier.organizationId, supplierOrderId: order.id, kind: 'OTHER', format: 'PDF',
+        title: 'Основание для проверки перевода', documentNumber: randomUUID(), requiredSignatureCount: 0,
+        fileName: 'proof.pdf', contentBase64: proofBuffer.toString('base64'),
+      });
+      const correction = {
+        action: 'REQUEST_CORRECTION', claimId: original.claims[0].id, actualMinor: '0', proofId: proof.id,
+        reason: 'Уточнение по выписке', expectedVersion: original.version, idempotencyKey: randomUUID(),
+      };
+      // Both requests refer to the same snapshot. Exercise each serialization and the actual race.
+      const correct = () => request.post('/api'+route,{headers:{authorization:'Bearer '+supplier.accessToken},data:correction});
+      const cancel = () => request.post('/api'+path+'/workflow',{headers:{authorization:'Bearer '+buyer.accessToken},data:cancellation});
+      const responses = conflict === 'concurrent' ? await Promise.all([correct(),cancel()])
+        : conflict === 'correction first' ? [await correct(),await cancel()] : [await cancel(),await correct()];
+      const [correctionResponse, cancelResponse] = conflict === 'cancellation first' ? responses.reverse() : responses;
+      const statuses = [correctionResponse.status(),cancelResponse.status()];
+      if (conflict === 'concurrent') expect([...statuses].sort()).toEqual([201,409]);
+      else expect(statuses).toEqual(conflict === 'correction first' ? [201,409] : [409,201]);
+      const held = await workflow();
+      expect(held.version).toBe(original.version+1);
+      expect(held.paymentSummary).toEqual(original.paymentSummary);
+      expect(held.corrections.length + held.returns.length).toBe(1);
+      expect(await stock()).toEqual(['97','97','0']);
+      await dispatchBlocked();
+      console.log(order.orderNumber, conflict, 'correction',correctionResponse.status(),'cancellation',cancelResponse.status());
+      if (correctionResponse.ok()) {
+        expect(held.returns).toHaveLength(0);
+        return {input:correction,result:await correctionResponse.json()};
+      }
+
+      expect(held.returns).toMatchObject([{status:'REQUESTED',amountMinor:'150000',refundDueAt:null}]);
+      expect(await send(buyer,cancellation)).toEqual(await cancelResponse.json());
+      await api(supplier,route,{...correction,expectedVersion:held.version,idempotencyKey:randomUUID()},409);
+      expect(await db.transferCorrection.count({where:{supplierOrderId:order.id}})).toBe(0);
+      for (const p of [page,seller,admin]) {
+        await open(p);
+        if (p===seller) {
+          await expect(p.getByText(/Исправление перевода недоступно из-за заявки/)).toBeVisible();
+          await expect(button(p,'Сообщить об ошибке в оплате')).toHaveCount(0);
+        }
+        if (p!==admin) await returnsTab(p);
+        await expect(p.getByText(cancellation.reason,{exact:true})).toBeVisible();
+      }
+      // The request is still pending, so a supplier who found no money rejects the refund.
+      await seller.getByLabel('Комментарий к решению о возврате').fill('Поступления нет, нужна сверка перевода');
+      const rejection = await submit(seller,path+'/workflow',button(seller,'Отклонить заявку'),'DECIDE_RETURN');
+      expect(await send(supplier,rejection.input)).toEqual(rejection.result);
+      expect((await workflow()).returns).toMatchObject([{status:'REJECTED',refundDueAt:null}]);
+      expect(await stock()).toEqual(['97','97','0']);
+      await open(seller);
+      await expect(button(seller,'Сообщить об ошибке в оплате')).toBeVisible();
+      const input = {...correction, expectedVersion:rejection.result.version, idempotencyKey:randomUUID()};
+      return {input,result:await api(supplier,route,input)};
+    };
+
+    const requested = conflict ? await startConflict() : await requestInCabinet();
     expect(await api(supplier,route,requested.input)).toEqual(requested.result);
     await api(supplier,route,{...requested.input,reason:'Изменение повтора'},409);
     await api(buyer,route,requested.input,403);
-    await send(buyer, await command('REPORT_TRANSFER',{invoiceDocumentId:invoice.id,amountMinor:'10000000',paidAt:new Date().toISOString()}),409);
+    await send(buyer, await command('REPORT_TRANSFER',{invoiceDocumentId:invoice.id,amountMinor:invoiceMinor,paidAt:new Date().toISOString()}),409);
     if (!handed && !actual) {
       await grant(operator,['payment.transfer.confirm','document.upload']);
       await api(operator,route,requested.input,404);
       await api(supplier,route,{ ...requested.input,idempotencyKey:randomUUID() },409);
     }
-    if(!handed) await api(supplier,'/shipments/'+shipment.id+'/transitions',{status:'DISPATCHED',version:shipment.version},409);
+    if(!handed) await dispatchBlocked();
     const current=await workflow();
     expect(current.corrections).toHaveLength(1);
+    if (conflict) {
+      expect(current.canRequestPartialCancellation).toBe(false);
+      expect(current.paymentSummary.confirmedAmountMinor).toBe(invoiceMinor);
+      await send(buyer,{...cancellation,expectedVersion:current.version,idempotencyKey:randomUUID()},409);
+      await open(seller);
+      await page.setViewportSize({width:390,height:880});
+      for (const p of [page,admin]) {
+        await open(p);
+        await expect(panel(p)).toContainText('Ожидает подписи поставщика');
+        await expect(panel(p)).toContainText(/4\s*500/);
+      }
+      for (const p of [page,seller]) {
+        await returnsTab(p);
+        await expect(p.getByText(/Отмена и возврат приостановлены/)).toBeVisible();
+        await expect(p.getByLabel('Причина обращения')).toHaveCount(0);
+        await expect(p.getByRole('button',{name:/Запросить частичную отмену|Отправить заявку на возврат/})).toHaveCount(0);
+      }
+      await seller.getByRole('tab',{name:'Оплата',exact:true}).press('Enter');
+    }
     const record=current.corrections[0];
     const decision=await command('REVIEW_CORRECTION',{approve:true,reason:'Без подписи',correctionId:record.id});
     await api(operator,route,decision,409);
@@ -184,7 +278,7 @@ test(`P12: handed ${handed}, actual ${actual}, disputed ${dispute}`, async ({ pa
     await open(admin);
     await expect(panel(admin)).toContainText('На проверке у оператора');
     await reason(admin).fill('Сверено с выпиской поставщика');
-    if (!handed && !actual) {
+    if (!conflict && !handed && !actual) {
       const action=await command('REVIEW_CORRECTION',{approve:true,reason:'Проверка отката',correctionId:record.id});
       const signPermission=await db.permission.findUniqueOrThrow({where:{code:'document.sign'}});
       const signer=await db.role.findFirstOrThrow({ where:{organizationId:supplier.organizationId}});
@@ -203,6 +297,10 @@ test(`P12: handed ${handed}, actual ${actual}, disputed ${dispute}`, async ({ pa
         await db.$executeRawUnsafe(`DROP TRIGGER "${trigger}" ON "OutboxEvent"`);
         await db.$executeRawUnsafe(`DROP FUNCTION "${trigger}"()`);
       }
+    }
+    if (conflict) {
+      await dispatchBlocked();
+      expect(await stock()).toEqual(['97','97','0']);
     }
     const approved=await submit(admin,route,button(admin,'Одобрить исправление'));
     let last=approved,actor=operator;
@@ -224,18 +322,33 @@ test(`P12: handed ${handed}, actual ${actual}, disputed ${dispute}`, async ({ pa
     }
     expect(await api(actor,route,last.input)).toEqual(last.result);
     const result=await workflow();
-    const debt=BigInt(handed)*10000n>BigInt(actual)?(BigInt(handed)*10000n-BigInt(actual))*100n:0n;
+    const debt=BigInt(handed)*unitMinor>BigInt(actual)*100n?BigInt(handed)*unitMinor-BigInt(actual)*100n:0n;
     expect(result).toMatchObject({status:handed?original.status:'AWAITING_PAYMENT',paymentStatus:'UNPAID',correctionPending:false,
-      paymentSummary:{confirmedAmountMinor:String(BigInt(actual)*100n)},returns:[],corrections:[{status:'APPLIED',debtMinor:String(debt),
-      unshippedMinor:String(10000000n-BigInt(actual)*100n-debt)}]});
+      paymentSummary:{confirmedAmountMinor:String(BigInt(actual)*100n)},returns:conflict ? current.returns : [],corrections:[{status:'APPLIED',debtMinor:String(debt),
+      unshippedMinor:String(BigInt(invoiceMinor)-BigInt(actual)*100n-debt)}]});
     expect(result.manualInvoiceReservation.dueAt).toEqual(original.manualInvoiceReservation.dueAt);
     expect(result.manualInvoiceReservation.reviewUntil).toEqual(original.manualInvoiceReservation.reviewUntil);
-    expect(await stock()).toEqual([String(100-handed),expired ? String(100-handed) : '90',expired ? '0' : String(10-handed)]);
+    expect(await stock()).toEqual([String(100-handed),expired ? String(100-handed) : available,expired ? '0' : String(units-handed)]);
+    if (conflict) {
+      const where = {supplierOrderId:order.id};
+      expect(result.order.items[0].acceptedQuantity).toBe('3');
+      expect(result.paymentSummary).toMatchObject({remainingAmountMinor:'450000',overpaidAmountMinor:'0'});
+      const reservation = await db.inventoryReservation.findUniqueOrThrow({where:{supplierOrderItemId:paid.order.items[0].id}});
+      expect(reservation.status).toBe('ACTIVE');
+      expect(reservation.quantity.toString()).toBe('3');
+      expect((await db.shipment.findUniqueOrThrow({where:{id:shipment.id}})).status).toBe('CANCELLED');
+      expect(await db.orderManualReturn.count({where:{...where,status:{not:'REJECTED'}}})).toBe(0);
+      expect(await db.orderWorkflowEvent.count({where:{...where,action:{in:['SEND_MANUAL_REFUND','RECEIVE_MANUAL_REFUND']}}})).toBe(0);
+      expect(await db.shipment.count({where:{...where,dispatchedAt:{not:null}}})).toBe(0);
+      await send(buyer,{...cancellation,expectedVersion:result.version,idempotencyKey:randomUUID()},409);
+      expect((await workflow(supplier)).paymentSummary).toEqual(result.paymentSummary);
+      expect(await stock()).toEqual(['100','97','3']);
+    }
     if (expired && handed) {
       await send(supplier,await command('DECLARE_LATE_REFUND',{reason:'Недопустимый возврат за выданное'}),409);
     }
     const claim=await db.orderTransferClaim.findUniqueOrThrow({where:{id:record.claimId}});
-    expect(claim.receivedAmountMinor?.toString()).toBe('10000000');
+    expect(claim.receivedAmountMinor?.toString()).toBe(invoiceMinor);
     expect(claim.correctedAmountMinor?.toString()).toBe(String(BigInt(actual)*100n));
     expect(await db.supportTicket.count({ where: {id:record.ticketId,status:'RESOLVED'} })).toBe(1);
     expect(await db.orderWorkflowEvent.count({where:{supplierOrderId:order.id,action:last.input.action}})).toBe(1);
@@ -247,6 +360,10 @@ test(`P12: handed ${handed}, actual ${actual}, disputed ${dispute}`, async ({ pa
       await expect(panel(p)).toContainText('Оплата исправлена');
       await expect(panel(p)).toContainText('Тестовая подпись поставщика');
       expect(await panel(p).evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+      if (conflict) {
+        await expect(panel(p)).toContainText(/за оставшиеся товары — 4\s*500/);
+        await panel(p).screenshot({path:info.outputPath(p===page?'clinic.png':p===seller?'supplier.png':'operator.png')});
+      }
       if (!handed && !actual && p !== admin) {
         await expect(p.getByText('Перевод 1 · Исправлено, поступления нет')).toBeVisible();
       }

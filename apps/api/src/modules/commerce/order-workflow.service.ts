@@ -82,7 +82,7 @@ export class OrderWorkflowService {
         timezone: supplierCalendarFieldsSchema.safeParse(order.manualInvoiceCalendar).data?.timezone,
       } : undefined,
       paymentSummary: paymentAllocation ? undefined : manualPaymentSummary(supplierOrderPayableMinor(order), transferClaims, partialCancellationRefundMinor(returns)), paymentReviewConfigured: Boolean(policy.policy),
-      canRequestPartialCancellation: canRequestPartialPickupCancellation(order),
+      canRequestPartialCancellation: !transferCorrectionId && canRequestPartialPickupCancellation(order),
       ...(wait ? { pickupDefectWait: { status: wait.status, orderItemId: wait.orderItemId, quantity: wait.quantity.toString(), reason: wait.reason,
         originalReadyAt: wait.originalReadyAt.toISOString(), proposedReadyAt: wait.proposedReadyAt.toISOString(),
         acceptedAt: wait.acceptedAt?.toISOString() ?? null, stockSecuredAt: wait.stockSecuredAt?.toISOString() ?? null,

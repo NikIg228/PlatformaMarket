@@ -26,6 +26,18 @@ function fixture(overrides: Record<string, unknown> = {}) {
   return { order, events, tx, access, service: new OrderWorkflowService(prisma as unknown as PrismaService, access as unknown as AccessControlService, { confirm: vi.fn() } as never, {} as never, {} as never, {} as never) };
 }
 describe("order workflow invariants", () => {
+  it("blocks a fresh partial cancellation during a transfer correction even on the current version", async () => {
+    const f = fixture({ status: "PAID", paymentStatus: "PAID", transferCorrectionId: "in-review" });
+    await expect(f.service.execute("order", {
+      action: "REQUEST_RETURN", expectedVersion: 3, idempotencyKey: "cancel-one",
+      kind: "PARTIAL_CANCELLATION", reason: "Одна лишняя позиция",
+      items: [{ orderItemId: "item", quantity: "1", condition: "Товар не выдан" }],
+    }, context)).rejects.toThrow("Оплата на повторной проверке");
+    expect(f.tx.supplierOrder.update).not.toHaveBeenCalled();
+    expect(f.events).toHaveLength(0);
+    expect(f.tx.outboxEvent.create).not.toHaveBeenCalled();
+  });
+
   it("does not bypass a pending proposal through legacy composition acceptance", async () => {
     const f = fixture({ proposalState: "PENDING" });
     await expect(f.service.execute("order", { action: "ACCEPT_COMPOSITION", expectedVersion: 3, idempotencyKey: "key" }, context)).rejects.toThrow("согласуйте");

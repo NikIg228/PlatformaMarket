@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import type { OrderWorkflowResponse, TransferCorrection, TransferCorrectionCommand, UploadDocumentInput } from "@marketplace/schemas";
+import { unagreedClosedReturnStatuses, type OrderWorkflowResponse, type TransferCorrection, type TransferCorrectionCommand, type UploadDocumentInput } from "@marketplace/schemas";
 import { DmButton, DmFileInput } from "./actions";
 import { DmInput, DmField } from "./controls";
 import { DmFeedback } from "./primitives";
@@ -28,11 +28,15 @@ export function TransferCorrections(props: Props) {
   const has = usePermissions();
   const canRequest = party === "supplier" && has("order.confirm","payment.transfer.confirm","document.upload") && !data.correctionPending;
   if (data.paymentChannel === "CARD") return null;
+  const claims = canRequest ? data.claims.filter(claim =>
+    claim.status === "CONFIRMED" && claim.invoiceDocumentId === data.invoiceDocumentId) : [];
+  const blockedByReturn = data.returns?.some(value => !unagreedClosedReturnStatuses.includes(value.status));
   return <>
     {data.corrections?.map((record, index, all) =>
       <Correction key={record.id + record.status} {...props} record={record} latest={index === all.length-1} />)}
-    {canRequest && data.claims.filter(claim => claim.status === "CONFIRMED" && claim.invoiceDocumentId === data.invoiceDocumentId)
-      .map(claim => <Correction key={claim.id + data.version} {...props} claim={claim}/>)}
+    {claims.length > 0 && blockedByReturn
+      ? <p role="status">Исправление перевода недоступно из-за заявки на возврат. Проверьте её статус во вкладке «Возвраты».</p>
+      : claims.map(claim => <Correction key={claim.id + data.version} {...props} claim={claim}/>)}
   </>;
 }
 

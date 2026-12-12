@@ -1,7 +1,7 @@
 import { ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { createHash, randomUUID } from "node:crypto";
-import { transferCorrectionSchema, type TransferCorrection, type TransferCorrectionCommand, type OrderWorkflowResult } from "@marketplace/schemas";
+import { transferCorrectionSchema, unagreedClosedReturnStatuses, type TransferCorrection, type TransferCorrectionCommand, type OrderWorkflowResult } from "@marketplace/schemas";
 import { PrismaService } from "../../platform/prisma/prisma.service";
 import { environment } from "../../platform/config/environment";
 import { hasMfaAuthentication, MFA_PROTECTED_ACTION_MESSAGE } from "../../platform/security/mfa-policy";
@@ -121,7 +121,7 @@ export class TransferCorrectionService {
       if (order.paymentAllocation || !order.manualInvoiceDocumentId || !["UNPAID","PAID"].includes(order.paymentStatus) ||
           ["CANCELLED","REJECTED","RETURN_DISPUTE"].includes(order.status) || order.pickupDefectWait ||
           order.shipments.some(s => s.status === "RETURNED") || order.transferClaims.some(c => c.status !== "CONFIRMED") ||
-          await tx.orderManualReturn.count({ where: { supplierOrderId: orderId, status: { notIn: ["REJECTED","WITHDRAWN"] } } }))
+          await tx.orderManualReturn.count({ where: { supplierOrderId: orderId, status: { notIn: unagreedClosedReturnStatuses } } }))
         conflict("Исправление доступно для сверенного перевода без пересечения с возвратом");
       if (input.action === "REQUEST_CORRECTION" && (order.transferCorrectionId || agreedSupplierTrips(order.agreedProposalSnapshot).length > 1 || agreedPlatformaPlan(order.agreedProposalSnapshot)))
         conflict("Сначала завершите открытую сверку или согласуйте график отдельных доставок");

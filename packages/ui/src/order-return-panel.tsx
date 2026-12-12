@@ -54,7 +54,9 @@ export function OrderReturnPanel(props: Props) {
   const partialUnavailable = partial && !data.canRequestPartialCancellation;
   const availableKinds = requestKinds.filter(key => key !== "PARTIAL_CANCELLATION" || data.canRequestPartialCancellation || partial);
   return <Section title="Отмена и возвраты">
-    <p>Деньги возвращает поставщик. Получение подтверждает клиника.</p>
+    {data.correctionPending
+      ? <p role="status">Идёт проверка перевода. Отмена и возврат приостановлены до решения по оплате.</p>
+      : <p>Деньги возвращает поставщик. Получение подтверждает клиника.</p>}
     {wait?.replacement ? <PickupReplacementCard {...props} proposal={{ ...wait, replacement: wait.replacement }}
       canDecide={buyer && canAct("DECIDE_PICKUP_DEFECT_REPLACEMENT")} /> : wait ? <PickupDefectWaitCard {...props} wait={wait} /> : null}
     {expiredReplacement && props.api.workspaceOffers && canAct("PROPOSE_PICKUP_DEFECT_REPLACEMENT") ? (
@@ -68,10 +70,10 @@ export function OrderReturnPanel(props: Props) {
     {expiredReplacement && canAct("PROPOSE_PICKUP_DEFECT_REDUCTION") ?
       <ExpiredReplacementReduction proposal={expiredReplacement} busy={busy} perform={perform} /> : null}
     {data.returns?.length ? data.returns.map(value => <ReturnCard key={value.id} {...props} value={value} />) : <p>Обращений по возврату пока нет.</p>}
-    {supplier && !open && !waitHoldsPickup && data.canRequestPartialCancellation && canAct("PROPOSE_PICKUP_DEFECT_REDUCTION") ?
+    {supplier && !data.correctionPending && !open && !waitHoldsPickup && data.canRequestPartialCancellation && canAct("PROPOSE_PICKUP_DEFECT_REDUCTION") ?
       <PickupDefectProposal data={data} busy={busy} perform={perform}
         api={props.api} allowReplacement={canAct("PROPOSE_PICKUP_DEFECT_REPLACEMENT")} /> : null}
-    {buyer && !open && !waitHoldsPickup && data.paymentSummary && data.paymentSummary.confirmedAmountMinor !== "0" && data.paymentStatus !== "REFUNDED" ? <div style={{ display: "grid", gap: "var(--dm-space-3)" }}>
+    {buyer && !data.correctionPending && !open && !waitHoldsPickup && data.paymentSummary && data.paymentSummary.confirmedAmountMinor !== "0" && data.paymentStatus !== "REFUNDED" ? <div style={{ display: "grid", gap: "var(--dm-space-3)" }}>
       <DmField label={{ htmlFor: kindId, children: "Причина обращения" }}><DmSelect id={kindId} disabled={busy} value={kind} onChange={event => setKind(event.target.value as typeof kind)}>{availableKinds.map(key => <option key={key} value={key}>{kindLabels[key]}</option>)}</DmSelect></DmField>
       <p>{partialUnavailable ? "Условия заказа изменились. Выберите другое обращение." : requestHints[kind]}</p>
       {needsLines ? data.order.items.map((item, index) => <div key={item.id}><p>{item.offer?.productVariant.product.canonicalName ?? `Позиция ${index + 1}`} · согласовано {item.acceptedQuantity}</p>
