@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { expect, test, type Page, type Locator } from '@playwright/test';
+import { expect, test, type Page, type Locator, type Route } from '@playwright/test';
 import PDFDocument from 'pdfkit';
 import { offerPromotionFixture } from '../fixtures/offer-promotion';
 
@@ -22,6 +22,7 @@ const button = (scope: Page | Locator, name: string) => scope.getByRole('button'
 
 
 const cases = [
+  [0,0,false,'agreed refund'],
   [0,0,false,'correction first'], [0,0,false,'cancellation first'], [0,0,false,'concurrent'],
   [0,0,false],[6,0,false],[8,60000,true],[10,0,false],[0,60000,false],[6,60000,false],[0,10000,false],[6,80000,false],
 ] as const;
@@ -157,7 +158,8 @@ test(conflict ? 'P12 x P08: ' + conflict : `P12: handed ${handed}, actual ${actu
       ...actor,activeOrganizationId:actor.organizationId,user:{id:actor.userId,displayName:'Оператор'},expiresAt:actor.accessTokenExpiresAt
     })),operator);
     await page.addInitScript(actor=>sessionStorage.setItem('dentmarket:buyer-session',JSON.stringify(actor)),buyer);
-    await seller.addInitScript(actor=>sessionStorage.setItem('dentmarket:supplier-session',JSON.stringify(actor)),supplier);
+    const initSupplier = (p: Page) => p.addInitScript(actor=>sessionStorage.setItem('dentmarket:supplier-session',JSON.stringify(actor)),supplier);
+    await initSupplier(seller);
     const open=async (p:Page, corrected=false) => {
       await p.goto(p===admin?'/admin?section=orders&orderId='+order.id:(p===page?'/clinic/orders/':'/supplier/orders/')+order.id);
       if (corrected && !handed && p!==admin) await button(p,p===page?'Статус перевода':'Проверить перевод').click();
@@ -166,12 +168,15 @@ test(conflict ? 'P12 x P08: ' + conflict : `P12: handed ${handed}, actual ${actu
     const panel=(p:Page)=>p.getByRole('region',{name:'Исправление перевода',exact:true}).first();
     const reason=(p:Page)=>panel(p).getByLabel('Основание решения');
     const proofBuffer = await syntheticPdf('Payment record '+actual);
+    const prepareCorrection = async (p: Page) => {
+      await open(p);
+      await button(p,'Сообщить об ошибке в оплате').click();
+      await panel(p).getByLabel('Фактически получено, ₸').fill(String(actual));
+      await reason(p).fill('Уточнение по выписке');
+      await panel(p).locator('input[type=file]').setInputFiles({name:'proof.pdf',mimeType:'application/pdf',buffer:proofBuffer});
+    };
     const requestInCabinet = async () => {
-      await open(seller);
-      await button(seller,'Сообщить об ошибке в оплате').click();
-      await panel(seller).getByLabel('Фактически получено, ₸').fill(String(actual));
-      await reason(seller).fill('Уточнение по выписке');
-      await panel(seller).locator('input[type=file]').setInputFiles({name:'proof.pdf',mimeType:'application/pdf',buffer:proofBuffer});
+      await prepareCorrection(seller);
       return submit(seller,route,button(seller,'Отправить на подпись'));
     };
 
@@ -182,6 +187,156 @@ test(conflict ? 'P12 x P08: ' + conflict : `P12: handed ${handed}, actual ${actu
       expectedVersion: original.version, idempotencyKey: randomUUID(),
     };
     const returnsTab = (p: Page) => p.getByRole('tab',{name:/^Возвраты/}).press('Enter');
+    if (conflict === 'agreed refund') {
+      const where = { supplierOrderId: order.id };
+      const workflowPath = path + '/workflow';
+      const receipt = await syntheticPdf('Synthetic refund 1500 KZT');
+      const submitRefund = async (p: Page, label: string, action: string) => {
+        const { input, result } = await submit(p, workflowPath, button(p,label), action);
+        const actor = p === seller ? supplier : buyer;
+        expect(await send(actor, input)).toEqual(result);
+        if (action !== 'REQUEST_RETURN') {
+          await send(actor, { ...input, expectedVersion: result.version, idempotencyKey: randomUUID() }, 409);
+        }
+        expect(await db.orderWorkflowEvent.count({ where: { ...where, action } })).toBe(1);
+        expect(await db.outboxEvent.count({ where: { aggregateId: order.id, payload: { path: ['eventId'], equals: result.eventId } } })).toBe(1);
+        return { input, result };
+      };
+
+      // Delay the actual POST in transit, before the open tab can refresh the form.
+      const stale = await browser.newPage({ baseURL });
+      await initSupplier(stale);
+      await prepareCorrection(stale);
+      let delayed: Route | undefined;
+      await stale.route('**/api' + route, pending => { delayed = pending; }, { times: 1 });
+      await button(stale,'Отправить на подпись').press('Enter');
+      await expect.poll(() => Boolean(delayed)).toBe(true);
+      await page.setViewportSize({ width: 390, height: 880 });
+      await open(page);
+      await returnsTab(page);
+      await page.getByLabel('Причина обращения').selectOption('PARTIAL_CANCELLATION');
+      await page.getByLabel('Количество для отмены, позиция 1').fill('1');
+      await page.getByLabel('Причина и комментарий к возврату').fill(cancellation.reason);
+      await submitRefund(page, 'Запросить частичную отмену', 'REQUEST_RETURN');
+      await open(seller);
+      await returnsTab(seller);
+      await seller.getByLabel('Комментарий к решению о возврате').fill('Возврат за одну единицу');
+      const approved = await submitRefund(seller, 'Согласовать частичную отмену и возврат', 'DECIDE_RETURN');
+      const pending = delayed!.request();
+      const correction = pending.postDataJSON();
+      expect(correction).toMatchObject({action: 'REQUEST_CORRECTION', expectedVersion: original.version, actualMinor: '0'});
+      await delayed!.continue();
+      const response = await pending.response();
+      expect(response?.status()).toBe(409);
+      expect((await response!.json()).message).toContain('Заказ изменился');
+      await stale.close();
+
+      const agreed = (await workflow()).returns[0];
+      expect(agreed.refundDueAt).toBeTruthy();
+      const phases = [
+        ['AGREED', 'Согласован. Ожидается отправка денег.', 'Согласовано'],
+        ['REFUND_SENT', 'Деньги отправлены — ожидается подтверждение клиники', 'Возврат денег отправлен'],
+        ['REFUND_RECEIVED', 'Клиника подтвердила получение денег', 'Возврат денег получен'],
+      ] as const;
+      let proofId: string | null = null;
+      let sentAt: string | null = null;
+      for (const [index, [status, label, operatorLabel]] of phases.entries()) {
+        const before = await workflow();
+        expect(before.version).toBe(approved.result.version + index);
+        expect(before.returns).toMatchObject([{
+          id: agreed.id, kind: 'PARTIAL_CANCELLATION', status, amountMinor: '150000', currency: 'KZT',
+          refundDueAt: agreed.refundDueAt, refundDocumentId: proofId,
+          refundSentAt: sentAt, refundReceivedAt: index === 2 ? expect.any(String) : null,
+        }]);
+        // A stale version alone is not evidence of the refund guard. Retry on the live version too.
+        expect((await api(supplier, route, correction, 409)).message).toContain('Заказ изменился');
+        const fresh = { ...correction, expectedVersion: before.version, idempotencyKey: randomUUID() };
+        for (const attempt of [fresh, fresh, { ...fresh, idempotencyKey: randomUUID() }]) {
+          expect((await api(supplier, route, attempt, 409)).message).toContain('без пересечения с возвратом');
+        }
+        expect(await send(supplier, approved.input)).toEqual(approved.result);
+        for (const actor of [buyer,supplier]) {
+          const current = await workflow(actor);
+          expect(current).toMatchObject({
+            version: before.version, paymentStatus: 'PAID', corrections: [], correctionPending: false,
+            order: { subtotalAmountMinor: '300000', items: [{ acceptedQuantity: '2' }] },
+            paymentSummary: { confirmedAmountMinor: invoiceMinor, remainingAmountMinor: '0', overpaidAmountMinor: '0' },
+          });
+          expect(current.returns).toEqual(before.returns);
+        }
+        const claim = await db.orderTransferClaim.findUniqueOrThrow({ where: { id: correction.claimId } });
+        expect(claim.receivedAmountMinor?.toString()).toBe(invoiceMinor);
+        expect(claim.correctedAmountMinor).toBeNull();
+        expect(await db.transferCorrection.count({ where })).toBe(0);
+        expect(await db.orderManualReturn.count({ where })).toBe(1);
+        expect(await db.orderWorkflowEvent.count({ where: { ...where, action: 'REQUEST_CORRECTION' } })).toBe(0);
+        expect(await db.orderWorkflowEvent.count({ where: { ...where, action: 'SEND_MANUAL_REFUND' } })).toBe(index ? 1 : 0);
+        expect(await db.orderWorkflowEvent.count({ where: { ...where, action: 'RECEIVE_MANUAL_REFUND' } })).toBe(index === 2 ? 1 : 0);
+        expect(await db.document.count({ where: { ...where, kind: 'PAYMENT_PROOF' } })).toBe(index ? 1 : 0);
+        expect(await stock()).toEqual(['98','98','0']);
+        const consumed = await db.inventoryReservation.findUniqueOrThrow({ where: { supplierOrderItemId: paid.order.items[0].id } });
+        expect(consumed.status).toBe('CONSUMED');
+        expect(consumed.quantity.toString()).toBe('2');
+        expect((await db.shipment.findUniqueOrThrow({ where: { id: shipment.id } })).status).toBe('CANCELLED');
+        console.log(order.orderNumber, status, 'transfer 4500, refund 1500, order 3000, stock 98, correction blocked');
+
+        for (const p of [page,seller,admin]) {
+          await open(p);
+          if (p === seller) {
+            await expect(p.getByText(/Исправление перевода недоступно из-за заявки/)).toBeVisible();
+            await expect(button(p,'Сообщить об ошибке в оплате')).toHaveCount(0);
+          }
+          if (p !== admin) {
+            const summary = p.locator('dl').filter({ hasText: 'Поставщик подтвердил получение' });
+            await expect(summary).toContainText(/Сумма заказа\s*3\s*000/);
+            await expect(summary).toContainText(/Поставщик подтвердил получение\s*4\s*500/);
+            await expect(summary).toContainText(/Осталось оплатить\s*0,00/);
+            await expect(summary).toContainText(/Переплата к возврату\s*0,00/);
+            if (status === 'REFUND_RECEIVED') {
+              await expect(summary).toContainText(/Клиника подтвердила получение возвратов\s*1\s*500/);
+            } else {
+              await expect(summary).not.toContainText('Клиника подтвердила получение возвратов');
+            }
+            await returnsTab(p);
+          }
+          const card = p.getByText(cancellation.reason, { exact: true }).locator('..');
+          await expect(card).toBeVisible();
+          await expect(card).toContainText(p === admin ? operatorLabel : label);
+          await expect(card.getByRole('heading')).toContainText(/1\s*500/);
+          await expect(button(p,'Одобрить исправление')).toHaveCount(0);
+          if (p === admin) {
+            await expect(p.getByText(/Подтверждённое поступление:\s*4\s*500/)).toBeVisible();
+          } else {
+            const download = button(card, 'Скачать квитанцию возврата');
+            await expect(download).toHaveCount(index ? 1 : 0);
+            if (index === 2) {
+              const [file] = await Promise.all([p.waitForEvent('download'), download.click()]);
+              expect((await readFile(await file.path())).equals(receipt)).toBe(true);
+            }
+          }
+          expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+          await card.screenshot({path:info.outputPath(status + '-' + (p === page ? 'clinic' : p === seller ? 'supplier' : 'operator') + '.png')});
+        }
+        if (status === 'AGREED') {
+          await seller.getByLabel('Квитанция возврата, PDF до 10 МБ').setInputFiles({ name: 'refund.pdf', mimeType: 'application/pdf', buffer: receipt });
+          const sent = await submitRefund(seller, 'Приложить квитанцию отправленного возврата', 'SEND_MANUAL_REFUND');
+          proofId = sent.input.documentId;
+          sentAt = (await workflow()).returns[0].refundSentAt;
+          expect(proofId).toBeTruthy();
+          expect(sentAt).toBeTruthy();
+        } else if (status === 'REFUND_SENT') {
+          await expect(button(page, 'Подтвердить получение возврата')).toBeDisabled();
+          await page.getByRole('checkbox', { name: 'Деньги в указанной сумме поступили на счёт клиники' }).press('Space');
+          await submitRefund(page, 'Подтвердить получение возврата', 'RECEIVE_MANUAL_REFUND');
+        } else {
+          await expect(button(page,'Подтвердить получение возврата')).toHaveCount(0);
+          await expect(button(seller,'Приложить квитанцию отправленного возврата')).toHaveCount(0);
+        }
+      }
+      await admin.close();
+      return;
+    }
+
     const startConflict = async () => {
       const proof = await api(supplier, '/documents/upload', {
         ownerOrganizationId: supplier.organizationId, supplierOrderId: order.id, kind: 'OTHER', format: 'PDF',
