@@ -17,6 +17,7 @@ export default defineConfig({
     "supplier-agent-program.spec.ts", "agent-reconciliation.spec.ts", "agent-reconciliation-dispute.spec.ts", "agent-receipt-correction.spec.ts", "order-payment-lock.spec.ts", "personal-cart.spec.ts", "pricing-tiers.spec.ts", "saved-purchase-lists.spec.ts", "order-proposal-expiry.spec.ts", "order-response-inbox.spec.ts", "catalog-offer-audience.spec.ts",
     ...(process.env.AGENT_AGREEMENT_TEST_MODE === "true" ? ["agent-agreement.spec.ts"] : []),
     ...(process.env.COMMISSION_PACKAGES_TEST_MODE === "true" ? ["commission-packages.spec.ts", "commission-settlement.spec.ts"] : []),
+    ...(process.env.PLATFORMA_TEST_CARRIER === "true" ? ["platforma-quote-consent.spec.ts"] : []),
   ],
   workers: 1, retries: 0, timeout: 90_000, expect: { timeout: 15_000 },
   forbidOnly: Boolean(process.env.CI),
