@@ -2162,6 +2162,8 @@ LOCAL PASS 04.12 для тестового контура доставки Platf
   Совпали 206 таблиц и два файла, API ответил из восстановленной базы.
   Приёмка целевой инфраструктуры открыта.
   [Результат репетиции](governance/evidence/commerce-baseline-20261203.md#r82-isolated-restore-drill-20261212).
+  [Локальные проверки наблюдаемости](governance/evidence/commerce-baseline-20261203.md#r82-observability-20261212)
+  подтвердили права на `/api/metrics`, сигналы PostgreSQL и правила алертов.
 
 <a id="r8-2-1"></a>
 
