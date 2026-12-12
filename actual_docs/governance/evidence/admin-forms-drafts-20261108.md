@@ -40,3 +40,20 @@ node node_modules/@playwright/test/cli.js test --config apps/e2e/playwright.admi
 ```
 
 Generated web next-env imports were restored to their pre-task contents after the build. Existing unrelated support screenshot and untracked artifacts preserved. No staging, commit, push, CI, server access or deployment. No task-owned browser/server remains.
+
+<a id="b039-correction-notifications-20261212"></a>
+
+## B039. Уведомление о решении по исправлению товара
+
+12.12. До исправления два прогона воспроизвели: ноль уведомлений,
+оба конкурирующих решения получили 201. Теперь событие содержит
+поставщика из заявки. Решение записывается только для ожидающей заявки.
+В PostgreSQL параллельное одобрение и отказ дали 201/409, одно решение,
+одно событие и одно уведомление. Изменение товара проигравшей команды
+откатилось. Повторная обработка каждого события не создала дубль,
+другая организация получила 403. На ширине 390 px поставщик видит
+решения в истории уведомлений.
+
+`product-correction-notifications.spec.ts` и соседнее напоминание по заказу
+2/2, целевые API 16/16, PostgreSQL catalog admission, типы E2E, сборка API
+и ESLint прошли. Без деплоя.

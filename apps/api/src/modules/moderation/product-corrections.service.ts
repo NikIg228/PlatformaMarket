@@ -100,6 +100,12 @@ export class ProductCorrectionsService {
     return request;
   }
 
+  private async decide(tx: Prisma.TransactionClient, requestId: string, data: Prisma.ProductCorrectionRequestUpdateManyMutationInput) {
+    const result = await tx.productCorrectionRequest.updateMany({ where: { id: requestId, status: "PENDING" }, data });
+    if (result.count !== 1) throw new ConflictException("Correction request has already been decided");
+    return tx.productCorrectionRequest.findUniqueOrThrow({ where: { id: requestId } });
+  }
+
   async approve(requestId: string, input: DecideProductCorrectionInput, context: SupplierActorContext) {
     const request = await this.pendingRequest(requestId, context);
     const acceptedValue = input.acceptedValue?.trim() || request.proposedValue;
@@ -140,19 +146,17 @@ export class ProductCorrectionsService {
           metadata: { correctionRequestId: requestId, moderatorComment: input.moderatorComment },
         },
       });
-      const decided = await tx.productCorrectionRequest.update({
-        where: { id: requestId },
-        data: {
-          status: partial ? "PARTIALLY_APPROVED" : "APPROVED",
-          moderatorComment: input.moderatorComment,
-          appliedValue: acceptedValue,
-          appliedProductVersion: product.version,
-          decidedById: context.actorId,
-          decidedAt: new Date(),
-        },
+      const decided = await this.decide(tx, requestId, {
+        status: partial ? "PARTIALLY_APPROVED" : "APPROVED",
+        moderatorComment: input.moderatorComment,
+        appliedValue: acceptedValue,
+        appliedProductVersion: product.version,
+        decidedById: context.actorId,
+        decidedAt: new Date(),
       });
       await tx.auditLog.create({ data: { ...context, action: "catalog.product_correction.approved", entityType: "ProductCorrectionRequest", entityId: requestId, before: request, after: { request: decided, product } } });
-      await tx.outboxEvent.create({ data: { aggregateType: "ProductCorrectionRequest", aggregateId: requestId, eventType: "ProductCorrectionApproved", payload: { requestId, productId: request.productId, field: request.field, productVersion: product.version } } });
+      await tx.outboxEvent.create({ data: { aggregateType: "ProductCorrectionRequest", aggregateId: requestId, eventType: "ProductCorrectionApproved",
+        payload: { requestId, supplierOrganizationId: request.supplierOrganizationId, productId: request.productId, field: request.field, productVersion: product.version } } });
       return decided;
     });
   }
@@ -160,9 +164,10 @@ export class ProductCorrectionsService {
   async reject(requestId: string, input: DecideProductCorrectionInput, context: SupplierActorContext) {
     const request = await this.pendingRequest(requestId, context);
     return this.prisma.$transaction(async (tx) => {
-      const rejected = await tx.productCorrectionRequest.update({ where: { id: requestId }, data: { status: "REJECTED", moderatorComment: input.moderatorComment, decidedById: context.actorId, decidedAt: new Date() } });
+      const rejected = await this.decide(tx, requestId, { status: "REJECTED", moderatorComment: input.moderatorComment, decidedById: context.actorId, decidedAt: new Date() });
       await tx.auditLog.create({ data: { ...context, action: "catalog.product_correction.rejected", entityType: "ProductCorrectionRequest", entityId: requestId, before: request, after: rejected } });
-      await tx.outboxEvent.create({ data: { aggregateType: "ProductCorrectionRequest", aggregateId: requestId, eventType: "ProductCorrectionRejected", payload: { requestId, productId: request.productId, field: request.field } } });
+      await tx.outboxEvent.create({ data: { aggregateType: "ProductCorrectionRequest", aggregateId: requestId, eventType: "ProductCorrectionRejected",
+        payload: { requestId, supplierOrganizationId: request.supplierOrganizationId, productId: request.productId, field: request.field } } });
       return rejected;
     });
   }
